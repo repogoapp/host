@@ -165,14 +165,14 @@ func (r *Relay) handle(ctx context.Context, c net.Conn) {
 	}
 	ip := addressKey(hostOnly(addr))
 	if !r.admit(ip) {
-		r.Log.Debug("passthrough: address over its cap", "ip", ip)
+		r.Log.Debug("passthrough: address over its cap")
 		return
 	}
 	defer r.release(ip)
 
 	name, hello, err := peekServerName(reader)
 	if err != nil {
-		r.Log.Debug("passthrough: no client hello", "ip", ip, "err", err)
+		r.Log.Debug("passthrough: no client hello", "err", err)
 		return
 	}
 	stream := &replayConn{Conn: c, r: io.MultiReader(bytes.NewReader(hello), reader)}
@@ -483,7 +483,8 @@ func readProxyLine(r *bufio.Reader) (string, error) {
 	line := string(raw)
 	f := strings.Fields(line)
 	if len(f) < 6 || f[0] != "PROXY" {
-		return "", fmt.Errorf("passthrough: bad PROXY line %q", line)
+		// Never the line itself: it carries the caller's address.
+		return "", errors.New("passthrough: bad PROXY line")
 	}
 	return net.JoinHostPort(f[2], f[4]), nil
 }
