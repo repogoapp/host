@@ -1,7 +1,7 @@
 // Package chatwire is a chat's transcript as the phone receives it. The store
 // keeps rows as parsed; this builds what leaves the host on every send, so a
 // change here never needs a resync. A tool row carries what the chat draws
-// (its name, state, icon and labels, and the few fields the chat reads
+// (its name, state, kind, icon and labels, and the few fields the chat reads
 // without opening the call), never the call's input or output.
 package chatwire
 
@@ -77,8 +77,10 @@ type Tool struct {
 	// so the chat's summary counts each one instead of one "exec".
 	Calls []string `json:"calls,omitempty"`
 
-	// Icon and Labels are set on a row that names its tool; a result row that
-	// doesn't keeps the call row's.
+	// Kind, Icon and Labels are set on a row that names its tool; a result
+	// row that doesn't keeps the call row's. Kind (toollabel.Kind) is what the
+	// apps draw by; Icon is the same as an SF Symbol, for apps from before it.
+	Kind   toollabel.Kind   `json:"kind,omitempty"`
 	Icon   string           `json:"icon,omitempty"`
 	Labels *toollabel.Lines `json:"labels,omitempty"`
 
@@ -122,7 +124,7 @@ type Todo struct {
 }
 
 // Labeler is one agent's side of the chat lane. ToolRow fills a row's Name,
-// Icon, Labels and the agent's own fields (the builder adds the rest); Resolve
+// Kind, Icon, Labels and the agent's own fields (the builder adds the rest); Resolve
 // is the call as a sheet shows it, a one-tool Codex cell as that tool.
 type Labeler interface {
 	Kind() agent.Kind
@@ -308,7 +310,7 @@ func cut(s string) string {
 // worked on.
 func Labeled(name string, label toollabel.Label, args map[string]any) Tool {
 	lines := label.Labels
-	return Tool{Name: name, Icon: label.Icon, Labels: &lines, File: fileName(args)}
+	return Tool{Name: name, Kind: label.Kind, Icon: legacyIcon(label.Kind), Labels: &lines, File: fileName(args)}
 }
 
 // state reads a call row as running until it carries output, and a result

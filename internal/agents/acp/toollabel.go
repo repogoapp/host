@@ -8,7 +8,7 @@ import (
 
 // ToolRow labels a call with the title the agent gave it ("Search Tesla
 // news"), the one name every ACP agent sends; tools differ per agent, so
-// only the icon is read from what the input names. An agent whose Config
+// only the kind is read from what the input names. An agent whose Config
 // labels its own tools is labelled by them.
 func (p *Provider) ToolRow(call agent.ToolCall) chatwire.Tool {
 	if call.Name == "" {
@@ -28,20 +28,20 @@ func (p *Provider) Resolve(call agent.ToolCall) agent.ToolCall { return call }
 
 func label(title string, args map[string]any) toollabel.Label {
 	line := toollabel.Preview(title, 40, "tool")
-	return toollabel.New(icon(args), line, line, line+" failed")
+	return toollabel.New(kind(args), line, line, line+" failed")
 }
 
-// icon is the SF Symbol for what a call's input names.
-func icon(args map[string]any) string {
+// kind is the work a call's input names.
+func kind(args map[string]any) toollabel.Kind {
 	switch {
 	case toollabel.ShellCommand(args) != "":
-		return "terminal"
+		return toollabel.KindShell
 	case toollabel.String(args, "query") != "":
-		return "magnifyingglass"
+		return toollabel.KindSearch
 	case toollabel.String(args, "url") != "":
-		return "globe"
+		return toollabel.KindWeb
 	case toollabel.String(args, "path") != "" || toollabel.String(args, "file_path") != "":
-		return "doc.text"
+		return toollabel.KindRead
 	}
-	return "wrench.and.screwdriver"
+	return toollabel.KindTool
 }

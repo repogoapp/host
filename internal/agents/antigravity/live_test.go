@@ -198,10 +198,10 @@ func TestLiveAgyHistory(t *testing.T) {
 			}
 			// One row per icon and tool, enough to see each kind.
 			row := p.ToolRow(*e.Tool)
-			key := row.Icon + " " + toolOf(e.Tool.Name, map[string]any{})
+			key := string(row.Kind) + " " + toolOf(e.Tool.Name, map[string]any{})
 			if !seen[key] {
 				seen[key] = true
-				t.Log(e.Tool.Name + " → " + row.Icon + " | " + row.Labels.Completed + " | file " + row.File)
+				t.Log(e.Tool.Name + " → " + string(row.Kind) + " | " + row.Labels.Completed + " | file " + row.File)
 			}
 		}
 	}

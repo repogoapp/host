@@ -72,6 +72,7 @@ const outputPreview = 512
 type labelTool struct {
 	CallID  string   `json:"call_id,omitempty"`
 	Name    string   `json:"name"`
+	Kind    string   `json:"kind"`
 	Icon    string   `json:"icon"`
 	Labels  []string `json:"labels"`
 	IsError bool     `json:"is_error,omitempty"`
@@ -88,7 +89,7 @@ func labelEvents(msgs []store.Message) []objectMessage {
 		if len(subject) > 40 {
 			subject = subject[:40]
 		}
-		b, _ := json.Marshal(labelTool{CallID: call.CallID, Name: call.Name, Icon: "terminal",
+		b, _ := json.Marshal(labelTool{CallID: call.CallID, Name: call.Name, Kind: "shell", Icon: "terminal",
 			Labels: []string{"Running " + subject, "Ran " + subject, "Command failed"}, IsError: call.IsError})
 		out[i].Tool = b
 	}

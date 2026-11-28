@@ -37,46 +37,46 @@ func TestSharedVocabulary(t *testing.T) {
 		want        Label
 	}{
 		{"read", `{"path":"/repo/internal/store/read.go"}`,
-			New("doc.text.magnifyingglass", "Reading read.go", "Read read.go", "Reading files attempted")},
+			New(KindRead, "Reading read.go", "Read read.go", "Reading files attempted")},
 		{"read", `{}`,
-			New("doc.text.magnifyingglass", "Reading files", "Read files", "Reading files attempted")},
+			New(KindRead, "Reading files", "Read files", "Reading files attempted")},
 		{"edit", `{"path":"a/b.swift"}`,
-			New("square.and.pencil", "Editing b.swift", "Edited b.swift", "Editing file attempted")},
+			New(KindEdit, "Editing b.swift", "Edited b.swift", "Editing file attempted")},
 		{"delete", `{"path":"x.txt"}`,
-			New("trash", "Deleting x.txt", "Deleted x.txt", "Deleting file attempted")},
+			New(KindEdit, "Deleting x.txt", "Deleted x.txt", "Deleting file attempted")},
 		{"execute", `{"command":"go   test\n ./..."}`,
-			New("terminal", "go test ./...", "go test ./...", "Command attempted")},
+			New(KindShell, "go test ./...", "go test ./...", "Command attempted")},
 		{"execute", `{"command":["bash","-lc","make native"]}`,
-			New("terminal", "make native", "make native", "Command attempted")},
+			New(KindShell, "make native", "make native", "Command attempted")},
 		{"execute", `{}`,
-			New("terminal", "command", "command", "Command attempted")},
+			New(KindShell, "command", "command", "Command attempted")},
 		{"ls", `{"path":"/Users/me/repo/internal/store/"}`,
-			New("folder", "Listing .../internal/store", "Listed .../internal/store", "Listing directory attempted")},
+			New(KindRead, "Listing .../internal/store", "Listed .../internal/store", "Listing directory attempted")},
 		{"ls", `{}`,
-			New("folder", "Listing /", "Listed /", "Listing directory attempted")},
+			New(KindRead, "Listing /", "Listed /", "Listing directory attempted")},
 		{"search", `{"pattern":"func main"}`,
-			New("magnifyingglass", "Searching func main", "Searched func main", "Grep search attempted")},
+			New(KindSearch, "Searching func main", "Searched func main", "Grep search attempted")},
 		{"glob", `{"pattern":"**/*.go"}`,
-			New("doc.text.magnifyingglass", "Searching **/*.go", "Searched **/*.go", "Glob search attempted")},
+			New(KindSearch, "Searching **/*.go", "Searched **/*.go", "Glob search attempted")},
 		{"web_search", `{"query":"swift observation"}`,
-			New("globe", "Searching swift observation", "Searched swift observation", "Web search attempted")},
+			New(KindWeb, "Searching swift observation", "Searched swift observation", "Web search attempted")},
 		{"fetch", `{"url":"https://api.example.com/v1"}`,
-			New("network", "GET https://api.example.com/v1", "Sent GET https://api.example.com/v1", "Request attempted")},
+			New(KindFetch, "GET https://api.example.com/v1", "Sent GET https://api.example.com/v1", "Request attempted")},
 		{"task", `{"task_name":"/root/locate_versioning"}`,
-			New("person.2", "Running Locate versioning", "Ran Locate versioning", "Subagent failed: Locate versioning")},
+			New(KindAgent, "Running Locate versioning", "Ran Locate versioning", "Subagent failed: Locate versioning")},
 		{"browser", `{"action":"snapshot"}`,
-			New("safari", "Reading the browser", "Read the browser", "Browser action failed")},
+			New(KindBrowser, "Reading the browser", "Read the browser", "Browser action failed")},
 		{"browser", `{"action":"click"}`,
-			New("safari", "Controlling the browser", "Controlled the browser", "Browser action failed")},
-		{"think", `{}`, New("brain", "Thinking", "Thought", "Thinking failed")},
+			New(KindBrowser, "Controlling the browser", "Controlled the browser", "Browser action failed")},
+		{"think", `{}`, New(KindTool, "Thinking", "Thought", "Thinking failed")},
 		{"mcp__mcp_stripe_com__get_balance_summary", `{}`,
-			New("powerplug.fill", "Get balance summary · stripe.com", "Get balance summary · stripe.com", "Get balance summary attempted")},
+			New(KindMCP, "Get balance summary · stripe.com", "Get balance summary · stripe.com", "Get balance summary attempted")},
 		{"mcp__repogo__browser", `{}`,
-			New("powerplug.fill", "Browser · repogo", "Browser · repogo", "Browser attempted")},
+			New(KindMCP, "Browser · repogo", "Browser · repogo", "Browser attempted")},
 		{"getBalance_summary", `{}`,
-			New("wrench.and.screwdriver", "Running Get Balance Summary", "Ran Get Balance Summary", "Get Balance Summary attempted")},
+			New(KindTool, "Running Get Balance Summary", "Ran Get Balance Summary", "Get Balance Summary attempted")},
 		{"", `{}`,
-			New("wrench.and.screwdriver", "Running Tool", "Ran Tool", "Tool attempted")},
+			New(KindTool, "Running Tool", "Ran Tool", "Tool attempted")},
 	} {
 		if got := Shared(tc.name, args(t, tc.input)); got != tc.want {
 			t.Errorf("%s %s:\n got %+v\nwant %+v", tc.name, tc.input, got, tc.want)
@@ -87,7 +87,7 @@ func TestSharedVocabulary(t *testing.T) {
 // A malformed MCP name is an ordinary tool, not an empty server or tool.
 func TestMCPNeedsServerAndTool(t *testing.T) {
 	for _, name := range []string{"mcp__", "mcp__server__", "mcp____tool"} {
-		if got := Shared(name, nil); got.Icon != "wrench.and.screwdriver" {
+		if got := Shared(name, nil); got.Kind != KindTool {
 			t.Errorf("%q labelled as MCP: %+v", name, got)
 		}
 	}
@@ -172,28 +172,21 @@ func TestQuestionTitle(t *testing.T) {
 
 func TestToolSearch(t *testing.T) {
 	labelOf := func(name string) Label { return Shared(name, nil) }
-	for _, tc := range []struct{ input, icon, want string }{
-		{`{"query":"select:webSearch"}`, "globe", "Enabled Web Search"},
-		{`{"query":"select:webSearch,webFetch"}`, "wrench.and.screwdriver", "Enabled Web Search, Web Fetch"},
-		{`{"query":"select:mcp__neon__run_sql"}`, "powerplug.fill", "Enabled Run sql · neon"},
-		{`{"query":"select:A, B,C,D,E"}`, "wrench.and.screwdriver", "Enabled A, B, C and 2 more"},
-		{`{"query":"slack send"}`, "wrench.and.screwdriver", "Found slack send"},
-		{`{}`, "wrench.and.screwdriver", "Found tools"},
+	for _, tc := range []struct {
+		input string
+		kind  Kind
+		want  string
+	}{
+		{`{"query":"select:webSearch"}`, KindWeb, "Enabled Web Search"},
+		{`{"query":"select:webSearch,webFetch"}`, KindTool, "Enabled Web Search, Web Fetch"},
+		{`{"query":"select:mcp__neon__run_sql"}`, KindMCP, "Enabled Run sql · neon"},
+		{`{"query":"select:A, B,C,D,E"}`, KindTool, "Enabled A, B, C and 2 more"},
+		{`{"query":"slack send"}`, KindTool, "Found slack send"},
+		{`{}`, KindTool, "Found tools"},
 	} {
 		got := ToolSearch(args(t, tc.input), labelOf)
-		if got.Icon != tc.icon || got.Labels.Completed != tc.want {
-			t.Errorf("ToolSearch(%s) = %q %q, want %q %q", tc.input, got.Icon, got.Labels.Completed, tc.icon, tc.want)
+		if got.Kind != tc.kind || got.Labels.Completed != tc.want {
+			t.Errorf("ToolSearch(%s) = %q %q, want %q %q", tc.input, got.Kind, got.Labels.Completed, tc.kind, tc.want)
 		}
-	}
-}
-
-// The wire shape is an icon and a line per state.
-func TestLabelJSON(t *testing.T) {
-	b, err := json.Marshal(New("terminal", "a", "b", "c"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := `{"icon":"terminal","labels":{"active":"a","completed":"b","error":"c"}}`; string(b) != want {
-		t.Errorf("got %s, want %s", b, want)
 	}
 }

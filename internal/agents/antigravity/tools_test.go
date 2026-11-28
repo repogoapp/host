@@ -5,30 +5,32 @@ import (
 	"testing"
 
 	"github.com/repogoapp/host/internal/agent"
+	"github.com/repogoapp/host/internal/toollabel"
 )
 
 func TestAgysToolsReadLikeClaudesAndCodexs(t *testing.T) {
 	cases := []struct {
-		tool, input             string
-		icon, active, completed string
+		tool, input       string
+		kind              toollabel.Kind
+		active, completed string
 	}{
-		{"read_file", `{"Path":"/w/src/README.md","StartLine":1}`, "doc.text.magnifyingglass", "Reading README.md", "Read README.md"},
-		{"write_file", `{"Path":"/w/hi.txt","Content":"hi"}`, "square.and.pencil", "Editing hi.txt", "Edited hi.txt"},
-		{"edit_file", `{"Path":"/w/main.go","Target":"a","Replacement":"b"}`, "square.and.pencil", "Editing main.go", "Edited main.go"},
-		{"run_command", `{"CommandLine":"ls -1","toolSummary":"List directory contents"}`, "terminal", "List directory contents", "List directory contents"},
-		{"run_command", `{"CommandLine":"go test ./..."}`, "terminal", "go test ./...", "go test ./..."},
-		{"search_web", `{"query":"t3code github"}`, "globe", "Searching t3code github", "Searched t3code github"},
-		{"ask_question", `{"questions":[{"question":"Which colour?","options":["Red"]}]}`, "questionmark.bubble", "Which colour?", "Answered question"},
-		{"invoke_subagent", `{"Role":"Code reviewer","Prompt":"Review the diff"}`, "person.2", "Running Code reviewer", "Ran Code reviewer"},
-		{"manage_task", `{"Action":"status","TaskId":"t1"}`, "list.bullet.rectangle", "Checking task", "Checked task"},
-		{"manage_task", `{"Action":"kill","TaskId":"t1"}`, "stop.circle", "Stopping task", "Stopped task"},
-		{"mcp_repogo_6f15d105_chats_update", `{"chat_id":"c","title":"t"}`, "powerplug.fill", "Chats update · repogo", "Chats update · repogo"},
-		{"mcp_repogo_plugin_call", `{"method":"m"}`, "powerplug.fill", "Plugin call · repogo", "Plugin call · repogo"},
-		{"mcp_probe_ping", `{}`, "powerplug.fill", "Ping · probe", "Ping · probe"},
+		{"read_file", `{"Path":"/w/src/README.md","StartLine":1}`, toollabel.KindRead, "Reading README.md", "Read README.md"},
+		{"write_file", `{"Path":"/w/hi.txt","Content":"hi"}`, toollabel.KindEdit, "Editing hi.txt", "Edited hi.txt"},
+		{"edit_file", `{"Path":"/w/main.go","Target":"a","Replacement":"b"}`, toollabel.KindEdit, "Editing main.go", "Edited main.go"},
+		{"run_command", `{"CommandLine":"ls -1","toolSummary":"List directory contents"}`, toollabel.KindShell, "List directory contents", "List directory contents"},
+		{"run_command", `{"CommandLine":"go test ./..."}`, toollabel.KindShell, "go test ./...", "go test ./..."},
+		{"search_web", `{"query":"t3code github"}`, toollabel.KindWeb, "Searching t3code github", "Searched t3code github"},
+		{"ask_question", `{"questions":[{"question":"Which colour?","options":["Red"]}]}`, toollabel.KindQuestion, "Which colour?", "Answered question"},
+		{"invoke_subagent", `{"Role":"Code reviewer","Prompt":"Review the diff"}`, toollabel.KindAgent, "Running Code reviewer", "Ran Code reviewer"},
+		{"manage_task", `{"Action":"status","TaskId":"t1"}`, toollabel.KindWatch, "Checking task", "Checked task"},
+		{"manage_task", `{"Action":"kill","TaskId":"t1"}`, toollabel.KindStop, "Stopping task", "Stopped task"},
+		{"mcp_repogo_6f15d105_chats_update", `{"chat_id":"c","title":"t"}`, toollabel.KindMCP, "Chats update · repogo", "Chats update · repogo"},
+		{"mcp_repogo_plugin_call", `{"method":"m"}`, toollabel.KindMCP, "Plugin call · repogo", "Plugin call · repogo"},
+		{"mcp_probe_ping", `{}`, toollabel.KindMCP, "Ping · probe", "Ping · probe"},
 	}
 	for _, c := range cases {
 		l, _, ok := label(c.tool, json.RawMessage(c.input))
-		if !ok || l.Icon != c.icon || l.Labels.Active != c.active || l.Labels.Completed != c.completed {
+		if !ok || l.Kind != c.kind || l.Labels.Active != c.active || l.Labels.Completed != c.completed {
 			t.Errorf("%s %s: %+v", c.tool, c.input, l)
 		}
 	}

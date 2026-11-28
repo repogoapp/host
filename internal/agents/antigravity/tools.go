@@ -51,12 +51,12 @@ func label(tool string, input json.RawMessage) (toollabel.Label, map[string]any,
 	case "manage_task":
 		return task(text("Action")), args, true
 	case "schedule":
-		return toollabel.New("clock", "Scheduling", "Scheduled", "Scheduling attempted"), args, true
+		return toollabel.New(toollabel.KindSchedule, "Scheduling", "Scheduled", "Scheduling attempted"), args, true
 	case "send_message":
-		return toollabel.New("paperplane", "Messaging "+toollabel.Preview(text("Recipient"), 30, "an agent"),
+		return toollabel.New(toollabel.KindMessage, "Messaging "+toollabel.Preview(text("Recipient"), 30, "an agent"),
 			"Messaged "+toollabel.Preview(text("Recipient"), 30, "an agent"), "Message attempted"), args, true
 	case "define_subagent", "manage_subagents", "swarm":
-		return toollabel.New("person.3", "Managing agents", "Managed agents", "Managing agents attempted"), args, true
+		return toollabel.New(toollabel.KindAgents, "Managing agents", "Managed agents", "Managing agents attempted"), args, true
 	}
 	return toollabel.Shared(tool, args), args, true
 }
@@ -106,11 +106,11 @@ func toolOf(name string, args map[string]any) string {
 func task(action string) toollabel.Label {
 	switch strings.ToLower(action) {
 	case "kill", "stop", "cancel", "terminate":
-		return toollabel.New("stop.circle", "Stopping task", "Stopped task", "Stopping task attempted")
+		return toollabel.New(toollabel.KindStop, "Stopping task", "Stopped task", "Stopping task attempted")
 	case "input", "send_input", "write":
-		return toollabel.New("keyboard", "Sending input", "Sent input", "Sending input attempted")
+		return toollabel.New(toollabel.KindShell, "Sending input", "Sent input", "Sending input attempted")
 	}
-	return toollabel.New("list.bullet.rectangle", "Checking task", "Checked task", "Checking task attempted")
+	return toollabel.New(toollabel.KindWatch, "Checking task", "Checked task", "Checking task attempted")
 }
 
 // repogoServer is RepoGo's MCP server as agy names its tools: repogo, or

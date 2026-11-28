@@ -75,80 +75,80 @@ func label(name string, args map[string]any, text string) toollabel.Label {
 		return toollabel.Shell(args)
 	case "write_stdin":
 		if toollabel.String(args, "chars") == "" {
-			return toollabel.New("terminal", "Checking a running command", "Checked a running command", "Checking a command failed")
+			return toollabel.New(toollabel.KindShell, "Checking a running command", "Checked a running command", "Checking a command failed")
 		}
-		return toollabel.New("terminal", "Sending input to a command", "Sent input to a command", "Sending input failed")
+		return toollabel.New(toollabel.KindShell, "Sending input to a command", "Sent input to a command", "Sending input failed")
 	case "exec":
 		return codeCell(text)
 	case "web__run":
 		return webRun(args)
 	case "js":
 		title := toollabel.Preview(toollabel.String(args, "title"), 40, "code")
-		return toollabel.New("chevron.left.forwardslash.chevron.right", "Running "+title, "Ran "+title, "Code failed")
+		return toollabel.New(toollabel.KindCode, "Running "+title, "Ran "+title, "Code failed")
 	case "wait":
 		// A wait on a running code cell (`cell_id`); agents use wait_agent.
-		return toollabel.New("hourglass", "Waiting on running code", "Waited on running code", "Waiting failed")
+		return toollabel.New(toollabel.KindWait, "Waiting on running code", "Waited on running code", "Waiting failed")
 	case "sleep":
 		span := ""
 		if seconds := toollabel.Int(args, "duration_ms") / 1000; seconds > 0 {
 			span = fmt.Sprintf(" %ds", seconds)
 		}
-		return toollabel.New("clock", "Waiting"+span, "Waited"+span, "Waiting failed")
+		return toollabel.New(toollabel.KindWait, "Waiting"+span, "Waited"+span, "Waiting failed")
 	case "apply_patch":
 		if text == "" {
 			text = toollabel.String(args, "input")
 		}
 		return patch(text)
 	case "update_plan":
-		return toollabel.New("checklist", "Updating the plan", "Updated the plan", "Updating the plan failed")
+		return toollabel.New(toollabel.KindTodo, "Updating the plan", "Updated the plan", "Updating the plan failed")
 	case "view_image":
 		file := toollabel.FileName(toollabel.String(args, "path"), "an image")
-		return toollabel.New("photo", "Viewing "+file, "Viewed "+file, "Viewing an image failed")
+		return toollabel.New(toollabel.KindImage, "Viewing "+file, "Viewed "+file, "Viewing an image failed")
 	case "request_user_input", "request_user_input_async":
-		return toollabel.New("questionmark.bubble", "Asking you a question", "Asked you a question", "Question failed")
+		return toollabel.New(toollabel.KindQuestion, "Asking you a question", "Asked you a question", "Question failed")
 	case "spawn_agent":
 		return toollabel.Subagent(args)
 	case "wait_agent":
-		return toollabel.New("hourglass", "Waiting for subagents", "Waited for subagents", "Waiting for subagents failed")
+		return toollabel.New(toollabel.KindWait, "Waiting for subagents", "Waited for subagents", "Waiting for subagents failed")
 	case "send_input", "send_message", "followup_task":
-		return toollabel.New("arrow.turn.down.right", "Messaging a subagent", "Messaged a subagent", "Messaging a subagent failed")
+		return toollabel.New(toollabel.KindMessage, "Messaging a subagent", "Messaged a subagent", "Messaging a subagent failed")
 	case "resume_agent":
-		return toollabel.New("arrow.clockwise", "Resuming a subagent", "Resumed a subagent", "Resuming a subagent failed")
+		return toollabel.New(toollabel.KindAgent, "Resuming a subagent", "Resumed a subagent", "Resuming a subagent failed")
 	case "interrupt_agent":
-		return toollabel.New("stop.circle", "Interrupting a subagent", "Interrupted a subagent", "Interrupting a subagent failed")
+		return toollabel.New(toollabel.KindStop, "Interrupting a subagent", "Interrupted a subagent", "Interrupting a subagent failed")
 	case "close_agent":
-		return toollabel.New("xmark.circle", "Closing a subagent", "Closed a subagent", "Closing a subagent failed")
+		return toollabel.New(toollabel.KindStop, "Closing a subagent", "Closed a subagent", "Closing a subagent failed")
 	case "list_agents":
-		return toollabel.New("list.bullet", "Listing subagents", "Listed subagents", "Listing subagents failed")
+		return toollabel.New(toollabel.KindAgents, "Listing subagents", "Listed subagents", "Listing subagents failed")
 	case "create_goal":
-		return toollabel.New("flag", "Setting a goal", "Set a goal", "Setting a goal failed")
+		return toollabel.New(toollabel.KindGoal, "Setting a goal", "Set a goal", "Setting a goal failed")
 	case "update_goal":
 		if toollabel.String(args, "status") == "complete" {
-			return toollabel.New("flag.checkered", "Marking the goal done", "Marked the goal done", "Updating the goal failed")
+			return toollabel.New(toollabel.KindGoal, "Marking the goal done", "Marked the goal done", "Updating the goal failed")
 		}
-		return toollabel.New("flag", "Updating the goal", "Updated the goal", "Updating the goal failed")
+		return toollabel.New(toollabel.KindGoal, "Updating the goal", "Updated the goal", "Updating the goal failed")
 	case "get_goal":
-		return toollabel.New("flag", "Checking the goal", "Checked the goal", "Checking the goal failed")
+		return toollabel.New(toollabel.KindGoal, "Checking the goal", "Checked the goal", "Checking the goal failed")
 	case "curr_time", "clock__curr_time":
-		return toollabel.New("clock", "Checking the time", "Checked the time", "Checking the time failed")
+		return toollabel.New(toollabel.KindTime, "Checking the time", "Checked the time", "Checking the time failed")
 	case "imagegen", "image_gen__imagegen":
-		return toollabel.New("photo", "Generating an image", "Generated an image", "Image generation failed")
+		return toollabel.New(toollabel.KindImage, "Generating an image", "Generated an image", "Image generation failed")
 	case "tool_search":
 		return toollabel.ToolSearch(args, func(name string) toollabel.Label { return label(name, nil, "") })
 	case "request_permissions":
-		return toollabel.New("lock.shield", "Asking for permission", "Asked for permission", "Permission request failed")
+		return toollabel.New(toollabel.KindQuestion, "Asking for permission", "Asked for permission", "Permission request failed")
 	case "list_mcp_resources", "list_mcp_resource_templates":
-		return toollabel.New("powerplug.fill", "Listing MCP resources", "Listed MCP resources", "Listing MCP resources failed")
+		return toollabel.New(toollabel.KindMCP, "Listing MCP resources", "Listed MCP resources", "Listing MCP resources failed")
 	case "read_mcp_resource":
-		return toollabel.New("powerplug.fill", "Reading an MCP resource", "Read an MCP resource", "Reading an MCP resource failed")
+		return toollabel.New(toollabel.KindMCP, "Reading an MCP resource", "Read an MCP resource", "Reading an MCP resource failed")
 	case "send_message_to_user_async":
-		return toollabel.New("bubble.left", "Messaging you", "Messaged you", "Messaging you failed")
+		return toollabel.New(toollabel.KindMessage, "Messaging you", "Messaged you", "Messaging you failed")
 	case "wait_for_environment":
-		return toollabel.New("hourglass", "Waiting for the environment", "Waited for the environment", "Waiting for the environment failed")
+		return toollabel.New(toollabel.KindWait, "Waiting for the environment", "Waited for the environment", "Waiting for the environment failed")
 	case "list_available_plugins_to_install":
-		return toollabel.New("puzzlepiece.extension", "Listing plugins", "Listed plugins", "Listing plugins failed")
+		return toollabel.New(toollabel.KindMCP, "Listing plugins", "Listed plugins", "Listing plugins failed")
 	case "request_plugin_install":
-		return toollabel.New("puzzlepiece.extension", "Asking to install a plugin", "Asked to install a plugin", "Plugin install request failed")
+		return toollabel.New(toollabel.KindMCP, "Asking to install a plugin", "Asked to install a plugin", "Plugin install request failed")
 	}
 	return toollabel.Shared(name, args)
 }
@@ -158,7 +158,7 @@ func label(name string, args map[string]any, text string) toollabel.Label {
 func codeCell(script string) toollabel.Label {
 	calls := codeCellCalls(script)
 	if len(calls) == 0 {
-		return toollabel.New("chevron.left.forwardslash.chevron.right", "Running code", "Ran code", "Code failed")
+		return toollabel.New(toollabel.KindCode, "Running code", "Ran code", "Code failed")
 	}
 	work := cellWork(calls)
 	if len(work) == 1 {
@@ -227,24 +227,24 @@ func cellSummary(calls []cellCall) toollabel.Label {
 	}
 	if commands == len(calls) {
 		line := callLabel(first).Labels.Completed + fmt.Sprintf(" and %d more", commands-1)
-		return toollabel.New("terminal", line, line, "Command attempted")
+		return toollabel.New(toollabel.KindShell, line, line, "Command attempted")
 	}
 
 	type phrase struct{ active, done string }
 	var phrases []phrase
-	icon := ""
+	var kind toollabel.Kind
 	if len(files) > 0 {
 		what := fmt.Sprintf("%d files", len(files))
 		if len(files) == 1 {
 			what = toollabel.FileName(files[0], "a file")
 		}
 		phrases = append(phrases, phrase{"editing " + what, "edited " + what})
-		icon = "square.and.pencil"
+		kind = toollabel.KindEdit
 	}
 	if webs > 0 {
 		phrases = append(phrases, phrase{"searching the web", "searched the web"})
-		if icon == "" {
-			icon = "globe"
+		if kind == "" {
+			kind = toollabel.KindWeb
 		}
 	}
 	if commands > 0 {
@@ -253,8 +253,8 @@ func cellSummary(calls []cellCall) toollabel.Label {
 			what = fmt.Sprintf("%d commands", commands)
 		}
 		phrases = append(phrases, phrase{"running " + what, "ran " + what})
-		if icon == "" {
-			icon = "terminal"
+		if kind == "" {
+			kind = toollabel.KindShell
 		}
 	}
 	if others > 0 {
@@ -263,15 +263,15 @@ func cellSummary(calls []cellCall) toollabel.Label {
 			what = fmt.Sprintf("%d tools", others)
 		}
 		phrases = append(phrases, phrase{"using " + what, "used " + what})
-		if icon == "" {
-			icon = "wrench.and.screwdriver"
+		if kind == "" {
+			kind = toollabel.KindTool
 		}
 	}
 	active, done := make([]string, len(phrases)), make([]string, len(phrases))
 	for i, p := range phrases {
 		active[i], done[i] = p.active, p.done
 	}
-	return toollabel.New(icon, sentence(active), sentence(done), "Code failed")
+	return toollabel.New(kind, sentence(active), sentence(done), "Code failed")
 }
 
 // sentence joins phrases as "a, b and c", capitalized.
@@ -303,16 +303,16 @@ func webRun(args map[string]any) toollabel.Label {
 		if site == "" {
 			site = "a page"
 		}
-		return toollabel.New("globe", "Reading "+site, "Read "+site, "Opening a page failed")
+		return toollabel.New(toollabel.KindWeb, "Reading "+site, "Read "+site, "Opening a page failed")
 	}
 	if pattern := first("find", "pattern"); pattern != "" {
 		p := toollabel.Preview(pattern, 40, "text")
-		return toollabel.New("globe", "Finding "+p+" in a page", "Found "+p+" in a page", "Finding in a page failed")
+		return toollabel.New(toollabel.KindWeb, "Finding "+p+" in a page", "Found "+p+" in a page", "Finding in a page failed")
 	}
 	if len(toollabel.Dicts(args, "click")) > 0 {
-		return toollabel.New("globe", "Opening a link", "Opened a link", "Opening a link failed")
+		return toollabel.New(toollabel.KindWeb, "Opening a link", "Opened a link", "Opening a link failed")
 	}
-	return toollabel.New("globe", "Using the web", "Used the web", "Web lookup failed")
+	return toollabel.New(toollabel.KindWeb, "Using the web", "Used the web", "Web lookup failed")
 }
 
 // patch labels an apply_patch by the file it touches, or how many.
@@ -325,7 +325,7 @@ func patch(text string) toollabel.Label {
 	case len(files) > 1:
 		what = fmt.Sprintf("%d files", len(files))
 	}
-	return toollabel.New("square.and.pencil", "Editing "+what, "Edited "+what, "Edit attempted")
+	return toollabel.New(toollabel.KindEdit, "Editing "+what, "Edited "+what, "Edit attempted")
 }
 
 // patchFiles is the files an apply_patch touches, in order.

@@ -31,7 +31,7 @@ func (f fake) ToolRow(call agent.ToolCall) Tool {
 		return Tool{}
 	}
 	args, _ := toollabel.Input(call.Input)
-	return Labeled(call.Name, toollabel.New("terminal", "Running "+call.Name, "Ran "+call.Name, "Failed"), args)
+	return Labeled(call.Name, toollabel.New(toollabel.KindShell, "Running "+call.Name, "Ran "+call.Name, "Failed"), args)
 }
 
 func toolRow(t *testing.T, kind string, call agent.ToolCall) store.Message {
@@ -61,7 +61,7 @@ func TestPageCarriesLabelsNotPayloads(t *testing.T) {
 		EventCount: 9, NextIndex: 9, FirstIndex: 6, HasBefore: true,
 		Events: []Message{
 			{Index: 6, Kind: "text", Turn: "t1", Text: "Looking.", At: 100},
-			{Kind: "tool_call", Tool: &Tool{CallID: "c1", Name: "Read", State: StateRunning, Icon: "terminal",
+			{Kind: "tool_call", Tool: &Tool{CallID: "c1", Name: "Read", State: StateRunning, Kind: toollabel.KindShell, Icon: "terminal",
 				Labels: &toollabel.Lines{Active: "Running Read", Completed: "Ran Read", Error: "Failed"}, File: "main.go"}},
 			{Kind: "tool_result", Tool: &Tool{CallID: "c1", State: StateCompleted}},
 		},
@@ -251,5 +251,25 @@ func TestSameRow(t *testing.T) {
 	moved.At = 31
 	if b.SameRow("claude", launched, moved) {
 		t.Error("a row with another time read as the same row")
+	}
+}
+
+// A row sends its kind, and the kind's SF Symbol for apps that read only the
+// icon; a kind those apps' hosts never named reads as a wrench.
+func TestToolSendsKindAndLegacyIcon(t *testing.T) {
+	row := Labeled("Bash", toollabel.New(toollabel.KindShell, "a", "b", "c"), nil)
+	b, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"kind":"shell","icon":"terminal"`; !strings.Contains(string(b), want) {
+		t.Errorf("got %s, want it to hold %s", b, want)
+	}
+	for kind, want := range map[toollabel.Kind]string{
+		toollabel.KindEdit: "square.and.pencil", toollabel.KindMCP: "powerplug.fill", "teleport": "wrench.and.screwdriver",
+	} {
+		if got := legacyIcon(kind); got != want {
+			t.Errorf("legacyIcon(%s) = %s, want %s", kind, got, want)
+		}
 	}
 }

@@ -57,7 +57,7 @@ type Config struct {
 	// initialize doesn't say so.
 	MCPOverHTTP bool
 	// Label names a tool call by the agent's own name for the tool and its
-	// input: the row's icon and lines, and the input as the shared labels read
+	// input: the row's kind and lines, and the input as the shared labels read
 	// it (path, command, url). Set, calls are recorded under the tool's name
 	// and labelled by it; unset, by the title the agent gave each call.
 	Label func(tool string, input json.RawMessage) (toollabel.Label, map[string]any, bool)

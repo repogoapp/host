@@ -56,7 +56,7 @@ func label(name string, args map[string]any) toollabel.Label {
 		return toollabel.Workflow(args)
 	case "TaskCreate":
 		subject := toollabel.Preview(toollabel.String(args, "subject"), 48, "task")
-		return toollabel.New("checklist", "Creating task: "+subject, "Created task", "Task creation attempted")
+		return toollabel.New(toollabel.KindTodo, "Creating task: "+subject, "Created task", "Task creation attempted")
 	case "TaskUpdate":
 		return taskUpdate(args)
 	case "TodoWrite":
@@ -71,28 +71,28 @@ func label(name string, args map[string]any) toollabel.Label {
 		return toollabel.ExitPlanMode()
 	case "Skill":
 		skill := toollabel.Preview(toollabel.String(args, "skill"), 40, "skill")
-		return toollabel.New("arrow.down.doc", "Loading skill: "+skill, "Loaded skill: "+skill, "Skill load attempted")
+		return toollabel.New(toollabel.KindSkill, "Loading skill: "+skill, "Loaded skill: "+skill, "Skill load attempted")
 	case "Monitor":
 		what := toollabel.Preview(toollabel.String(args, "description"), 40, "a background task")
-		return toollabel.New("waveform.path.ecg", "Watching "+what, "Watched "+what, "Watching failed")
+		return toollabel.New(toollabel.KindWatch, "Watching "+what, "Watched "+what, "Watching failed")
 	case "TaskOutput":
-		return toollabel.New("text.alignleft", "Reading background output", "Read background output", "Reading output failed")
+		return toollabel.New(toollabel.KindRead, "Reading background output", "Read background output", "Reading output failed")
 	case "TaskStop":
-		return toollabel.New("stop.circle", "Stopping a background task", "Stopped a background task", "Stopping failed")
+		return toollabel.New(toollabel.KindStop, "Stopping a background task", "Stopped a background task", "Stopping failed")
 	case "SendMessage":
 		target := "another agent"
 		if to := toollabel.String(args, "to"); to != "" {
 			target = toollabel.Preview(to, 30, "")
 		}
-		return toollabel.New("arrow.turn.down.right", "Messaging "+target, "Messaged "+target, "Messaging failed")
+		return toollabel.New(toollabel.KindMessage, "Messaging "+target, "Messaged "+target, "Messaging failed")
 	case "ListAgents":
-		return toollabel.New("list.bullet", "Listing agents", "Listed agents", "Listing agents failed")
+		return toollabel.New(toollabel.KindAgents, "Listing agents", "Listed agents", "Listing agents failed")
 	case "ScheduleWakeup":
-		return toollabel.New("alarm", "Scheduling a wake-up", "Scheduled a wake-up", "Scheduling failed")
+		return toollabel.New(toollabel.KindSchedule, "Scheduling a wake-up", "Scheduled a wake-up", "Scheduling failed")
 	case "LSP":
-		return toollabel.New("curlybraces", "Asking the language server", "Asked the language server", "Language server failed")
+		return toollabel.New(toollabel.KindCode, "Asking the language server", "Asked the language server", "Language server failed")
 	case "PushNotification":
-		return toollabel.New("bell", "Sending a notification", "Sent a notification", "Notification failed")
+		return toollabel.New(toollabel.KindNotify, "Sending a notification", "Sent a notification", "Notification failed")
 	}
 	return toollabel.Shared(name, args)
 }
@@ -107,5 +107,5 @@ func taskUpdate(args map[string]any) toollabel.Label {
 	if subject, ok := args["subject"].(string); ok {
 		task = toollabel.Preview(subject, 42, id)
 	}
-	return toollabel.New("checklist", "Updating task "+task, "Updated task", "Task update attempted")
+	return toollabel.New(toollabel.KindTodo, "Updating task "+task, "Updated task", "Task update attempted")
 }

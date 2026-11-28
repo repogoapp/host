@@ -5,20 +5,22 @@ import (
 	"testing"
 
 	"github.com/repogoapp/host/internal/agent"
+	"github.com/repogoapp/host/internal/toollabel"
 )
 
-func TestToolRowIsTheAgentsTitleWithAnIconForItsInput(t *testing.T) {
+func TestToolRowIsTheAgentsTitleWithAKindForItsInput(t *testing.T) {
 	p := &Provider{}
 	for _, c := range []struct {
-		title, input, icon string
+		title, input string
+		kind         toollabel.Kind
 	}{
-		{"Search Tesla news", `{"query":"Tesla news"}`, "magnifyingglass"},
-		{"Run npm cache clean", `{"command":"npm cache clean --force"}`, "terminal"},
-		{"Fetch the page", `{"url":"https://eve.dev"}`, "globe"},
-		{"Roll dice", `{"count":2}`, "wrench.and.screwdriver"},
+		{"Search Tesla news", `{"query":"Tesla news"}`, toollabel.KindSearch},
+		{"Run npm cache clean", `{"command":"npm cache clean --force"}`, toollabel.KindShell},
+		{"Fetch the page", `{"url":"https://eve.dev"}`, toollabel.KindWeb},
+		{"Roll dice", `{"count":2}`, toollabel.KindTool},
 	} {
 		row := p.ToolRow(agent.ToolCall{Name: c.title, Input: json.RawMessage(c.input)})
-		if row.Name != c.title || row.Icon != c.icon || row.Labels == nil || row.Labels.Completed != c.title {
+		if row.Name != c.title || row.Kind != c.kind || row.Labels == nil || row.Labels.Completed != c.title {
 			t.Fatalf("%s: %+v %+v", c.title, row, row.Labels)
 		}
 	}

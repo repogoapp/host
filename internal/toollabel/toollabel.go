@@ -1,4 +1,4 @@
-// Package toollabel names tool calls for the chat: an SF Symbol and a line for
+// Package toollabel names tool calls for the chat: their Kind and a line for
 // each state. It holds the vocabulary every agent shares (generic tool names,
 // MCP tools) and the builders providers label with.
 package toollabel
@@ -16,8 +16,8 @@ import (
 
 // Label is one tool call as the chat draws it.
 type Label struct {
-	Icon   string `json:"icon"`
-	Labels Lines  `json:"labels"`
+	Kind   Kind
+	Labels Lines
 }
 
 // Lines is what the row says while the call runs, after it completes, and
@@ -28,9 +28,9 @@ type Lines struct {
 	Error     string `json:"error"`
 }
 
-// New is a label from its icon and three lines.
-func New(icon, active, completed, failed string) Label {
-	return Label{Icon: icon, Labels: Lines{Active: active, Completed: completed, Error: failed}}
+// New is a label from its kind and three lines.
+func New(kind Kind, active, completed, failed string) Label {
+	return Label{Kind: kind, Labels: Lines{Active: active, Completed: completed, Error: failed}}
 }
 
 // Input reads a tool call's input. A JSON object comes back as args; a string
@@ -63,7 +63,7 @@ func Shared(name string, args map[string]any) Label {
 	case "delete":
 		return Delete(args)
 	case "move":
-		return New("arrow.right.doc.on.clipboard", "Moving file", "Moved file", "Failed to move file")
+		return New(KindEdit, "Moving file", "Moved file", "Failed to move file")
 	case "execute", "bash":
 		return Shell(args)
 	case "ls":
@@ -73,9 +73,9 @@ func Shared(name string, args map[string]any) Label {
 	case "glob":
 		return Glob(args)
 	case "think":
-		return New("brain", "Thinking", "Thought", "Thinking failed")
+		return New(KindTool, "Thinking", "Thought", "Thinking failed")
 	case "switch_mode":
-		return New("arrow.triangle.2.circlepath", "Switching mode", "Switched mode", "Failed to switch mode")
+		return New(KindTool, "Switching mode", "Switched mode", "Failed to switch mode")
 	case "webSearch", "web_search", "google_search", "perplexity_search":
 		return WebSearch(String(args, "query"))
 	case "webFetch", "web_fetch":
@@ -104,19 +104,19 @@ func Shared(name string, args map[string]any) Label {
 // Read is a file read: the file's name, or "files" without one.
 func Read(args map[string]any) Label {
 	file := FileName(filePath(args), "files")
-	return New("doc.text.magnifyingglass", "Reading "+file, "Read "+file, "Reading files attempted")
+	return New(KindRead, "Reading "+file, "Read "+file, "Reading files attempted")
 }
 
 // Edit is a file edit or write: both read as editing the file.
 func Edit(args map[string]any) Label {
 	file := FileName(filePath(args), "file")
-	return New("square.and.pencil", "Editing "+file, "Edited "+file, "Editing file attempted")
+	return New(KindEdit, "Editing "+file, "Edited "+file, "Editing file attempted")
 }
 
 // Delete is a file deletion.
 func Delete(args map[string]any) Label {
 	file := FileName(filePath(args), "file")
-	return New("trash", "Deleting "+file, "Deleted "+file, "Deleting file attempted")
+	return New(KindEdit, "Deleting "+file, "Deleted "+file, "Deleting file attempted")
 }
 
 // Shell is a command: the agent's own description of it when it gave one
@@ -127,7 +127,7 @@ func Shell(args map[string]any) Label {
 		line = ShellCommand(args)
 	}
 	line = Preview(line, 40, "command")
-	return New("terminal", line, line, "Command attempted")
+	return New(KindShell, line, line, "Command attempted")
 }
 
 // ShellCommand is the command a shell call runs: `command` or `cmd` as text,
@@ -154,31 +154,31 @@ func ShellCommand(args map[string]any) string {
 // List is a directory listing.
 func List(args map[string]any) Label {
 	dir := shortPath(String(args, "path"))
-	return New("folder", "Listing "+dir, "Listed "+dir, "Listing directory attempted")
+	return New(KindRead, "Listing "+dir, "Listed "+dir, "Listing directory attempted")
 }
 
 // Grep is a search of file contents.
 func Grep(args map[string]any) Label {
 	pattern := Preview(String(args, "pattern"), 40, "code")
-	return New("magnifyingglass", "Searching "+pattern, "Searched "+pattern, "Grep search attempted")
+	return New(KindSearch, "Searching "+pattern, "Searched "+pattern, "Grep search attempted")
 }
 
 // Glob is a search for file names.
 func Glob(args map[string]any) Label {
 	pattern := Preview(String(args, "pattern"), 40, "files")
-	return New("doc.text.magnifyingglass", "Searching "+pattern, "Searched "+pattern, "Glob search attempted")
+	return New(KindSearch, "Searching "+pattern, "Searched "+pattern, "Glob search attempted")
 }
 
 // WebSearch is a search of the web for query.
 func WebSearch(query string) Label {
 	q := Preview(query, 40, "web")
-	return New("globe", "Searching "+q, "Searched "+q, "Web search attempted")
+	return New(KindWeb, "Searching "+q, "Searched "+q, "Web search attempted")
 }
 
 // WebFetch is a page fetched by URL.
 func WebFetch(args map[string]any) Label {
 	u := Preview(String(args, "url"), 50, "URL")
-	return New("arrow.down.circle", "Fetching "+u, "Fetched "+u, "Fetch attempted")
+	return New(KindFetch, "Fetching "+u, "Fetched "+u, "Fetch attempted")
 }
 
 // Fetch is an HTTP request.
@@ -188,14 +188,14 @@ func Fetch(args map[string]any) Label {
 		method = "GET"
 	}
 	u := Preview(String(args, "url"), 50, "URL")
-	return New("network", method+" "+u, "Sent "+method+" "+u, "Request attempted")
+	return New(KindFetch, method+" "+u, "Sent "+method+" "+u, "Request attempted")
 }
 
 // Subagent is a call that starts another agent, titled by what it was asked
 // to do.
 func Subagent(args map[string]any) Label {
 	title := Preview(subagentTitle(args), 40, "a subagent")
-	return New("person.2", "Running "+title, "Ran "+title, "Subagent failed: "+title)
+	return New(KindAgent, "Running "+title, "Ran "+title, "Subagent failed: "+title)
 }
 
 // Workflow is a Claude Workflow call, titled by its script's name, or the
@@ -206,7 +206,7 @@ func Workflow(args map[string]any) Label {
 		name = match[1]
 	}
 	title := Preview(name, 40, "a workflow")
-	return New("person.3", "Running "+title, "Ran "+title, "Workflow failed: "+title)
+	return New(KindAgents, "Running "+title, "Ran "+title, "Workflow failed: "+title)
 }
 
 // workflowName is the `name` in a workflow script's `meta` literal.
@@ -240,7 +240,7 @@ func Todos(args map[string]any) Label {
 	if n == 1 {
 		count = "1 todo"
 	}
-	return New("checklist", "Updating "+count, "Updated "+count, "Updating todos attempted")
+	return New(KindTodo, "Updating "+count, "Updated "+count, "Updating todos attempted")
 }
 
 // Question is a question put to the user, titled by its header.
@@ -254,39 +254,39 @@ func Question(args map[string]any) Label {
 		title = String(first, "question")
 	}
 	title = Preview(title, 48, "Question")
-	return New("questionmark.bubble", title, "Answered question", "Question attempted")
+	return New(KindQuestion, title, "Answered question", "Question attempted")
 }
 
 // Browser is RepoGo's browser, driven by the agent.
 func Browser(args map[string]any) Label {
 	if String(args, "action") == "snapshot" {
-		return New("safari", "Reading the browser", "Read the browser", "Browser action failed")
+		return New(KindBrowser, "Reading the browser", "Read the browser", "Browser action failed")
 	}
-	return New("safari", "Controlling the browser", "Controlled the browser", "Browser action failed")
+	return New(KindBrowser, "Controlling the browser", "Controlled the browser", "Browser action failed")
 }
 
 // ToolSearch is tools switched on by name (`select:WebSearch,WebFetch`) or
 // found by keyword. Named tools read as labelOf names them, and take their
-// icon when they share one, so enabling WebSearch shows the globe.
+// kind when they share one, so enabling WebSearch reads as KindWeb.
 func ToolSearch(args map[string]any, labelOf func(name string) Label) Label {
 	query := String(args, "query")
 	selected, isSelect := strings.CutPrefix(query, "select:")
 	if !isSelect {
 		what := Preview(query, 40, "tools")
-		return New("wrench.and.screwdriver", "Finding "+what, "Found "+what, "Tool search attempted")
+		return New(KindTool, "Finding "+what, "Found "+what, "Tool search attempted")
 	}
 	var names []string
-	icon := ""
+	var kind Kind
 	for _, name := range strings.Split(selected, ",") {
 		if name = strings.TrimSpace(name); name == "" {
 			continue
 		}
 		names = append(names, toolName(name))
-		switch tool := labelOf(name).Icon; {
-		case icon == "":
-			icon = tool
-		case icon != tool:
-			icon = "wrench.and.screwdriver"
+		switch tool := labelOf(name).Kind; {
+		case kind == "":
+			kind = tool
+		case kind != tool:
+			kind = KindTool
 		}
 	}
 	what := "tools"
@@ -296,10 +296,10 @@ func ToolSearch(args map[string]any, labelOf func(name string) Label) Label {
 			what += fmt.Sprintf(" and %d more", len(names)-3)
 		}
 	}
-	if icon == "" {
-		icon = "wrench.and.screwdriver"
+	if kind == "" {
+		kind = KindTool
 	}
-	return New(icon, "Enabling "+what, "Enabled "+what, "Tool enable attempted")
+	return New(kind, "Enabling "+what, "Enabled "+what, "Tool enable attempted")
 }
 
 // toolName is a tool's name as a reader says it: `WebSearch` is "Web Search",
@@ -313,18 +313,18 @@ func toolName(name string) string {
 
 // EnterPlanMode starts planning before any edits.
 func EnterPlanMode() Label {
-	return New("list.bullet.clipboard", "Entering plan mode", "Planning the approach", "Plan mode attempted")
+	return New(KindTodo, "Entering plan mode", "Planning the approach", "Plan mode attempted")
 }
 
 // ExitPlanMode hands the plan to the user for approval.
 func ExitPlanMode() Label {
-	return New("checkmark.circle", "Finishing the plan", "Presented plan for approval", "Plan attempted")
+	return New(KindTodo, "Finishing the plan", "Presented plan for approval", "Plan attempted")
 }
 
 // fallback is a tool nothing else names: its name, humanized.
 func fallback(name string) Label {
 	label := humanizeToolName(name)
-	return New("wrench.and.screwdriver", "Running "+label, "Ran "+label, label+" attempted")
+	return New(KindTool, "Running "+label, "Ran "+label, label+" attempted")
 }
 
 // mcp labels `mcp__<server>__<tool>`: the tool humanized, qualified by its
@@ -345,7 +345,7 @@ func mcp(name string) (Label, bool) {
 	if source != "" {
 		line = action + " · " + source
 	}
-	return New("powerplug.fill", line, line, action+" attempted"), true
+	return New(KindMCP, line, line, action+" attempted"), true
 }
 
 // Preview collapses whitespace runs to one space and cuts to max characters,

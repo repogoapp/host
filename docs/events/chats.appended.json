@@ -13,6 +13,7 @@
         "calls": [
           "calls"
         ],
+        "kind": "kind",
         "icon": "icon",
         "labels": {
           "active": "active",
