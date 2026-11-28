@@ -6,8 +6,9 @@ Every push the host sends is sealed for the phone it goes to: alerts, Live Activ
 
 - The phone makes 32 random bytes per host and sends them with `devices.push_key`, a paired method: it travels only over the phone's end-to-end TLS channel to the host, never readable by the relay.
 - The host keeps it in its 0600 identity file (`push_key` on the peer). Revoking the phone deletes it.
+- **Rotation.** Once its key is 30 days old, a phone sends a new one at its next hello. Until the host confirms it, the old one stays current and the new one is offered again at each hello; it already opens what a host that took it seals. When the host confirms it, the phone first saves the old key aside, then makes the new one current; if the save fails nothing moves and the next hello tries again. The new key's 30 days start then, and the old key is kept 48 hours more, for pushes sealed with it still on their way and Live Activities that reopen their box each time they draw. The host needs nothing new: it takes a new key at any time and seals with it from then on. A phone rotates only when it connects, so one that stays away keeps its key longer.
 - `enc = HKDF-SHA256(secret, salt empty, info "repogo-push-seal-v1 enc")`, 32 bytes.
-- `kid` is the first 4 bytes of `SHA-256("repogo-push-seal-v1 kid" ‖ secret)` in hex. `devices.hello` answers it as `push_key_id`, so a phone sends its key only when they differ.
+- `kid` is the first 4 bytes of `SHA-256("repogo-push-seal-v1 kid" ‖ secret)` in hex. `devices.hello` answers it as `push_key_id`, so a phone sends its key only when they differ or its key is due.
 
 ## Negotiation
 
@@ -40,14 +41,15 @@ Every push the host sends is sealed for the phone it goes to: alerts, Live Activ
 ## What the phones refuse
 
 - A box that doesn't open is never shown: cards draw "Open RepoGo to see activity", Android drops the message.
-- Once a host holds the phone's key, plaintext Live Activity states and Android messages from it are refused, since the relay could have written them. Android also drops plaintext naming no host, or a host it isn't paired with.
+- Once a host has held one of the phone's keys, plaintext Live Activity states and Android messages from it are refused, since the relay could have written them. That lasts until a hello says the host no longer seals: a host that lost the key sends nothing until it has one again. Android also drops plaintext naming no host, or a host it isn't paired with.
 - An alert carries when it was sent (`at`; Android's map, `timestamp`) inside the box. An alert with no time, one sent more than a day ago, or a box already opened, is a replay: an iPhone shows it as the fixed text, Android drops it. Both remember opened boxes, by their nonce bytes, for a day plus five minutes of clock skew, across restarts. Live Activity states are ordered by their own `at`, Android's Live Updates by generation and revision, so a late end still clears its card.
 - What a tap acts on (chat, page, link) comes only from the box: an iPhone drops the fields the relay sent beside it.
-- An iPhone can't refuse plaintext alerts: iOS runs the notification service extension only for `mutable-content`, which a relay can leave off. This ends when the apps stop reading plaintext altogether (the plan's step 8).
+- An iPhone can't refuse a plaintext alert: iOS draws an alert itself, and runs the notification service extension only when the push sets `mutable-content`, which a relay can leave off. So the relay, or anyone holding its push credentials, can always show made-up alert text. It can't read sealed content or make a tap do anything: what a tap opens comes only from the box. Step 8 stops the app from acting on plaintext at all; it doesn't stop iOS from showing it.
 
 ## Design limits
 
-- **No forward secrecy.** One secret seals every push for a phone and host until it changes. Whoever takes it, from the phone or the host, can open pushes they captured earlier. Re-pairing or a new key limits what comes after, not what came before.
+- **No forward secrecy.** One secret seals every push for a phone and host until it changes. Whoever takes it, from the phone or the host, can open the pushes they captured that were sealed with it. Rotation bounds that to about a month of pushes, and only once the old key is gone from the phone and the host, backups of the host's identity file included; it doesn't help against someone who still controls either end.
+- **Spoofed alerts on iOS.** A relay can show an alert with text of its choosing; it can't read sealed pushes or decide what a tap opens.
 - **A new TLS key means pairing again.** Rotating the host's TLS certificate doesn't teach paired phones the new pin.
 
 ## What stays visible
