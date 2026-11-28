@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -27,9 +26,9 @@ type runner struct {
 	home       string
 	// account is Claude's .claude.json, where it keeps each folder's trust.
 	account string
-	// declined is the folders whose settings the user chose not to trust, until restart.
-	trustMu  sync.Mutex
-	declined map[string]bool
+	// trust is each repo's answer kept until restart: every Not now, and a
+	// Trust in the home folder, which isn't saved.
+	trust agent.TrustAnswers
 	// adopt is the Manager's, set once as it starts: see agent.Joiner.
 	adopt func(chatID, cwd string)
 	// limits is the account's latest limits, as chat turns report them.
@@ -105,7 +104,8 @@ func (r *runner) acquireSession(ctx context.Context, req agent.TurnRequest, newI
 		// Restarting a busy session for a new setup would kill its background
 		// work, so it keeps the old setup; the first turn after the work ends
 		// restarts it with the new one.
-		reuse := matches && !s.closed && (s.fingerprint == fingerprint || busy)
+		// Never with broader settings than the turn may load.
+		reuse := matches && !s.closed && (s.fingerprint == fingerprint || busy && slices.Equal(s.sources, sources))
 		s.mu.Unlock()
 		if reuse {
 			select {
@@ -127,7 +127,7 @@ func (r *runner) acquireSession(ctx context.Context, req agent.TurnRequest, newI
 	if err != nil {
 		return nil, err
 	}
-	s.fingerprint = fingerprint
+	s.fingerprint, s.sources = fingerprint, sources
 	if !r.pool.Put(epoch, s.key, s, s.reapable, s.close) {
 		s.close()
 		return nil, errors.New("Claude session closed during startup")

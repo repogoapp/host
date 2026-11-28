@@ -65,6 +65,9 @@ type Config struct {
 	// the agent's own session id: the folder it ran in. A turn sent to one
 	// makes it RepoGo's, reopening the agent's session.
 	Adopt func(session string) (cwd string, ok bool)
+	// Trust runs before each turn, once the chat has its id: an error stops
+	// the turn before the agent starts in the folder. Nil runs every turn.
+	Trust func(ctx context.Context, cwd, chatID string, io agent.TurnIO) error
 }
 
 // Provider is this host's ACP runner and the transcripts it writes.
@@ -163,7 +166,15 @@ func (p *Provider) Send(ctx context.Context, req agent.TurnRequest, io agent.Tur
 	if err := c.file.event(agent.Event{Kind: agent.EventUserMessage, TurnID: io.TurnID, Text: req.Prompt}); err != nil {
 		return agent.Result{}, err
 	}
-	result, err := p.run(ctx, c, req, io)
+	// Asked once the turn is in the chat's file, so a no ends it there as a
+	// failed turn with its reason, which the phone shows.
+	var result agent.Result
+	if p.cfg.Trust != nil {
+		err = p.cfg.Trust(ctx, c.manifest.Workdir(), c.id, io)
+	}
+	if err == nil {
+		result, err = p.run(ctx, c, req, io)
+	}
 	result.SessionID = c.id
 	end := agent.Event{Kind: agent.EventTurnFinished, TurnID: io.TurnID, Usage: result.Usage}
 	if err != nil {

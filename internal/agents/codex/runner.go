@@ -33,6 +33,9 @@ type runner struct {
 	background *background
 	tokens     *toolTokens
 	owned      ownedTurns
+	// trust is each folder's answer kept until restart; a saved Trust is
+	// config.toml's.
+	trust agent.TrustAnswers
 }
 
 func (r *runner) Kind() agent.Kind { return agent.KindCodex }
@@ -57,6 +60,21 @@ func (r *runner) Send(ctx context.Context, req agent.TurnRequest, io agent.TurnI
 	}
 	if err != nil {
 		return agent.Result{}, err
+	}
+	if r.trustFolder(ctx, req, io, s.id) {
+		// Codex reads a folder's config as a thread opens. A thread with a
+		// rollout reopens now; a new one has none until its first turn, so
+		// it reopens on the next.
+		if req.SessionID == "" {
+			s.mu.Lock()
+			s.fingerprint = ""
+			s.mu.Unlock()
+		} else {
+			r.pool.Retire(s.key, s)
+			if s, err = r.acquireSession(ctx, req); err != nil {
+				return agent.Result{}, err
+			}
+		}
 	}
 	defer r.pool.Release(s.key, s)
 	result, err := s.send(ctx, req, io)

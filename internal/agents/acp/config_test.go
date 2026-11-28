@@ -3,10 +3,12 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -173,5 +175,28 @@ func TestAdoptedSessionsAreReopened(t *testing.T) {
 	}
 	if bad := send(t, p, agent.TurnRequest{Cwd: dir, SessionID: "unknown", Prompt: "hello"}, allowAll); bad.err == nil {
 		t.Fatal("an unknown chat was adopted")
+	}
+}
+
+// A turn its Trust refuses is still in the chat's history, as the message
+// sent and a failed turn whose reason the phone shows; the agent never runs.
+func TestARefusedTrustRecordsTheReason(t *testing.T) {
+	refused := errors.New("starts there only once you trust the folder")
+	p, dir := shipped(t, Config{Trust: func(context.Context, string, string, agent.TurnIO) error { return refused }})
+	got := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "hello"}, allowAll)
+	if !errors.Is(got.err, refused) || got.text != "" || got.chat == "" {
+		t.Fatalf("err %v text %q chat %q", got.err, got.text, got.chat)
+	}
+	events, err := readEvents(p.sessions.path(got.chat))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []agent.EventKind
+	for _, e := range events {
+		kinds = append(kinds, e.Kind)
+	}
+	last := events[len(events)-1]
+	if !slices.Contains(kinds, agent.EventUserMessage) || last.Kind != agent.EventTurnFailed || last.Error != refused.Error() {
+		t.Fatalf("history %v, last %+v", kinds, last)
 	}
 }

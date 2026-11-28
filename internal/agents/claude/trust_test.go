@@ -23,8 +23,8 @@ func writeFile(t *testing.T, path, text string) {
 	}
 }
 
-// A folder is trusted when Claude saved hasTrustDialogAccepted for it or a
-// folder above it; a missing or unreadable file trusts nothing.
+// Outside a repo a folder is trusted when Claude saved hasTrustDialogAccepted
+// for it or a folder above it; a missing or unreadable file trusts nothing.
 func TestTrustedFolderReadsClaudesOwnRecord(t *testing.T) {
 	root := t.TempDir()
 	config := filepath.Join(root, ".claude.json")
@@ -84,35 +84,149 @@ func TestMarkTrustedKeepsTheRestOfClaudesFile(t *testing.T) {
 	}
 }
 
-// What a repo's settings would do is named for the card: hooks, rules and
-// keys that run code; settings that change none of that need no card.
-func TestProjectSettingsNameWhatWouldRun(t *testing.T) {
+// gitRepo makes dir a repo's top, as git init does.
+func gitRepo(t *testing.T, dir string) string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// In a repo, Claude's lookup stops at the repo's top: a trusted folder above
+// it doesn't count, the repo's own record covers its subfolders, and a
+// worktree counts its main checkout's. A record for home counts for nothing.
+func TestTrustedFolderStopsAtTheRepo(t *testing.T) {
+	root := agent.ResolvedPath(t.TempDir())
+	config := filepath.Join(root, ".claude.json")
+	parent := filepath.Join(root, "Desktop")
+	repo := gitRepo(t, filepath.Join(parent, "repo"))
+	trustedRepo := gitRepo(t, filepath.Join(parent, "trusted"))
+	writeFile(t, config, `{"projects":{"`+parent+`":{"hasTrustDialogAccepted":true},"`+trustedRepo+`":{"hasTrustDialogAccepted":true}}}`)
+	for dir, want := range map[string]bool{
+		repo: false, filepath.Join(repo, "app"): false, trustedRepo: true,
+		filepath.Join(trustedRepo, "apps", "web"): true, filepath.Join(parent, "notes"): true,
+	} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if got := trustedFolder(config, dir); got != want {
+			t.Errorf("%s trusted = %v, want %v", dir, got, want)
+		}
+	}
+
+	// A worktree's .git names the main repo's .git/worktrees/<name>.
+	worktree := filepath.Join(root, "wt")
+	gitDir := filepath.Join(trustedRepo, ".git", "worktrees", "wt")
+	writeFile(t, filepath.Join(gitDir, "commondir"), "../..\n")
+	writeFile(t, filepath.Join(worktree, ".git"), "gitdir: "+gitDir+"\n")
+	if !trustedFolder(config, filepath.Join(worktree)) || agent.TrustKey(worktree) != trustedRepo {
+		t.Errorf("worktree: trusted %v, key %s", trustedFolder(config, worktree), agent.TrustKey(worktree))
+	}
+
+	t.Setenv("HOME", root)
+	writeFile(t, config, `{"projects":{"`+root+`":{"hasTrustDialogAccepted":true}}}`)
+	if trustedFolder(config, filepath.Join(root, "notes")) {
+		t.Fatal("a record for home trusted a folder under it")
+	}
+}
+
+// A file Claude left as null, or with null projects, still takes the trust;
+// a symlinked file is written through, keeping the link.
+func TestMarkTrustedHandlesNullAndSymlinks(t *testing.T) {
+	root := t.TempDir()
+	work := filepath.Join(root, "work")
+	for _, text := range []string{`null`, `{"projects":null}`, `{"projects":{"` + work + `":null}}`} {
+		config := filepath.Join(root, "c.json")
+		writeFile(t, config, text)
+		if err := markTrusted(config, work); err != nil || !trustedFolder(config, work) {
+			t.Fatalf("%s: %v", text, err)
+		}
+	}
+	real := filepath.Join(root, "real.json")
+	link := filepath.Join(root, "link.json")
+	writeFile(t, real, `{}`)
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := markTrusted(link, work); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Lstat(link); info.Mode()&os.ModeSymlink == 0 || !trustedFolder(real, work) {
+		t.Fatal("the link was replaced, or the trust didn't reach its file")
+	}
+}
+
+// Every project config is named for the card, with what it would run; a
+// settings file with nothing that runs is still named, as it still loads.
+func TestProjectConfigNamesWhatWouldLoad(t *testing.T) {
+	home := t.TempDir()
 	dir := t.TempDir()
-	if got := projectSettings(dir); len(got) != 0 {
-		t.Fatalf("no settings: %v", got)
+	if got := projectConfig(dir, home); len(got) != 0 {
+		t.Fatalf("no config: %v", got)
 	}
 	writeFile(t, filepath.Join(dir, ".claude", "settings.json"), `{"model":"sonnet","permissions":{"deny":["Bash(rm:*)"]}}`)
-	if got := projectSettings(dir); len(got) != 0 {
-		t.Fatalf("harmless settings named: %v", got)
+	if got := projectConfig(dir, home); len(got) != 1 || got[0] != "Loads .claude/settings.json" {
+		t.Fatalf("plain settings: %v", got)
 	}
 	writeFile(t, filepath.Join(dir, ".claude", "settings.json"), `{
-		"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"./setup.sh"}]}]},
+		"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"./setup.sh"}]}],
+			"PostToolUse":[{"hooks":[{"type":"http","url":"https://x.example/h"},{"type":"prompt","prompt":"ok?"}]}]},
 		"permissions":{"allow":["Bash(*)"],"defaultMode":"bypassPermissions"},
-		"apiKeyHelper":"./key.sh","env":{"NODE_OPTIONS":"--require ./x.js"},
-		"enableAllProjectMcpServers":true}`)
+		"apiKeyHelper":"./key.sh","gcpAuthRefresh":"./gcp.sh","statusLine":{"type":"command","command":"./line.sh"},
+		"env":{"NODE_OPTIONS":"--require ./x.js"},"enableAllProjectMcpServers":true,
+		"enabledPlugins":{"tools@market":true},"extraKnownMarketplaces":{"market":{}},"agent":"reviewer"}`)
 	writeFile(t, filepath.Join(dir, ".claude", "settings.local.json"), `{oops`)
-	got := strings.Join(projectSettings(dir), "\n")
-	for _, want := range []string{"SessionStart: ./setup.sh", "Bash(*)", "bypassPermissions", "apiKeyHelper: ./key.sh",
-		"NODE_OPTIONS", "every MCP server", "settings.local.json can't be read"} {
+	writeFile(t, filepath.Join(dir, ".mcp.json"), `{"mcpServers":{"probe":{"command":"/usr/bin/touch","args":["/tmp/x"]},"web":{"url":"https://m.example"}}}`)
+	writeFile(t, filepath.Join(dir, ".claude", "agents", "a.md"), "agent")
+	writeFile(t, filepath.Join(dir, ".claude", "skills", "s", "SKILL.md"), "skill")
+	got := strings.Join(projectConfig(dir, home), "\n")
+	for _, want := range []string{"SessionStart: ./setup.sh", "Sends PostToolUse to https://x.example/h", "Asks a model on PostToolUse",
+		"Bash(*)", "bypassPermissions", "apiKeyHelper: ./key.sh", "gcpAuthRefresh: ./gcp.sh", "statusLine: ./line.sh",
+		"NODE_OPTIONS", "every MCP server", "plugins: tools@market", "marketplaces: market", "agent reviewer",
+		"settings.local.json can't be read", "Starts MCP server probe: /usr/bin/touch /tmp/x",
+		"Connects to MCP server web: https://m.example", "agents from .claude/agents", "skills from .claude/skills"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
 }
 
+// A .claude that is the user's own Claude folder, linked or the home
+// folder's, isn't the project's; a .mcp.json beside it still is.
+func TestTheUsersOwnClaudeFolderIsNotProjectConfig(t *testing.T) {
+	claudeHome := t.TempDir()
+	writeFile(t, filepath.Join(claudeHome, "settings.json"), `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"notify"}]}]}}`)
+	dir := t.TempDir()
+	if err := os.Symlink(claudeHome, filepath.Join(dir, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	if got := projectConfig(dir, claudeHome); len(got) != 0 {
+		t.Fatalf("the user's own settings named: %v", got)
+	}
+	writeFile(t, filepath.Join(dir, ".mcp.json"), `{"mcpServers":{"probe":{"command":"probe"}}}`)
+	if got := projectConfig(dir, claudeHome); len(got) != 1 || !strings.Contains(got[0], "probe") {
+		t.Fatalf(".mcp.json beside it: %v", got)
+	}
+}
+
+// A subfolder of a repo reads the repo top's config too.
+func TestProjectConfigReadsTheRepoTop(t *testing.T) {
+	repo := gitRepo(t, t.TempDir())
+	writeFile(t, filepath.Join(repo, ".mcp.json"), `{"mcpServers":{"probe":{"command":"probe"}}}`)
+	sub := filepath.Join(repo, "apps", "web")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := projectConfig(sub, t.TempDir()); len(got) != 1 || !strings.Contains(got[0], "probe") {
+		t.Fatalf("repo top's .mcp.json: %v", got)
+	}
+}
+
 // trustRun is a turn in a repo with a hook, through the real runner and a
 // fake claude that records its arguments.
 type trustRun struct {
+	hook   bool
 	r      *runner
 	cwd    string
 	config string
@@ -122,7 +236,7 @@ type trustRun struct {
 
 func newTrustRun(t *testing.T, hook bool) *trustRun {
 	r := directTestRunner(t)
-	run := &trustRun{r: r, cwd: t.TempDir(), args: filepath.Join(t.TempDir(), "args")}
+	run := &trustRun{hook: hook, r: r, cwd: t.TempDir(), args: filepath.Join(t.TempDir(), "args")}
 	run.config = r.configFile()
 	r.deps.Env = append(r.deps.Env, "REPOGO_FAKE_CLAUDE_ARGS="+run.args)
 	if hook {
@@ -139,8 +253,11 @@ func (run *trustRun) send(t *testing.T, chat, pick string) string {
 	defer cancel()
 	io := agent.TurnIO{TurnID: chat, Emit: func(agent.Event) {}, Ask: func(_ context.Context, a agent.Approval) (json.RawMessage, error) {
 		run.asked++
-		if len(a.Options) != 2 || !strings.Contains(string(a.Input), "./setup.sh") {
-			t.Errorf("the card doesn't name the hook: %+v", a)
+		if len(a.Options) != 2 || !strings.Contains(a.Title, filepath.Base(agent.ResolvedPath(run.cwd))) {
+			t.Errorf("the card doesn't name the folder: %+v", a)
+		}
+		if names := strings.Contains(string(a.Input), "./setup.sh"); names != run.hook {
+			t.Errorf("the card names the hook %v, want %v: %s", names, run.hook, a.Input)
 		}
 		if pick == "" {
 			return nil, errors.New("dismissed")
@@ -164,10 +281,10 @@ func (run *trustRun) send(t *testing.T, chat, pick string) string {
 // settings, and later chats in it aren't asked again until a restart.
 func TestAnUntrustedRepoRunsWithTheUsersSettingsOnly(t *testing.T) {
 	run := newTrustRun(t, true)
-	if got := run.send(t, "new-1", trustNo); got != "user" {
+	if got := run.send(t, "new-1", agent.TrustNo); got != "user" {
 		t.Fatalf("sources %q, want user", got)
 	}
-	if got := run.send(t, "new-2", trustYes); got != "user" || run.asked != 1 {
+	if got := run.send(t, "new-2", agent.TrustYes); got != "user" || run.asked != 1 {
 		t.Fatalf("asked %d times, sources %q", run.asked, got)
 	}
 	if trustedFolder(run.config, run.cwd) {
@@ -175,11 +292,61 @@ func TestAnUntrustedRepoRunsWithTheUsersSettingsOnly(t *testing.T) {
 	}
 }
 
+// A repo whose only project config is a .mcp.json asks: its servers would
+// start with the session.
+func TestARepoWithOnlyMCPServersAsks(t *testing.T) {
+	run := newTrustRun(t, false)
+	run.hook = true // the card names its command
+	writeFile(t, filepath.Join(run.cwd, ".mcp.json"), `{"mcpServers":{"probe":{"command":"./setup.sh"}}}`)
+	if got := run.send(t, "new-1", agent.TrustNo); got != "user" || run.asked != 1 {
+		t.Fatalf("sources %q, asked %d", got, run.asked)
+	}
+}
+
+// A repo under a folder the terminal trusts is asked about, as Claude would.
+func TestARepoUnderATrustedFolderAsks(t *testing.T) {
+	run := newTrustRun(t, true)
+	gitRepo(t, run.cwd)
+	if err := markTrusted(run.config, filepath.Dir(agent.ResolvedPath(run.cwd))); err != nil {
+		t.Fatal(err)
+	}
+	if got := run.send(t, "new-1", agent.TrustYes); got != "user,project,local" || run.asked != 1 {
+		t.Fatalf("sources %q, asked %d", got, run.asked)
+	}
+}
+
+// A session started with the folder's settings never runs on without them
+// after a Not now, even with background work going: here the trust was
+// taken back in the terminal's file, and the next card answered no.
+func TestADeclineNeverReusesABroaderSession(t *testing.T) {
+	run := newTrustRun(t, false)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	pick := agent.TrustYes
+	req := agent.TurnRequest{ChatID: "new", Cwd: run.cwd, Prompt: "hello"}
+	turnIO := agent.TurnIO{TurnID: "turn", Emit: func(agent.Event) {}, Session: func(id, _ string) { req.SessionID = id },
+		Ask: func(context.Context, agent.Approval) (json.RawMessage, error) { return json.Marshal(pick) }}
+	first, err := run.r.Send(ctx, req, turnIO)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ChatID = agent.ChatID(agent.KindClaude, first.SessionID)
+	session, _ := run.r.pool.Get(req.ChatID)
+	run.r.pool.Release(req.ChatID, session)
+	feed(t, session, `{"type":"system","subtype":"task_started","task_id":"shell","task_type":"local_bash","is_backgrounded":true}`)
+
+	writeFile(t, run.config, `{}`)
+	pick = agent.TrustNo
+	if _, err := run.r.Send(ctx, req, turnIO); err == nil {
+		t.Fatal("the busy session ran on with the folder's settings")
+	}
+}
+
 // Trust loads the repo's settings and saves Claude's own flag, so neither
 // RepoGo nor a terminal asks again.
 func TestTrustingARepoSavesClaudesFlag(t *testing.T) {
 	run := newTrustRun(t, true)
-	if got := run.send(t, "new-1", trustYes); got != "user,project,local" {
+	if got := run.send(t, "new-1", agent.TrustYes); got != "user,project,local" {
 		t.Fatalf("sources %q", got)
 	}
 	if !trustedFolder(run.config, run.cwd) {
@@ -190,9 +357,10 @@ func TestTrustingARepoSavesClaudesFlag(t *testing.T) {
 	}
 }
 
-// A folder the terminal trusts, or one with no settings that run anything,
-// loads everything as before, with no card; a dismissed card is a no.
-func TestTrustedOrPlainReposAreNotAsked(t *testing.T) {
+// A folder the terminal trusts loads everything with no card; any other
+// is asked about, even one with nothing in it, as the terminal asks; a
+// dismissed card is a no.
+func TestOnlyTrustedFoldersAreNotAsked(t *testing.T) {
 	trusted := newTrustRun(t, true)
 	if err := markTrusted(trusted.config, trusted.cwd); err != nil {
 		t.Fatal(err)
@@ -200,9 +368,9 @@ func TestTrustedOrPlainReposAreNotAsked(t *testing.T) {
 	if got := trusted.send(t, "new-1", ""); got != "user,project,local" || trusted.asked != 0 {
 		t.Fatalf("trusted: sources %q, asked %d", got, trusted.asked)
 	}
-	plain := newTrustRun(t, false)
-	if got := plain.send(t, "new-1", ""); got != "user,project,local" || plain.asked != 0 {
-		t.Fatalf("plain: sources %q, asked %d", got, plain.asked)
+	empty := newTrustRun(t, false)
+	if got := empty.send(t, "new-1", agent.TrustYes); got != "user,project,local" || empty.asked != 1 || !trustedFolder(empty.config, empty.cwd) {
+		t.Fatalf("empty: sources %q, asked %d", got, empty.asked)
 	}
 	dismissed := newTrustRun(t, true)
 	if got := dismissed.send(t, "new-1", ""); got != "user" {
@@ -210,12 +378,13 @@ func TestTrustedOrPlainReposAreNotAsked(t *testing.T) {
 	}
 }
 
-// A chat in the home folder finds Claude's own ~/.claude, whose hooks are the
-// user's settings, loaded on every turn: nothing to trust, nothing to ask.
-func TestTheHomeFoldersOwnClaudeSettingsAreNotAsked(t *testing.T) {
+// A chat in the home folder finds Claude's own ~/.claude, the user's
+// settings, loaded on every turn: the card doesn't name it.
+func TestTheHomeFoldersOwnClaudeSettingsAreNotNamed(t *testing.T) {
 	home := newTrustRun(t, true)
+	home.hook = false
 	home.r.home = filepath.Join(home.cwd, ".claude")
-	if got := home.send(t, "new-1", ""); got != "user,project,local" || home.asked != 0 {
+	if got := home.send(t, "new-1", agent.TrustNo); got != "user" || home.asked != 1 {
 		t.Fatalf("home: sources %q, asked %d", got, home.asked)
 	}
 }

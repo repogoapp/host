@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/repogoapp/host/internal/agent"
@@ -24,51 +26,39 @@ var (
 	userSources = []string{"user"}
 )
 
-// The trust approval's options, by id; the answer is the picked id.
-const (
-	trustYes = "trust"
-	trustNo  = "reject"
-)
-
 // settingSources is what a turn in req.Cwd loads: everything in a folder
-// Claude trusts, or in one whose settings change nothing that runs; else
-// the user's own, once the user has been asked and hasn't said yes.
+// Claude trusts; else, as the terminal does, it asks first, and loads only
+// the user's own settings unless the answer is Trust.
 func (r *runner) settingSources(ctx context.Context, req agent.TurnRequest, io agent.TurnIO, sessionID string) []string {
-	if req.Cwd == "" || trustedFolder(r.configFile(), req.Cwd) || sameDir(filepath.Join(req.Cwd, ".claude"), r.home) {
+	if req.Cwd == "" || trustedFolder(r.configFile(), req.Cwd) {
 		return allSources
 	}
-	found := projectSettings(req.Cwd)
-	if len(found) == 0 {
-		return allSources
+	key := agent.TrustKey(req.Cwd)
+	if trusted, answered := r.trust.Get(key); answered {
+		return sourcesFor(trusted)
 	}
-	r.trustMu.Lock()
-	declined := r.declined[req.Cwd]
-	r.trustMu.Unlock()
-	if declined || io.Ask == nil {
+	if io.Ask == nil {
 		return userSources
 	}
-	// A turn reaches the phone once its chat has an id, which Claude reports
-	// only after it starts: report it now, or no phone sees the question.
-	if io.Session != nil {
-		io.Session(sessionID, "")
-	}
-	answer, err := io.Ask(ctx, trustApproval(io.TurnID, found))
-	if err != nil {
-		return userSources
-	}
-	if pickedOption(answer) != trustYes {
-		r.trustMu.Lock()
-		if r.declined == nil {
-			r.declined = map[string]bool{}
+	trusted := agent.AskTrust(ctx, io, sessionID, "Claude", key, projectConfig(req.Cwd, r.home))
+	// The home folder is never saved: Claude ignores a record for it, which
+	// would cover every folder under it. Its answer lasts until a restart,
+	// as a no does everywhere.
+	if trusted && key != agent.HomeFolder() {
+		if err := markTrusted(r.configFile(), key); err != nil {
+			r.deps.Log.Warn("couldn't save Claude's trust for the folder", "cwd", req.Cwd, "err", err)
 		}
-		r.declined[req.Cwd] = true
-		r.trustMu.Unlock()
-		return userSources
+	} else {
+		r.trust.Set(key, trusted)
 	}
-	if err := markTrusted(r.configFile(), req.Cwd); err != nil {
-		r.deps.Log.Warn("couldn't save Claude's trust for the folder", "cwd", req.Cwd, "err", err)
+	return sourcesFor(trusted)
+}
+
+func sourcesFor(trusted bool) []string {
+	if trusted {
+		return allSources
 	}
-	return allSources
+	return userSources
 }
 
 // sameDir reports whether a and b are one folder, through symlinks. A chat in
@@ -86,26 +76,6 @@ func sameDir(a, b string) bool {
 	return ra == rb
 }
 
-// pickedOption is the id of the option chosen on the trust approval.
-func pickedOption(answer json.RawMessage) string {
-	var id string
-	_ = json.Unmarshal(answer, &id)
-	return id
-}
-
-// trustApproval asks as a tool approval does: a short title on the bar, and
-// what the settings would run in the row's details.
-func trustApproval(turnID string, found []string) agent.Approval {
-	input, _ := json.Marshal(map[string]any{"settings": found})
-	return agent.Approval{
-		CallID: "trust:" + turnID, Title: "Trust this folder's Claude settings?", Kind: "other", Input: input,
-		Options: []agent.ApprovalOption{
-			{OptionID: trustYes, Name: "Trust", Kind: "allow_always"},
-			{OptionID: trustNo, Name: "Not now", Kind: "reject_once"},
-		},
-	}
-}
-
 // configFile is Claude's account file, where it keeps each folder's trust.
 func (r *runner) configFile() string {
 	if r.account != "" {
@@ -117,8 +87,11 @@ func (r *runner) configFile() string {
 	return defaultConfigFile()
 }
 
-// trustedFolder is whether Claude trusts dir or a folder above it: the
-// hasTrustDialogAccepted a terminal saves. An unreadable file trusts nothing.
+// trustedFolder is whether Claude trusts dir: a hasTrustDialogAccepted a
+// terminal saved for it or a folder above it, as Claude looks them up. In a
+// repo that stops at the repo's top, and a worktree counts its main
+// checkout's; outside one any folder above counts. A record for the home
+// folder counts for nothing, as in Claude. An unreadable file trusts nothing.
 func trustedFolder(configFile, dir string) bool {
 	data, err := os.ReadFile(configFile)
 	if err != nil {
@@ -132,20 +105,24 @@ func trustedFolder(configFile, dir string) bool {
 	if json.Unmarshal(data, &config) != nil {
 		return false
 	}
-	for dir = filepath.Clean(dir); ; dir = filepath.Dir(dir) {
-		if config.Projects[dir].Trusted {
-			return true
-		}
-		if parent := filepath.Dir(dir); parent == dir {
-			return false
+	// Claude saves resolved paths; older records may not be.
+	saved := map[string]bool{}
+	for key, project := range config.Projects {
+		if project.Trusted {
+			saved[agent.ResolvedPath(key)] = true
 		}
 	}
+	return agent.TrustedBy(saved, dir)
 }
 
 // markTrusted sets hasTrustDialogAccepted for dir, keeping every other key
-// of Claude's file as it was, and replaces the file in one rename.
+// of Claude's file as it was, and replaces the file in one rename, through
+// a symlink to it rather than over the link.
 func markTrusted(configFile, dir string) error {
-	config := map[string]json.RawMessage{}
+	if real, err := filepath.EvalSymlinks(configFile); err == nil {
+		configFile = real
+	}
+	var config map[string]json.RawMessage
 	mode := os.FileMode(0o600)
 	if data, err := os.ReadFile(configFile); err == nil {
 		if err := json.Unmarshal(data, &config); err != nil {
@@ -157,11 +134,17 @@ func markTrusted(configFile, dir string) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	projects := map[string]map[string]json.RawMessage{}
+	if config == nil {
+		config = map[string]json.RawMessage{}
+	}
+	var projects map[string]map[string]json.RawMessage
 	if raw, ok := config["projects"]; ok {
 		if err := json.Unmarshal(raw, &projects); err != nil {
 			return fmt.Errorf("read projects in %s: %w", configFile, err)
 		}
+	}
+	if projects == nil {
+		projects = map[string]map[string]json.RawMessage{}
 	}
 	dir = filepath.Clean(dir)
 	if projects[dir] == nil {
@@ -183,25 +166,98 @@ func markTrusted(configFile, dir string) error {
 	return apphome.WriteFile(configFile, out.Bytes(), mode)
 }
 
-// projectSettings names what dir's own Claude settings would do: the hooks
-// they run, the commands they allow, and other keys that run code or widen
-// access. Empty when there are none; an unreadable file is named too.
-func projectSettings(dir string) []string {
-	var found []string
-	for _, name := range []string{"settings.json", "settings.local.json"} {
-		path := filepath.Join(dir, ".claude", name)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		var s claudeSettings
-		if json.Unmarshal(data, &s) != nil {
-			found = append(found, ".claude/"+name+" can't be read")
-			continue
-		}
-		found = append(found, s.describe()...)
+// projectConfig names, for the card, what the project sources would load
+// in dir: its settings, .mcp.json servers, agents, skills and commands,
+// read in dir and at its repo's top. Empty when it has none. A .claude
+// that is the user's own Claude folder (claudeHome) is the user's settings,
+// loaded anyway, and isn't named.
+func projectConfig(dir, claudeHome string) []string {
+	dirs := []string{agent.ResolvedPath(dir)}
+	if top, _ := agent.RepoTop(dir); top != "" && top != dirs[0] {
+		dirs = append(dirs, top)
 	}
-	return found
+	var found []string
+	for _, d := range dirs {
+		prefix := ""
+		if d != dirs[0] {
+			prefix = filepath.Base(d) + "/"
+		}
+		found = append(found, mcpServers(filepath.Join(d, ".mcp.json"), prefix+".mcp.json")...)
+		claudeDir := filepath.Join(d, ".claude")
+		if sameDir(claudeDir, claudeHome) {
+			continue
+		}
+		for _, name := range []string{"settings.json", "settings.local.json"} {
+			found = append(found, settingsFile(filepath.Join(claudeDir, name), prefix+".claude/"+name)...)
+		}
+		for _, sub := range []string{"agents", "skills", "commands"} {
+			if entries, err := os.ReadDir(filepath.Join(claudeDir, sub)); err == nil && len(entries) > 0 {
+				found = append(found, "Adds "+sub+" from "+prefix+".claude/"+sub)
+			}
+		}
+	}
+	return slices.Compact(found)
+}
+
+// readConfig reads one config file: nil and no line when it's missing, nil
+// and a line naming it when it can't be read.
+func readConfig(path, label string) ([]byte, []string) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, []string{label + " can't be read"}
+	}
+	return data, nil
+}
+
+func settingsFile(path, label string) []string {
+	data, problem := readConfig(path, label)
+	if data == nil {
+		return problem
+	}
+	var s claudeSettings
+	if json.Unmarshal(data, &s) != nil {
+		return []string{label + " can't be read"}
+	}
+	if lines := s.describe(); len(lines) > 0 {
+		return lines
+	}
+	return []string{"Loads " + label}
+}
+
+func mcpServers(path, label string) []string {
+	data, problem := readConfig(path, label)
+	if data == nil {
+		return problem
+	}
+	var file struct {
+		Servers map[string]struct {
+			Command string   `json:"command"`
+			Args    []string `json:"args"`
+			URL     string   `json:"url"`
+		} `json:"mcpServers"`
+	}
+	if json.Unmarshal(data, &file) != nil {
+		return []string{label + " can't be read"}
+	}
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(file.Servers)) {
+		server := file.Servers[name]
+		switch {
+		case server.Command != "":
+			out = append(out, "Starts MCP server "+name+": "+strings.Join(append([]string{server.Command}, server.Args...), " "))
+		case server.URL != "":
+			out = append(out, "Connects to MCP server "+name+": "+server.URL)
+		default:
+			out = append(out, "Adds MCP server "+name)
+		}
+	}
+	if len(out) == 0 {
+		return []string{"Loads " + label}
+	}
+	return out
 }
 
 type claudeSettings struct {
@@ -210,6 +266,7 @@ type claudeSettings struct {
 		Hooks   []struct {
 			Type    string `json:"type"`
 			Command string `json:"command"`
+			URL     string `json:"url"`
 		} `json:"hooks"`
 	} `json:"hooks"`
 	Permissions struct {
@@ -217,28 +274,30 @@ type claudeSettings struct {
 		DefaultMode           string   `json:"defaultMode"`
 		AdditionalDirectories []string `json:"additionalDirectories"`
 	} `json:"permissions"`
-	Env                        map[string]string `json:"env"`
-	APIKeyHelper               string            `json:"apiKeyHelper"`
-	AWSAuthRefresh             string            `json:"awsAuthRefresh"`
-	AWSCredentialExport        string            `json:"awsCredentialExport"`
-	OtelHeadersHelper          string            `json:"otelHeadersHelper"`
-	EnableAllProjectMcpServers bool              `json:"enableAllProjectMcpServers"`
-	EnabledMcpjsonServers      []string          `json:"enabledMcpjsonServers"`
+	Env                 map[string]string `json:"env"`
+	APIKeyHelper        string            `json:"apiKeyHelper"`
+	AWSAuthRefresh      string            `json:"awsAuthRefresh"`
+	AWSCredentialExport string            `json:"awsCredentialExport"`
+	GCPAuthRefresh      string            `json:"gcpAuthRefresh"`
+	OtelHeadersHelper   string            `json:"otelHeadersHelper"`
+	StatusLine          struct {
+		Command string `json:"command"`
+	} `json:"statusLine"`
+	EnableAllProjectMcpServers bool                       `json:"enableAllProjectMcpServers"`
+	EnabledMcpjsonServers      []string                   `json:"enabledMcpjsonServers"`
+	EnabledPlugins             map[string]json.RawMessage `json:"enabledPlugins"`
+	ExtraKnownMarketplaces     map[string]json.RawMessage `json:"extraKnownMarketplaces"`
+	Agent                      string                     `json:"agent"`
 }
 
+// describe names what the settings would run or widen, a line each. A file
+// whose keys are none of these is still loaded, and named by the caller.
 func (s claudeSettings) describe() []string {
 	var out []string
-	events := make([]string, 0, len(s.Hooks))
-	for event := range s.Hooks {
-		events = append(events, event)
-	}
-	sort.Strings(events)
-	for _, event := range events {
+	for _, event := range slices.Sorted(maps.Keys(s.Hooks)) {
 		for _, group := range s.Hooks[event] {
 			for _, hook := range group.Hooks {
-				if hook.Command != "" {
-					out = append(out, fmt.Sprintf("Runs on %s: %s", event, hook.Command))
-				}
+				out = append(out, describeHook(event, hook.Type, hook.Command, hook.URL))
 			}
 		}
 	}
@@ -253,24 +312,44 @@ func (s claudeSettings) describe() []string {
 	}
 	for _, helper := range []struct{ name, command string }{
 		{"apiKeyHelper", s.APIKeyHelper}, {"awsAuthRefresh", s.AWSAuthRefresh},
-		{"awsCredentialExport", s.AWSCredentialExport}, {"otelHeadersHelper", s.OtelHeadersHelper},
+		{"awsCredentialExport", s.AWSCredentialExport}, {"gcpAuthRefresh", s.GCPAuthRefresh},
+		{"otelHeadersHelper", s.OtelHeadersHelper}, {"statusLine", s.StatusLine.Command},
 	} {
 		if helper.command != "" {
 			out = append(out, fmt.Sprintf("Runs as %s: %s", helper.name, helper.command))
 		}
 	}
 	if len(s.Env) > 0 {
-		keys := make([]string, 0, len(s.Env))
-		for key := range s.Env {
-			keys = append(keys, key)
-		}
-		slices.Sort(keys)
-		out = append(out, "Sets "+strings.Join(keys, ", "))
+		out = append(out, "Sets "+strings.Join(slices.Sorted(maps.Keys(s.Env)), ", "))
 	}
 	if s.EnableAllProjectMcpServers {
 		out = append(out, "Turns on every MCP server in .mcp.json")
 	} else if len(s.EnabledMcpjsonServers) > 0 {
 		out = append(out, "Turns on MCP servers: "+strings.Join(s.EnabledMcpjsonServers, ", "))
 	}
+	if len(s.EnabledPlugins) > 0 {
+		out = append(out, "Turns on plugins: "+strings.Join(slices.Sorted(maps.Keys(s.EnabledPlugins)), ", "))
+	}
+	if len(s.ExtraKnownMarketplaces) > 0 {
+		out = append(out, "Adds plugin marketplaces: "+strings.Join(slices.Sorted(maps.Keys(s.ExtraKnownMarketplaces)), ", "))
+	}
+	if s.Agent != "" {
+		out = append(out, "Runs as the agent "+s.Agent)
+	}
 	return out
+}
+
+func describeHook(event, kind, command, url string) string {
+	switch {
+	case command != "":
+		return fmt.Sprintf("Runs on %s: %s", event, command)
+	case url != "":
+		return fmt.Sprintf("Sends %s to %s", event, url)
+	case kind == "prompt" || kind == "agent":
+		return fmt.Sprintf("Asks a model on %s", event)
+	case kind != "":
+		return fmt.Sprintf("Runs a %s hook on %s", kind, event)
+	default:
+		return fmt.Sprintf("Runs a hook on %s", event)
+	}
 }

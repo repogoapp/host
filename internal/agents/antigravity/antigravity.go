@@ -63,6 +63,7 @@ type Provider struct {
 	deps   agent.Dependencies
 	run    *acp.Provider
 	status *signIn
+	trust  *trust
 	// home is agy's own folder, where it keeps its conversations; configDir
 	// is where it reads hooks.json.
 	home, configDir string
@@ -77,7 +78,10 @@ func New(deps agent.Dependencies) *Provider {
 		home = filepath.Join(deps.Root, string(agent.KindAntigravity), "agy")
 		configDir = filepath.Join(deps.Root, string(agent.KindAntigravity), "config")
 	}
-	p := &Provider{deps: deps, status: &signIn{}, home: home, configDir: configDir}
+	p := &Provider{deps: deps, status: &signIn{}, home: home, configDir: configDir, trust: &trust{}}
+	if deps.State != "" {
+		p.trust.path = filepath.Join(deps.State, trustFile)
+	}
 	p.run = acp.NewWith(deps, acp.Config{
 		Kind: agent.KindAntigravity, Name: name, Home: string(agent.KindAntigravity),
 		Find:        p.manifest,
@@ -89,6 +93,7 @@ func New(deps agent.Dependencies) *Provider {
 		MCPOverHTTP: true,
 		Adopt:       p.adoptable,
 		Label:       label,
+		Trust:       p.trust.check,
 	})
 	return p
 }

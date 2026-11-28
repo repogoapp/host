@@ -201,6 +201,11 @@ func turnOf(t *testing.T, r *runner, req agent.TurnRequest, ask func(agent.Appro
 		events = append(events, e)
 		text.WriteString(e.Text)
 	}, Ask: func(_ context.Context, a agent.Approval) (json.RawMessage, error) {
+		// Every test folder is new to Codex: these turns answer its trust
+		// card Not now, which changes nothing Codex runs (trust_test.go).
+		if strings.HasPrefix(a.CallID, "trust:") {
+			return json.Marshal(agent.TrustNo)
+		}
 		return ask(a), nil
 	}}
 	result, err := r.Send(ctx, req, io)

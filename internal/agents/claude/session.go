@@ -20,7 +20,9 @@ type liveSession struct {
 	client                    *claudecode.Client
 	catalog                   claudecode.InitializeResponse
 	id, key, cwd, fingerprint string
-	release                   func()
+	// sources is the --setting-sources it started with.
+	sources []string
+	release func()
 	// log records background task changes at debug, which only a dev host keeps.
 	log          *slog.Logger
 	mu           sync.Mutex
