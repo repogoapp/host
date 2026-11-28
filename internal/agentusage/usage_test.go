@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/repogoapp/host/internal/agent"
+	"github.com/repogoapp/host/internal/testwait"
 )
 
 // fixture answers with whatever reading it holds and counts the calls;
@@ -85,12 +86,9 @@ func TestServiceAnswersStaleAndRefreshesBehind(t *testing.T) {
 	close(gate)
 	<-done
 	// The read stores its answer just after the provider returns.
-	for range 100 {
-		if got := s.One(t.Context(), "fixture"); got.CapturedAtMS == 2 {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
+	testwait.For(t, "the refreshed reading", func() bool {
+		return s.One(t.Context(), "fixture").CapturedAtMS == 2
+	})
 	f.mu.Lock()
 	calls := f.calls
 	f.mu.Unlock()
@@ -105,23 +103,24 @@ func TestServiceDropsAReadOlderThanAReset(t *testing.T) {
 	s := New(f)
 	gate, done := make(chan struct{}), make(chan struct{}, 1)
 	f.gate, f.done = gate, done
-	go s.One(context.Background(), "fixture")
-	for {
+	returned := make(chan struct{})
+	go func() {
+		s.One(context.Background(), "fixture")
+		close(returned)
+	}()
+	testwait.For(t, "the read to start", func() bool {
 		f.mu.Lock()
-		started := f.calls == 1
-		f.mu.Unlock()
-		if started {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
+		defer f.mu.Unlock()
+		return f.calls == 1
+	})
 	s.mu.Lock()
 	delete(s.fresh, "fixture")
 	s.generation["fixture"]++
 	s.mu.Unlock()
 	close(gate)
 	<-done
-	time.Sleep(10 * time.Millisecond)
+	// One stores its answer, if it keeps it, before it returns.
+	<-returned
 	s.mu.Lock()
 	_, stored := s.fresh["fixture"]
 	s.mu.Unlock()
