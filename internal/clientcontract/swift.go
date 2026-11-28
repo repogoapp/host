@@ -55,7 +55,7 @@ var methodExports = map[string]bool{
 	"github.repos": true, "github.clone": true, "github.pr_create": true,
 	"github.publish": true,
 
-	"host.status": true, "host.setup": true, "host.rename": true, "host.update": true,
+	"host.status": true, "host.ping": true, "host.setup": true, "host.rename": true, "host.update": true,
 	"hosts.list": true, "hosts.listing": true, "hosts.authorize": true,
 
 	"limits.read": true, "limits.reset": true,

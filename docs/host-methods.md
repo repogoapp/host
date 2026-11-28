@@ -1089,6 +1089,16 @@ Result:
 - `tls` object{TLSKey} (omitted when empty) (nullable)
 - `capabilities` [string] (omitted when empty) (nullable)
 
+## `host.ping`
+
+Params:
+
+- none
+
+Result:
+
+- `ok` bool
+
 ## `host.setup`
 
 Params:

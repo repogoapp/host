@@ -44,6 +44,9 @@ type UpdateParams struct {
 
 func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "host.status", d.status)
+	// ping answers at once, so a phone can tell a socket that stopped
+	// delivering from a host that is slow to answer another call.
+	rpc.Add(r, "host.ping", ping)
 	// setup is everything an environment's screens ask: this host's release,
 	// whose GitHub, which agents are ready, and every model each offers.
 	rpc.Add(r, "host.setup", d.setup)
@@ -54,6 +57,8 @@ func Register(r *rpc.Router, d Deps) {
 	// Local: only someone at the machine replaces its key (repogo tls rotate).
 	rpc.Add(r, "host.tls_rotate", d.tlsRotate, rpc.Local)
 }
+
+func ping(context.Context, rpc.Caller, rpc.None) (rpc.Ack, error) { return rpc.OK, nil }
 
 func (d Deps) tlsRotate(context.Context, rpc.Caller, rpc.None) (device.SignedPin, error) {
 	if d.TLSRotate == nil {

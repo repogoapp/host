@@ -50,6 +50,7 @@ func vocabulary(root string) []check {
 		{method: "chats.tools_unsubscribe", params: map[string]any{"chat_id": "claude:missing", "call_ids": []string{"c1"}}, key: "ok"},
 		{method: "fs.unwatch", key: "ok"},
 		{method: "host.status", key: "version"},
+		{method: "host.ping", key: "ok"},
 		// An empty name goes back to the machine's own: the test host keeps its default.
 		{method: "host.rename", params: map[string]any{"name": ""}, key: "default_name"},
 		{method: "devices.list", key: "devices"},
