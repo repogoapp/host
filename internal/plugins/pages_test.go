@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 )
 
 const vercelPage = "```ui\n" + `<State name="project" value=""/>
@@ -89,6 +91,50 @@ func TestPagesLiteralRouterAndNoRouter(t *testing.T) {
 
 // An environment plugin's pages are listed by their ~ path; nothing under a
 // project's .repogo/plugins is a page, and markdown outside a pages folder isn't one.
+// A cloned repo's page that is a link, a pipe or too big is skipped, not read:
+// /dev/zero or a FIFO would otherwise hold the listing forever.
+func TestPagesSkipsWhatIsntAPlainFile(t *testing.T) {
+	root, global := t.TempDir(), t.TempDir()
+	page := "```ui\n<Data name=\"n\" method=\"plugin:notes.open\"/>\n```\n"
+	writePage(t, filepath.Join(root, ".repogo", "index.md"), page)
+	elsewhere := filepath.Join(t.TempDir(), "page.md")
+	writePage(t, elsewhere, page)
+	for name, target := range map[string]string{"zero.md": os.DevNull, "out.md": elsewhere} {
+		if err := os.Symlink(target, filepath.Join(root, ".repogo", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if os.DevNull == "/dev/null" {
+		if err := os.Symlink("/dev/zero", filepath.Join(root, ".repogo", "endless.md")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mkfifo(t, filepath.Join(root, ".repogo", "pipe.md"))
+	writePage(t, filepath.Join(root, ".repogo", "big.md"), page+strings.Repeat("x", maxPageBytes))
+	// The environment's own page may be a link.
+	if err := os.MkdirAll(filepath.Join(global, "notes", "pages"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(global, "notes", "pages", "index.md")); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan []Page, 1)
+	go func() { done <- pages(root, global) }()
+	select {
+	case got := <-done:
+		want := []Page{
+			{Method: "notes.open", Target: ".repogo/index.md"},
+			{Method: "notes.open", Target: "~/.repogo/plugins/notes/pages/index.md"},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("pages:\n got %+v\nwant %+v", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("pages hung on a page that isn't a plain file")
+	}
+}
+
 func TestPagesEnvironmentOnly(t *testing.T) {
 	root, global := t.TempDir(), t.TempDir()
 	page := "```ui\n<Data name=\"n\" method=\"plugin:notes.open\"/>\n```\n"

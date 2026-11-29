@@ -3,6 +3,7 @@ package plugins
 import (
 	"cmp"
 	"encoding/xml"
+	"io"
 	"io/fs"
 	"net/url"
 	"os"
@@ -43,7 +44,7 @@ func pages(root, global string) []Page {
 			return nil
 		}
 		if isPageFile(path) && strings.EqualFold(filepath.Ext(path), ".md") {
-			out = append(out, pageData(path, rel)...)
+			out = append(out, pageData(path, rel, false)...)
 		}
 		return nil
 	})
@@ -60,7 +61,7 @@ func pages(root, global string) []Page {
 			if !isPageFile(file) {
 				continue
 			}
-			out = append(out, pageData(file, "~/.repogo/plugins/"+e.Name()+"/pages/"+filepath.Base(file))...)
+			out = append(out, pageData(file, "~/.repogo/plugins/"+e.Name()+"/pages/"+filepath.Base(file), true)...)
 		}
 	}
 	return dedupe(out)
@@ -78,10 +79,11 @@ func isPageFile(path string) bool {
 }
 
 // pageData reads one page file's cards: all of a .ui file, or each ui fence
-// of a .md file; a file it can't read has none.
-func pageData(file, target string) []Page {
-	text, err := os.ReadFile(file)
-	if err != nil {
+// of a .md file; a file it can't read has none. follow lets the page be a link,
+// as the environment's own may be.
+func pageData(file, target string, follow bool) []Page {
+	text, ok := readPage(file, follow)
+	if !ok {
 		return nil
 	}
 	if strings.ToLower(filepath.Ext(file)) == ".ui" {
@@ -92,6 +94,36 @@ func pageData(file, target string) []Page {
 		out = append(out, fenceData(fence, target)...)
 	}
 	return out
+}
+
+// maxPageBytes caps a page read for its cards; a longer one has none.
+const maxPageBytes = 1 << 20
+
+// readPage is a page's text when it's a regular file of at most maxPageBytes,
+// so a cloned repo's link to /dev/zero, a pipe or a huge file can't hold or
+// fill the host while it lists plugins.
+func readPage(file string, follow bool) ([]byte, bool) {
+	stat := os.Lstat
+	if follow {
+		stat = os.Stat
+	}
+	if info, err := stat(file); err != nil || !info.Mode().IsRegular() || info.Size() > maxPageBytes {
+		return nil, false
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	// Checked again on what opened, and read no further than the cap either way.
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, false
+	}
+	text, err := io.ReadAll(io.LimitReader(f, maxPageBytes+1))
+	if err != nil || len(text) > maxPageBytes {
+		return nil, false
+	}
+	return text, true
 }
 
 var fenceOpen = regexp.MustCompile("^(`{3,})ui\\s*$")
