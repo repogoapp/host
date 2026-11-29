@@ -14,6 +14,7 @@
 #import <VideoToolbox/VideoToolbox.h>
 #import <dlfcn.h>
 #import <mach/mach.h>
+#import "simcap_darwin.h"
 #import <os/lock.h>
 #import <stdatomic.h>
 #import <objc/message.h>
@@ -215,6 +216,34 @@ static CVPixelBufferPoolRef bgraPool(size_t width, size_t height) {
   return pool;
 }
 
+// How long making an encoder may take. VTCompressionSessionCreate asks the
+// system's encoder and waits for it; now and then (one start in twenty on
+// the review VM, 11-29, and then every start for minutes) it never answers,
+// and the view would wait on a first frame forever. On
+// SIMCAP_EXIT_ENCODER_STALLED the host starts one fresh capture, then
+// tells the phone.
+static const int64_t kEncoderStartLimitNs = 3 * NSEC_PER_SEC;
+
+// Counts encoder creations, so a watchdog left from one that finished does nothing.
+static atomic_uint_fast64_t gCreating;
+
+// VTCompressionSessionCreate with spec, on this thread as always; if it
+// hasn't returned within kEncoderStartLimitNs, this process ends: the call
+// can't be cancelled, and the thread it holds would hold every frame after.
+static OSStatus createSession(NSDictionary *spec, VTCompressionSessionRef *session) {
+  uint64_t creation = atomic_fetch_add(&gCreating, 1) + 1;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kEncoderStartLimitNs),
+                 dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                   if (atomic_load(&gCreating) != creation) return;
+                   fprintf(stderr, "the video encoder didn't start\n");
+                   _exit(SIMCAP_EXIT_ENCODER_STALLED);
+                 });
+  OSStatus status = VTCompressionSessionCreate(NULL, (int32_t)gTargetW, (int32_t)gTargetH, kCMVideoCodecType_H264,
+                                               (__bridge CFDictionaryRef)spec, NULL, NULL, encoded, NULL, session);
+  atomic_fetch_add(&gCreating, 1);
+  return status;
+}
+
 // An encoder for the source's size, scaled so its short side is at most 720
 // px, then turned by gTurn: a new size or turn starts a new one, at a keyframe.
 static BOOL ensureSession(size_t width, size_t height) {
@@ -248,11 +277,9 @@ static BOOL ensureSession(size_t width, size_t height) {
   };
   NSDictionary *plain = @{(__bridge NSString *)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: @YES};
   BOOL isLowLatency = YES;
-  if (VTCompressionSessionCreate(NULL, (int32_t)gTargetW, (int32_t)gTargetH, kCMVideoCodecType_H264,
-                                 (__bridge CFDictionaryRef)lowLatency, NULL, NULL, encoded, NULL, &gSession) != noErr) {
+  if (createSession(lowLatency, &gSession) != noErr) {
     isLowLatency = NO;
-    if (VTCompressionSessionCreate(NULL, (int32_t)gTargetW, (int32_t)gTargetH, kCMVideoCodecType_H264,
-                                   (__bridge CFDictionaryRef)plain, NULL, NULL, encoded, NULL, &gSession) != noErr) {
+    if (createSession(plain, &gSession) != noErr) {
       gSession = NULL;
       return NO;
     }

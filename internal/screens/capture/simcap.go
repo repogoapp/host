@@ -159,6 +159,12 @@ var buttons = map[string]func(){
 	"volume_down": func() { hid(12, 234) },
 }
 
+// ExitEncoderStalled is the exit status of a capture (simcap, screencap,
+// androidcap) whose video encoder never started: the system's encoder
+// didn't answer it. The host starts one fresh process, then gives up with
+// why. SIMCAP_EXIT_ENCODER_STALLED in simcap_darwin.h matches.
+const ExitEncoderStalled = 75
+
 // SwitcherPress is ActionAppSwitcher's Value for the Home button's double
 // press, where the device takes it.
 const SwitcherPress = "press"

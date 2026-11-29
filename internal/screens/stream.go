@@ -764,8 +764,31 @@ func endsWithInput(cmd *exec.Cmd) {
 
 // streamChild runs this binary again as args (simcap, screencap,
 // androidcap), passing first and then the input to it as lines, and its
-// framed output on as frames.
+// framed output on as frames. A child whose video encoder never started
+// (capture.ExitEncoderStalled) is started again once: a one-off stall
+// passes, but an encoder that stays stuck (seen for minutes in a VM) ends
+// the view with why rather than leaving it connecting.
 func streamChild(ctx context.Context, c *controller, send func([]byte) error, pace *pacer, input *inputQueue,
+	args []string, first []byte) error {
+	for restarts := 0; ; restarts++ {
+		err := runChild(ctx, c, send, pace, input, args, first)
+		if !errors.Is(err, errEncoderStalled) || restarts == encoderRestarts {
+			return err
+		}
+		fmt.Fprintln(os.Stderr, "screens:", args[0], "had no video encoder; starting it again")
+	}
+}
+
+// errEncoderStalled is a child that exited because the system's video
+// encoder never answered it.
+var errEncoderStalled = errors.New("This environment's video encoder isn't responding. Try again in a minute.")
+
+// encoderRestarts is how many fresh children a stream starts after one
+// whose encoder stalled.
+const encoderRestarts = 1
+
+// runChild is one child of streamChild, until the view or the child ends.
+func runChild(ctx context.Context, c *controller, send func([]byte) error, pace *pacer, input *inputQueue,
 	args []string, first []byte) error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -819,9 +842,12 @@ func streamChild(ctx context.Context, c *controller, send func([]byte) error, pa
 	cancel()
 	<-served
 	go io.Copy(io.Discard, out)
-	cmd.Wait()
+	waited := cmd.Wait()
 	if ctx.Err() != nil {
 		return nil
+	}
+	if exit := (*exec.ExitError)(nil); errors.As(waited, &exit) && exit.ExitCode() == capture.ExitEncoderStalled {
+		return errEncoderStalled
 	}
 	if why := stderr.String(); why != "" {
 		return errors.New(why)

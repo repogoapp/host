@@ -1,5 +1,9 @@
 #include <stdint.h>
 
+// The exit status of a capture whose video encoder never started: the host
+// starts one fresh capture, then gives up (capture.ExitEncoderStalled matches).
+#define SIMCAP_EXIT_ENCODER_STALLED 75
+
 // Starts capturing the booted simulator udid, writing H.264 frames to fd out,
 // each a 4-byte big-endian length, the capture time (8 bytes, big-endian
 // microseconds), then its length-prefixed NAL units; 0 on

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/png"
 	"io"
@@ -30,6 +31,18 @@ func TestMain(m *testing.M) {
 		}
 		io.Copy(f, os.Stdin)
 		f.Close()
+		os.Exit(0)
+	}
+	// `test-stalls <file>`: the first run's encoder stalls; a later one
+	// sends one frame and waits for its input to end. file counts the runs.
+	if len(os.Args) == 3 && os.Args[1] == "test-stalls" {
+		runs, _ := os.ReadFile(os.Args[2])
+		os.WriteFile(os.Args[2], append(runs, '.'), 0o600)
+		if len(runs) == 0 {
+			os.Exit(capture.ExitEncoderStalled)
+		}
+		os.Stdout.Write([]byte{0, 0, 0, 5, 'f', 'r', 'a', 'm', 'e'})
+		io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -178,5 +191,50 @@ func TestAsJPEGShrinksToTheLimit(t *testing.T) {
 	img, _, err := image.Decode(bytes.NewReader(out))
 	if err != nil || img.Bounds().Dx() >= 256 {
 		t.Fatalf("decoded %v, %v; want a smaller picture", img.Bounds(), err)
+	}
+}
+
+// A child whose video encoder stalled is started again, and the view gets
+// the new one's frames: one stall costs a moment, not the stream.
+func TestStreamChildStartsAgainWhenTheEncoderStalls(t *testing.T) {
+	c, _ := testController(Screen{ID: DisplayID, Kind: KindDisplay, Platform: PlatformMacOS})
+	runs := filepath.Join(t.TempDir(), "runs")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	frames := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- streamChild(ctx, c, func(b []byte) error {
+			frames <- string(b)
+			return nil
+		}, nil, newInputQueue(), []string{"test-stalls", runs}, nil)
+	}()
+	select {
+	case frame := <-frames:
+		if frame != "frame" {
+			t.Fatalf("frame = %q", frame)
+		}
+	case err := <-done:
+		t.Fatalf("streamChild ended before a frame: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("no frame from the second child")
+	}
+	if b, _ := os.ReadFile(runs); len(b) != 2 {
+		t.Fatalf("children started = %d, want 2", len(b))
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("streamChild = %v", err)
+	}
+}
+
+// A child that keeps stalling ends the stream with why, after the restarts.
+func TestStreamChildGivesUpOnAnEncoderThatKeepsStalling(t *testing.T) {
+	c, _ := testController(Screen{ID: DisplayID, Kind: KindDisplay, Platform: PlatformMacOS})
+	// Every run reads /dev/null as no runs before it, so every run stalls.
+	err := streamChild(t.Context(), c, func([]byte) error { return nil }, nil, newInputQueue(),
+		[]string{"test-stalls", os.DevNull}, nil)
+	if !errors.Is(err, errEncoderStalled) {
+		t.Fatalf("streamChild = %v, want errEncoderStalled", err)
 	}
 }
