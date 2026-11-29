@@ -59,8 +59,13 @@ func TestServesMethodsOpenToHTTP(t *testing.T) {
 	if status, _, _ := serve(http.MethodPost, "/hello/echo", `not json`); status != http.StatusBadRequest {
 		t.Fatalf("echo with a bad body: %d", status)
 	}
-	if status, _, _ := serve(http.MethodGet, "/hello/echo?message=hi", ""); status != http.StatusMethodNotAllowed {
-		t.Fatalf("a write by GET: %d", status)
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPut, http.MethodDelete, http.MethodPatch} {
+		if status, _, _ := serve(method, "/hello/echo?message=hi", `{"message":"hi"}`); status != http.StatusMethodNotAllowed {
+			t.Errorf("a write by %s: %d", method, status)
+		}
+	}
+	if status, _, _ := serve(http.MethodOptions, "/hello/ping", ""); status != http.StatusMethodNotAllowed {
+		t.Errorf("a read by OPTIONS: %d", status)
 	}
 	if status, body, _ := serve(http.MethodGet, "/hello/fails", ""); status != http.StatusInternalServerError || body != `{"error":"Internal server error"}` {
 		t.Fatalf("an unexpected error: %d %s", status, body)

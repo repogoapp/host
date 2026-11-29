@@ -146,10 +146,16 @@ func (s *Service) serve(ctx context.Context, at Address, route tunnelwire.Plugin
 			return nil, cmp.Or(err, tunnel.ErrNoRoute)
 		}
 	}
-	// Link previews and crawlers fetch a shared URL, so a GET may only read.
-	if effect != "read" && (req.Method == http.MethodGet || req.Method == http.MethodHead) {
+	// Link previews and crawlers fetch a shared URL, so a GET may only read;
+	// and a write runs only from a POST, never a browser's OPTIONS preflight.
+	switch {
+	case effect != "read" && req.Method != http.MethodPost:
 		resp := jsonResponse(http.StatusMethodNotAllowed, map[string]string{"error": "This method changes data; send it as a POST."})
 		resp.Header.Set("Allow", http.MethodPost)
+		return resp, nil
+	case req.Method != http.MethodGet && req.Method != http.MethodHead && req.Method != http.MethodPost:
+		resp := jsonResponse(http.StatusMethodNotAllowed, map[string]string{"error": "Send it as a GET or a POST."})
+		resp.Header.Set("Allow", "GET, HEAD, POST")
 		return resp, nil
 	}
 	input, err := httpInput(req)
