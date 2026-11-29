@@ -72,7 +72,9 @@
         "http_status": 1,
         "answers": {
           "answers": "answers"
-        }
+        },
+        "tokens": 1,
+        "tool_uses": 1
       }
     }
   ]

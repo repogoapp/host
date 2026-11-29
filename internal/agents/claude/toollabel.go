@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/repogoapp/host/internal/agent"
@@ -29,8 +30,93 @@ func (p *Provider) ToolRow(call agent.ToolCall) chatwire.Tool {
 	return row
 }
 
-// Resolve is the call as a sheet shows it: Claude's calls are what they say.
-func (p *Provider) Resolve(call agent.ToolCall) agent.ToolCall { return call }
+// Resolve is the call as a sheet shows it: Claude's calls are what they say,
+// but for a subagent's report, which loses the frame the CLI wraps it in for
+// the model (see subagentReport).
+func (p *Provider) Resolve(call agent.ToolCall) agent.ToolCall {
+	if call.Name == "Task" || call.Name == "Agent" {
+		call.Output, call.Result = subagentReport(call.Output, call.Result)
+	}
+	return call
+}
+
+// subagentReport splits a finished subagent's output into its report and the
+// frame the CLI wraps it in for the model. Above the report: notes (the tools
+// it used, a harness note) and a "[Subagent hand-back] … The report follows:"
+// line, with the report under it indented two spaces. Below it: an
+// "agentId: … (use SendMessage …)" line and a <usage> block of
+// subagent_tokens, tool_uses and duration_ms. The usage moves into the result,
+// copied so the stored call is left whole. Output without a frame, such as a
+// background launch, is returned as is.
+func subagentReport(output string, result *agent.ToolResult) (string, *agent.ToolResult) {
+	body, usage := output, ""
+	if report, ok := handedBack(body); ok {
+		body = report
+	}
+	if start := strings.LastIndex(body, "<usage>"); start >= 0 && strings.HasSuffix(strings.TrimSpace(body), "</usage>") {
+		usage = strings.TrimSuffix(strings.TrimSpace(body[start+len("<usage>"):]), "</usage>")
+		body = body[:start]
+	}
+	trimmed := strings.TrimRight(body, " \t\n")
+	if i := strings.LastIndex(trimmed, "\n"); i >= 0 || strings.HasPrefix(trimmed, "agentId: ") {
+		line := trimmed[i+1:]
+		if strings.HasPrefix(line, "agentId: ") && strings.Contains(line, "SendMessage") {
+			body = trimmed[:max(i, 0)]
+		}
+	}
+	if body == output {
+		return output, result
+	}
+	out := agent.ToolResult{}
+	if result != nil {
+		out = *result
+	}
+	for _, line := range strings.Split(usage, "\n") {
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+		if err != nil {
+			continue
+		}
+		switch strings.TrimSpace(key) {
+		case "subagent_tokens", "total_tokens":
+			out.Tokens = n
+		case "tool_uses":
+			out.ToolUses = int(n)
+		case "duration_ms":
+			out.DurationMS = n
+		}
+	}
+	return strings.TrimLeft(strings.TrimRight(body, " \t\n"), "\n"), &out
+}
+
+// handBack opens the CLI's frame line. The CLI indents every line of the
+// report, so only a line at column zero is the frame.
+const handBack = "[Subagent hand-back]"
+
+// handedBack is what follows the hand-back line, its indent removed, with the
+// trailer still on its unindented last lines; ok is false without one.
+func handedBack(output string) (string, bool) {
+	var start int
+	switch {
+	case strings.HasPrefix(output, handBack):
+	case strings.Contains(output, "\n"+handBack):
+		start = strings.Index(output, "\n"+handBack) + 1
+	default:
+		return "", false
+	}
+	_, rest, ok := strings.Cut(output[start:], "\n")
+	if !ok {
+		return "", true
+	}
+	lines := strings.Split(rest, "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimPrefix(line, "  ")
+	}
+	return strings.Join(lines, "\n"), true
+}
 
 func label(name string, args map[string]any) toollabel.Label {
 	switch name {

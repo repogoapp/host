@@ -220,6 +220,9 @@ type ToolResult struct {
 	HTTPStatus  int           `json:"http_status,omitempty"`
 	// Answers is each question's answer by its text, as the user gave it.
 	Answers map[string]string `json:"answers,omitempty"`
+	// Tokens and ToolUses are what a subagent spent on its report.
+	Tokens   int64 `json:"tokens,omitempty"`
+	ToolUses int   `json:"tool_uses,omitempty"`
 }
 
 // ToolCommand is one command a Codex code cell ran.

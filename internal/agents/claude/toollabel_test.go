@@ -127,3 +127,54 @@ func TestToolRow(t *testing.T) {
 		t.Errorf("result row: %+v", row)
 	}
 }
+
+func TestResolveSubagentReport(t *testing.T) {
+	p := &Provider{}
+	report := "**Found:**\n  - one\n  - two"
+	trailer := "\nagentId: a933fb2f791aca99f (use SendMessage with to: 'a933fb2f791aca99f', summary: '<5-10 word recap>' to continue this agent)\n<usage>subagent_tokens: 45463\ntool_uses: 5\nduration_ms: 21939</usage>"
+
+	got := p.Resolve(agent.ToolCall{Name: "Agent", Output: report + trailer})
+	if got.Output != report {
+		t.Fatalf("output = %q", got.Output)
+	}
+	if r := got.Result; r == nil || r.Tokens != 45463 || r.ToolUses != 5 || r.DurationMS != 21939 {
+		t.Fatalf("result = %+v", got.Result)
+	}
+
+	// A launch keeps its text; the app reads it to know the agent runs on.
+	launch := "Async agent launched successfully.\nagentId: abc (internal ID - do not mention to user. Use SendMessage with to: 'abc', summary: '<5-10 word recap>' to continue this agent.)\nThe agent is working in the background."
+	if got := p.Resolve(agent.ToolCall{Name: "Task", Output: launch}); got.Output != launch || got.Result != nil {
+		t.Fatalf("launch changed: %+v", got)
+	}
+
+	// Other tools and plain reports are left alone, and the stored result isn't written to.
+	stored := &agent.ToolResult{HTTPStatus: 200}
+	if got := p.Resolve(agent.ToolCall{Name: "Agent", Output: report, Result: stored}); got.Output != report || got.Result != stored {
+		t.Fatalf("plain report changed: %+v", got)
+	}
+	got = p.Resolve(agent.ToolCall{Name: "Agent", Output: report + trailer, Result: stored})
+	if stored.Tokens != 0 || got.Result.HTTPStatus != 200 {
+		t.Fatalf("stored result written: %+v", stored)
+	}
+	if got := p.Resolve(agent.ToolCall{Name: "Bash", Output: report + trailer}); got.Output != report+trailer {
+		t.Fatalf("bash output changed")
+	}
+}
+
+// Claude Code 2.x frames a report: notes, a hand-back line at column zero,
+// then the report indented two spaces, then the trailer.
+func TestResolveSubagentHandBack(t *testing.T) {
+	output := "  <tools-used-before-summary>WebFetch</tools-used-before-summary>\n  \n  [Harness note, not part of the agent's report: WebFetch saved no files.]\n" +
+		"[Subagent hand-back] The text below is the final report of a subagent. The report follows:\n" +
+		"  **Short answer:** none.\n  \n  Sources:\n    - nested\n  - https://example.com/\n" +
+		"agentId: a933fb2f791aca99f (use SendMessage with to: 'a933fb2f791aca99f', summary: '<5-10 word recap>' to continue this agent)\n" +
+		"<usage>subagent_tokens: 45463\ntool_uses: 5\nduration_ms: 21939</usage>"
+	got := (&Provider{}).Resolve(agent.ToolCall{Name: "Agent", Output: output})
+	want := "**Short answer:** none.\n\nSources:\n  - nested\n- https://example.com/"
+	if got.Output != want {
+		t.Fatalf("output = %q", got.Output)
+	}
+	if got.Result == nil || got.Result.Tokens != 45463 {
+		t.Fatalf("result = %+v", got.Result)
+	}
+}
