@@ -197,12 +197,16 @@ func (k pluginKeys) SetPluginKey(plugin, key string, at int64) error {
 func (k pluginKeys) DeletePluginKey(plugin string) error { return k.h.db.DeletePluginKey(plugin) }
 
 // pluginHost runs a plugin's ctx.host as the host's own device; the router
-// keeps a plugin caller to the methods marked rpc.Tool or rpc.Plugins.
-func (h *Host) pluginHost(ctx context.Context, plugin, method string, params json.RawMessage) (json.RawMessage, error) {
+// keeps a plugin caller to the methods marked rpc.Tool or rpc.Plugins, and a
+// read to the ones that read.
+func (h *Host) pluginHost(ctx context.Context, plugin, method string, params json.RawMessage, access pluginscore.HostAccess) (json.RawMessage, error) {
 	if h.Router == nil {
 		return nil, rpc.ErrUnavailable
 	}
-	caller := rpc.Caller{Device: h.devices.Identity().ID, Scope: rpc.ScopeLocal, Plugin: plugin}
+	caller := rpc.Caller{
+		Device: h.devices.Identity().ID, Scope: rpc.ScopeLocal, Plugin: plugin,
+		PluginRead: access.ReadOnly, PluginConfirmed: access.Confirmed,
+	}
 	return h.Router.Call(ctx, caller, method, params)
 }
 

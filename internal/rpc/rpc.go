@@ -43,6 +43,11 @@ type Caller struct {
 	// Plugin names the plugin calling through ctx.host, set by the host; such
 	// a caller reaches only Tool methods.
 	Plugin string
+	// PluginRead is a plugin's ctx.host from a method that only reads: it
+	// reaches only the Tool methods that read. PluginConfirmed is the user's
+	// yes to the plugin call making it. The plugins runtime sets both, never
+	// the plugin's params.
+	PluginRead, PluginConfirmed bool
 }
 
 // AgentCaller is a chat calling through its agent, and what its turn runs
@@ -71,6 +76,7 @@ var (
 	ErrLocalOnly  = errkind.New(errkind.Denied, "this method can only be called from the host machine")
 	ErrPairedOnly = errkind.New(errkind.Denied, "this method can only be called from a paired device")
 	ErrToolOnly   = errkind.New(errkind.Denied, "plugins may only call the methods agents and cards can, and mcp.call")
+	ErrReadOnly   = errkind.New(errkind.Denied, "a plugin's read can't call a host method that changes data")
 	ErrBusy       = errkind.New(errkind.Unavailable, "too many calls in flight; retry")
 )
 
@@ -212,6 +218,8 @@ func (s Spec) allows(c Caller) error {
 		return fmt.Errorf("%w: %s", ErrPairedOnly, s.Name)
 	case c.Plugin != "" && s.Tool == "" && !s.Plugins:
 		return fmt.Errorf("%w: %s", ErrToolOnly, s.Name)
+	case c.Plugin != "" && c.PluginRead && s.Effect == Writes:
+		return fmt.Errorf("%w: %s", ErrReadOnly, s.Name)
 	case agent != nil && !s.MCP:
 		return errkind.New(errkind.Invalid, s.Name+" isn't a tool agents may call")
 	case agent != nil && agent.Child && s.NotFromChild:

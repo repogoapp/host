@@ -63,6 +63,15 @@ type hostCall struct {
 	Plugin string          `json:"plugin"`
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params"`
+	Access HostAccess      `json:"access"`
+}
+
+// HostAccess is what the plugin call making a ctx.host request may do, as the
+// SDK's runtime tracks it: a read reaches only the host methods that read, and
+// Confirmed is the user's yes to that call. A workflow's request carries none.
+type HostAccess struct {
+	ReadOnly  bool `json:"readOnly"`
+	Confirmed bool `json:"confirmed"`
 }
 
 // push is a subscription's news as the server sends it: a query's new answer,

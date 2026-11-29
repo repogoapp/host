@@ -3,7 +3,7 @@ import type { Caller, CronEntry } from "./context";
 import type { CallError } from "./errors";
 import type { LogRecord } from "./logs";
 import type { Manifest } from "./context";
-import type { SentNotice } from "./runtime";
+import type { HostAccess, SentNotice } from "./runtime";
 import type { UploadedFile } from "./uploads";
 
 // What the host and the plugins server say to each other over the socket: one JSON
@@ -67,7 +67,7 @@ export type LogPush = { method: "log"; params: { dir: string; records: LogRecord
  * A plugin's `ctx.host`: a request the server makes of the host, under the
  * server's own ids, which the host answers with a `Reply`.
  */
-export type HostCall = { id: number; method: "host"; params: { plugin: string; method: string; params: unknown } };
+export type HostCall = { id: number; method: "host"; params: { plugin: string; method: string; params: unknown; access?: HostAccess } };
 
 // Between the server and a project's Worker.
 
@@ -105,7 +105,7 @@ export type FromWorker =
   /** Console lines the plugins here wrote since the last batch. */
   | { type: "log"; records: LogRecord[] }
   /** A plugin here called a host method; the answer comes back as `hosted`. */
-  | { type: "host"; id: number; plugin: string; method: string; params: unknown }
+  | { type: "host"; id: number; plugin: string; method: string; params: unknown; access?: HostAccess }
   /** A stream's items since the last, or its end. */
   | { type: "items"; subscription: string; items: unknown[]; done?: true; error?: CallError }
   /** Its streams are aborted, after a `stop`. */

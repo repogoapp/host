@@ -1,10 +1,14 @@
-import { isAbsolute } from "node:path";
+import { constants } from "node:fs";
+import { open, realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { isAbsolute, relative, sep } from "node:path";
 import { z } from "zod";
 import type { Bucket } from "./buckets";
 import type { Effect } from "./define";
 import { MethodError } from "./errors";
 import type { Kv } from "./kv";
 import type { Stream } from "./streams";
+import { callFiles } from "./uploads";
 
 // The methods every kv, stream and bucket gets, so a plugin that only declares
 // data is read and changed by agents and cards with no code: `<plugin>.<name>.<method>`.
@@ -76,12 +80,47 @@ export function streamMethods(name: string, stream: Stream<any>, schema: z.ZodTy
     },
     delete: {
       effect: "destructive", description: `Delete a ${name} key and its lines`, input: z.object({ key }), output: z.null(),
-      approve: "Delete this stream and its lines?", run: async ({ key }) => (await stream.delete(key), null),
+      approve: "Delete {{key}} and its lines?", run: async ({ key }) => (await stream.delete(key), null),
     },
   };
 }
 
-export function bucketMethods(name: string, bucket: Bucket<any>, schema: z.ZodObject): Record<string, Generated> {
+/**
+ * Puts the file a bucket's `put` may copy: one of the call's uploads, or a file
+ * in the calling project outside its dot folders, so a call can't lift keys or
+ * another project's files into a bucket cards read. Every refusal reads alike,
+ * so it can't tell what exists elsewhere.
+ */
+export async function copyFrom<T>(from: string, root: string, put: (body: Blob) => Promise<T>): Promise<T> {
+  if ((callFiles.getStore() ?? []).some((file) => file.path === from)) return put(Bun.file(from));
+  const refused = () => new MethodError("FORBIDDEN", `from must be a file in the project, outside its dot folders: ${from}`);
+  // Home, or a folder holding it, is no project: an HTTP call or a cron runs there.
+  if (!inside(root, from) || covers(root, homedir())) throw refused();
+  // Copied from the handle checked, so a swap after the check copies nothing else.
+  const handle = await open(from, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => { throw refused(); });
+  try {
+    const [real, base, opened] = await Promise.all([realpath(from), realpath(root), handle.stat()]).catch(() => { throw refused(); });
+    const named = await stat(real).catch(() => { throw refused(); });
+    if (!inside(base, real) || !opened.isFile() || opened.ino !== named.ino || opened.dev !== named.dev) throw refused();
+    return await put(Bun.file(handle.fd));
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Whether path is under base, through no dot folder. */
+function inside(base: string, path: string) {
+  const rel = relative(base, path);
+  return rel !== "" && !isAbsolute(rel) && !rel.split(sep).some((part) => part.startsWith("."));
+}
+
+/** Whether path is base or under it. */
+function covers(base: string, path: string) {
+  const rel = relative(base, path);
+  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep));
+}
+
+export function bucketMethods(name: string, bucket: Bucket<any>, schema: z.ZodObject, root: () => string): Record<string, Generated> {
   const id = z.string().min(1);
   const status = z.enum(["ok", "empty", "invalid", "malformed"]);
   const file = z.object({
@@ -107,7 +146,7 @@ export function bucketMethods(name: string, bucket: Bucket<any>, schema: z.ZodOb
     },
     // Bytes never ride a call: text for a small file, or a path on the environment to copy.
     put: {
-      effect: "write", description: `Add a file to ${name}: its name, and text or an absolute path to copy`,
+      effect: "write", description: `Add a file to ${name}: its name, and text or an absolute path in the project to copy`,
       input: z.object({
         name: z.string(), folder: z.string().optional(), text: z.string().optional(),
         from: z.string().refine(isAbsolute, "from is an absolute path").optional(), meta: schema.optional(),
@@ -115,7 +154,8 @@ export function bucketMethods(name: string, bucket: Bucket<any>, schema: z.ZodOb
       output: file,
       run: async ({ name, folder, text, from, meta }) => {
         if ((text === undefined) === (from === undefined)) throw new MethodError("VALIDATION", "Send text or from, one of them.");
-        return bucket.put({ name, folder, meta, body: text ?? Bun.file(from!) });
+        if (text !== undefined) return bucket.put({ name, folder, meta, body: text });
+        return copyFrom(from!, root(), (body) => bucket.put({ name, folder, meta, body }));
       },
     },
     update: {

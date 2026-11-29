@@ -280,7 +280,7 @@ export async function serve(options: ServeOptions) {
       }
       const id = ++lastHostCall;
       hostCalls.set(id, { connection, deliver: reply => from.post({ type: "hosted", id: message.id, ...("error" in reply ? { error: reply.error } : { result: reply.result }) }) });
-      const call: HostCall = { id, method: "host", params: { plugin: message.plugin, method: message.method, params: message.params } };
+      const call: HostCall = { id, method: "host", params: { plugin: message.plugin, method: message.method, params: message.params, access: message.access } };
       send(connection, call);
     }
   }

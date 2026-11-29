@@ -89,9 +89,21 @@ func (d Deps) remove(_ context.Context, _ rpc.Caller, a ServerParams) (rpc.Ack, 
 	return rpc.OK, d.MCP.Remove(a.ID)
 }
 
-func (d Deps) call(ctx context.Context, _ rpc.Caller, a CallParams) (outcome.Answer, error) {
+func (d Deps) call(ctx context.Context, c rpc.Caller, a CallParams) (outcome.Answer, error) {
 	if a.Project == "" || a.Server == "" || a.Tool == "" {
 		return outcome.Answer{}, rpc.ErrInvalidParams
 	}
+	a = heldTo(c, a)
 	return d.MCP.Call(ctx, a.Project, a.Server, a.Tool, a.Input, a.Read, a.Confirmed, a.Ask == AskWrites)
+}
+
+// heldTo is a call as its caller may make it: a plugin's read and its yes are
+// what the plugins runtime says of the calling method, never the params', so
+// ctx.host("mcp.call", …) can't widen what ctx.mcp may do.
+func heldTo(c rpc.Caller, a CallParams) CallParams {
+	if c.Plugin != "" {
+		a.Read = a.Read || c.PluginRead
+		a.Confirmed = c.PluginConfirmed
+	}
+	return a
 }

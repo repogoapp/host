@@ -217,7 +217,7 @@ test("a plugin's ctx.host goes to the host, naming the plugin, and gets its answ
   const asked = client.nextPush((push) => push.method === "host");
   const status = client.request("call", { dir, name: "notes.status" });
   const call = (await asked) as HostCall;
-  expect(call.params).toEqual({ plugin: "notes", method: "git.status", params: { path: root } });
+  expect(call.params).toEqual({ plugin: "notes", method: "git.status", params: { path: root }, access: { readOnly: false, confirmed: false } });
   client.answer({ id: call.id, result: { branch: "main" } });
   expect(result(await status)).toEqual({ branch: "main" });
 

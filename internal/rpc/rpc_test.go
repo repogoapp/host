@@ -27,6 +27,7 @@ func router() *rpc.Router {
 	rpc.Add(r, "t.detached", func(ctx context.Context, _ rpc.Caller, _ rpc.None) (rpc.Ack, error) { return rpc.OK, ctx.Err() }, rpc.Detached)
 	rpc.Add(r, "t.join", func(context.Context, rpc.Caller, rpc.None) (rpc.Ack, error) { return rpc.OK, nil }, rpc.Unpaired)
 	rpc.Add(r, "t.tool", func(context.Context, rpc.Caller, rpc.None) (rpc.Ack, error) { return rpc.OK, nil }, rpc.Tool("A tool."), rpc.Read)
+	rpc.Add(r, "t.write", func(context.Context, rpc.Caller, rpc.None) (rpc.Ack, error) { return rpc.OK, nil }, rpc.Tool("A write."), rpc.Write)
 	rpc.Add(r, "t.plugins", func(context.Context, rpc.Caller, rpc.None) (rpc.Ack, error) { return rpc.OK, nil }, rpc.Plugins)
 	return r
 }
@@ -35,6 +36,8 @@ var (
 	local  = rpc.Caller{Device: "mac", Scope: rpc.ScopeLocal}
 	remote = rpc.Caller{Device: "phone", Scope: rpc.ScopeRemote}
 	plugin = rpc.Caller{Device: "mac", Scope: rpc.ScopeLocal, Plugin: "notes"}
+	// pluginRead is a plugin's ctx.host from one of its reads.
+	pluginRead = rpc.Caller{Device: "mac", Scope: rpc.ScopeLocal, Plugin: "notes", PluginRead: true}
 )
 
 func TestParamsAndResultAreTyped(t *testing.T) {
@@ -71,6 +74,10 @@ func TestAccessIsEnforcedByTheRouter(t *testing.T) {
 		{"t.plugins", remote, false},
 		{"t.echo", plugin, true},
 		{"t.local", plugin, true},
+		{"t.write", plugin, false},
+		{"t.tool", pluginRead, false},
+		{"t.plugins", pluginRead, false},
+		{"t.write", pluginRead, true},
 	} {
 		_, err := r.Call(context.Background(), tc.caller, tc.method, nil)
 		if denied := rpc.Code(err) == jsonrpc.CodeDenied; denied != tc.denied {

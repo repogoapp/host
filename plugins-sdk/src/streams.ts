@@ -157,6 +157,7 @@ export class Stream<S extends z.ZodType> extends Store {
   }
 
   async delete(key: string): Promise<void> {
+    checkKey(key);
     assertWritable(this.tag);
     await this.options.database.transaction(async () => {
       await rm(join(this.folder, key), { recursive: true, force: true });

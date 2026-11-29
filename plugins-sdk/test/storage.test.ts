@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { definePlugin, method, toCallError, z } from "../src";
 import type { BucketFile, Context, KvEntry, PluginDefinition, StreamEntry, StreamKey } from "../src";
@@ -165,6 +165,26 @@ test("retention drops a key untouched past its age, and old segments past its by
   expect(kept.at(-1)!.offset).toBe(29);
 });
 
+test("a stream key to delete can't leave the streams folder, and the question names it", async () => {
+  const runtime = await open({ flows });
+  await runtime.call("flows.runs.append", { key: "run-1", data: { text: "a" } });
+  const streams = join(dataDir, "repo.flows", "streams");
+  // Where "../keep" and "../../keep" land from the runs folder.
+  for (const sentinel of [join(streams, "keep"), join(dataDir, "repo.flows", "keep")]) await mkdir(sentinel, { recursive: true });
+  for (const key of ["../keep", "../../keep", "a/b", ".."]) {
+    const error = await runtime.call("flows.runs.delete", { key }).catch((e) => e);
+    expect(toCallError(error).code).toBe("VALIDATION");
+  }
+  expect(existsSync(join(streams, "keep")) && existsSync(join(dataDir, "repo.flows", "keep"))).toBe(true);
+  expect(existsSync(join(streams, "runs"))).toBe(true);
+
+  const asked = await runtime.call("flows.runs.delete", { key: "run-1" }, { confirmed: false }).catch((e) => e);
+  expect(toCallError(asked)).toMatchObject({ code: "CONFIRM", message: expect.stringContaining("run-1") });
+  await runtime.call("flows.runs.delete", { key: "run-1" });
+  expect(existsSync(join(streams, "runs", "run-1"))).toBe(false);
+  expect(await runtime.call("flows.runs.keys", {}).then((r) => r.result)).toEqual([]);
+});
+
 // Buckets
 
 test("put writes a folder per file with meta.json, and get, list and search find it", async () => {
@@ -295,6 +315,43 @@ test("a file name can't escape its folder or be meta.json", async () => {
   }
   const error = await bucket.get("../../etc");
   expect(error).toBeNull();
+});
+
+test("put copies from a file in the project or an upload, never from elsewhere", async () => {
+  const root = await mkdtemp(join(tmpdir(), "repogo-project-"));
+  const other = await mkdtemp(join(tmpdir(), "repogo-other-"));
+  dataDir = await mkdtemp(join(tmpdir(), "repogo-storage-"));
+  runtime = await Runtime.open({ dataDir, root });
+  await runtime.add("flows", flows);
+  await writeFile(join(root, "notes.txt"), "mine");
+  await writeFile(join(other, "theirs.txt"), "theirs");
+  await mkdir(join(root, ".secrets"));
+  await writeFile(join(root, ".secrets", "key"), "secret");
+  await writeFile(join(other, "id_rsa"), "secret");
+  await symlink(join(other, "id_rsa"), join(root, "link.txt"));
+  await symlink(other, join(root, "linked"));
+  const put = async (from: string, options = {}) => (await runtime.call("flows.photos.put", { name: "x.txt", from }, options)).result as BucketFile<unknown>;
+  const refusal = (from: string, options = {}) => put(from, options).then(() => "copied", (e) => toCallError(e).code);
+
+  expect(await readFile((await put(join(root, "notes.txt"))).path, "utf8")).toBe("mine");
+  // Each call is held to its own project.
+  expect(await readFile((await put(join(other, "theirs.txt"), { root: other })).path, "utf8")).toBe("theirs");
+  expect(await refusal(join(other, "theirs.txt"))).toBe("FORBIDDEN");
+
+  // Refused alike, whether or not the file is there.
+  for (const from of [
+    join(other, "id_rsa"), join(other, "missing"), join(root, ".secrets", "key"), join(root, "link.txt"),
+    join(root, "linked", "id_rsa"), join(root, "linked", "missing"), join(root, "..", "x"), root, join(root, "missing"),
+  ]) {
+    expect(await refusal(from)).toBe("FORBIDDEN");
+  }
+  // Home is no project, as for an HTTP call or a cron.
+  expect(await refusal(join(homedir(), "notes.txt"), { root: homedir() })).toBe("FORBIDDEN");
+
+  // A file the phone uploaded for this call is copied from wherever it's staged.
+  const upload = { id: "u1", name: "id_rsa", type: "text/plain", size: 6, path: join(other, "id_rsa") };
+  expect(await readFile((await put(upload.path, { files: [upload] })).path, "utf8")).toBe("secret");
+  await Promise.all([rm(root, { recursive: true }), rm(other, { recursive: true })]);
 });
 
 // Declaring

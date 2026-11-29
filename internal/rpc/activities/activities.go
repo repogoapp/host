@@ -25,5 +25,8 @@ func (d Deps) set(_ context.Context, c rpc.Caller, a stepactivity.Request) (rpc.
 	if c.Plugin == "" {
 		return rpc.Ack{}, fmt.Errorf("%w: activities.set is for plugins", errkind.ErrInvalid)
 	}
+	if c.PluginRead {
+		return rpc.Ack{}, fmt.Errorf("%w: activities.set", rpc.ErrReadOnly)
+	}
 	return rpc.OK, d.Activities.Set(c.Plugin, a)
 }

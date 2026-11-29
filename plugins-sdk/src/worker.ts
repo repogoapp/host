@@ -3,6 +3,7 @@ import type { Caller } from "./context";
 import { MethodError, toCallError, type CallError } from "./errors";
 import { captureConsole, record, type LogRecord } from "./logs";
 import type { FromWorker, ToWorker } from "./protocol";
+import type { HostAccess } from "./runtime";
 import { Runtime } from "./runtime";
 import type { UploadedFile } from "./uploads";
 
@@ -91,11 +92,11 @@ captureConsole((entry) => {
 process.on("uncaughtException", (error) => record("error", [error]));
 process.on("unhandledRejection", (reason) => record("error", [reason]));
 
-function host(plugin: string, method: string, params: unknown) {
+function host(plugin: string, method: string, params: unknown, access?: HostAccess) {
   const id = ++lastHostCall;
   return new Promise((resolve, reject) => {
     hostCalls.set(id, { resolve, reject });
-    post({ type: "host", id, plugin, method, params });
+    post({ type: "host", id, plugin, method, params, access });
   });
 }
 

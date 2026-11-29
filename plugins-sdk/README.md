@@ -467,8 +467,11 @@ changed by agents and cards with no code of its own:
 | Stream | `read`, `keys` | `append`, `end`, `delete` (asks) | `tail` |
 | Bucket | `list`, `search`, `get` | `put`, `update`, `move`, `delete` (asks) | |
 
-A bucket's `put` takes `text`, or `from`, an absolute path on the environment to
-copy: bytes never travel in a call. A method of your own with the same name as a
+A bucket's `put` takes `text`, or `from`, an absolute path to copy: a file in
+the calling project outside its dot folders, or one the call's `<Upload>`
+staged. Home is no project, so an HTTP call or a cron without one sends `text`. Bytes never travel in a call, and no call lifts a file from elsewhere
+on the environment (`~/.ssh`, another project) into a bucket. A plugin's own
+code may still `put({ body: Bun.file(path) })` from anywhere it reads. A method of your own with the same name as a
 generated one fails the plugin's load.
 
 Data named in `private` gets none of these, so cards and agents reach it only
@@ -678,7 +681,7 @@ Every method, handler and cron gets `ctx`:
 | `collections`, `kv`, `streams`, `buckets` | The plugin's data |
 | `call(method, input)` | Runs a method of a plugin in the same folder; `"open"` is this plugin's own |
 | `plugins()` | The plugins in the same folder, with their methods |
-| `host(method, params)` | Runs one of the host's methods that agents may call, and `actions.*` (`git.status`, `chats.list`, `actions.run`, …); others fail with `FORBIDDEN`, and one that doesn't exist with `INTERNAL`. It's how a host read reaches a card, which can't call the host's methods itself |
+| `host(method, params)` | Runs one of the host's methods that agents may call, and `actions.*` (`git.status`, `chats.list`, `actions.run`, …); others fail with `FORBIDDEN`, and so does a host write called from a read. One that doesn't exist fails with `INTERNAL`. It's how a host read reaches a card, which can't call the host's methods itself |
 | `mcp(server, tool, input)` | Runs a tool of an MCP server the user connected in RepoGo and switched on for the calling project; see below |
 | `notify({ title, body, page?, url?, collapse? })` | Alerts every paired phone; a tap opens `url` (an `https` or `itms-services` link) if set, else `page`, and alerts sharing `collapse` replace each other |
 | `activity({ id, title, body?, page?, symbol?, tint?, label?, compactLabel?, progress?, timer?, status? })` | Shows or updates a Live Activity on every paired phone; see below |

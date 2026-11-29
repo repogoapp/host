@@ -50,8 +50,14 @@ type InvalidationListener = (tags: string[]) => void;
 export type SentNotice = Notice & { plugin: string; root: string };
 type NoticeListener = (notice: SentNotice) => void;
 
+/**
+ * What the call making a host request may do: the host holds a read to the
+ * host methods that only read, and `confirmed` is the user's yes to this call.
+ */
+export type HostAccess = { readOnly: boolean; confirmed: boolean };
+
 /** Runs a host method for a plugin's `ctx.host`; the plugins server passes it to the host. */
-export type HostCaller = (plugin: string, method: string, params: unknown) => Promise<unknown>;
+export type HostCaller = (plugin: string, method: string, params: unknown, access?: HostAccess) => Promise<unknown>;
 
 /** The host's `mcp.call` answer: the tool's result, or its refusal as data. */
 type MCPAnswer = { result?: unknown; error?: { code: string; message: string } };
@@ -202,10 +208,11 @@ export class Runtime {
     for (const [storeName, schema] of Object.entries(plugin.buckets ?? {})) {
       const store = await this.store(name, "buckets", storeName, schema, () => new Bucket(options, storeName, schema));
       buckets[storeName] = store;
-      if (!hidden.has(storeName)) this.registerGenerated(name, storeName, bucketMethods(storeName, store, schema));
+      if (!hidden.has(storeName)) this.registerGenerated(name, storeName, bucketMethods(storeName, store, schema, () => this.callRoot.getStore() ?? this.root));
     }
 
     const runtime = this;
+    const access = (): HostAccess => ({ readOnly: currentAccess()?.readOnly ?? false, confirmed: runtime.callConfirmed.getStore() ?? false });
     const ctx: Context = {
       plugin: name,
       get caller() { return runtime.callCaller.getStore() ?? "code"; },
@@ -220,7 +227,7 @@ export class Runtime {
       host: async (method, params) => {
         if (workflowScope.getStore()) assertWritable("host methods");
         if (!runtime.host) throw new MethodError("INTERNAL", "ctx.host runs only under the RepoGo host.");
-        return runtime.host(name, method, params ?? {});
+        return runtime.host(name, method, params ?? {}, access());
       },
       mcp: async (server, tool, input) => {
         if (!runtime.host) throw new MethodError("INTERNAL", "ctx.mcp runs only under the RepoGo host.");
@@ -231,7 +238,7 @@ export class Runtime {
           input: input ?? {},
           read: currentAccess()?.readOnly ?? false,
           confirmed: runtime.callConfirmed.getStore() ?? false,
-        }) as MCPAnswer;
+        }, access()) as MCPAnswer;
         if (answer.error) throw mcpFailure(server, tool, answer.error);
         return answer.result ?? null;
       },
@@ -247,7 +254,7 @@ export class Runtime {
       activity: async (activity) => {
         assertWritable("activities");
         if (!runtime.host) throw new MethodError("INTERNAL", "ctx.activity runs only under the RepoGo host.");
-        await runtime.host(name, "activities.set", activityParams(activity, ctx.root));
+        await runtime.host(name, "activities.set", activityParams(activity, ctx.root), access());
       },
       agent: (prompt, options) => this.agent(name, ctx, prompt, options ?? {}),
       // The console is captured under the running plugin, so this adds nothing to it.

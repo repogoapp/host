@@ -487,7 +487,7 @@ func TestAPluginsMCPCallReachesTheHost(t *testing.T) {
 	s, _ := newService(t, dir)
 	type asked struct{ plugin, method, params string }
 	got := make(chan asked, 1)
-	s.cfg.Host = func(_ context.Context, plugin, method string, params json.RawMessage) (json.RawMessage, error) {
+	s.cfg.Host = func(_ context.Context, plugin, method string, params json.RawMessage, _ HostAccess) (json.RawMessage, error) {
 		got <- asked{plugin, method, string(params)}
 		return json.RawMessage(`{"result":{"data":[{"id":"cus_1"}]}}`), nil
 	}
@@ -520,10 +520,13 @@ export default definePlugin({
 func TestAPluginsHostCallReachesTheHost(t *testing.T) {
 	dir := sdk(t)
 	s, _ := newService(t, dir)
-	type asked struct{ plugin, method, params string }
-	got := make(chan asked, 2)
-	s.cfg.Host = func(_ context.Context, plugin, method string, params json.RawMessage) (json.RawMessage, error) {
-		got <- asked{plugin, method, string(params)}
+	type asked struct {
+		plugin, method, params string
+		access                 HostAccess
+	}
+	got := make(chan asked, 3)
+	s.cfg.Host = func(_ context.Context, plugin, method string, params json.RawMessage, access HostAccess) (json.RawMessage, error) {
+		got <- asked{plugin, method, string(params), access}
 		if method != "git.status" {
 			return nil, errkind.ErrDenied
 		}
@@ -534,6 +537,7 @@ export default definePlugin({
   methods: {
     status: method(z.object({}), (_, ctx) => ctx.host("git.status", { path: "/p" })),
     refused: method(z.object({}), (_, ctx) => ctx.host("files.write").catch((error) => error.code)),
+    peek: method(z.object({}), (_, ctx) => ctx.host("git.status", { path: "/p" }), { effect: "read" }),
   },
 });
 `})
@@ -541,7 +545,7 @@ export default definePlugin({
 	if err != nil || status.Error != nil || string(status.Result) != `{"branch":"main"}` {
 		t.Fatalf("status = %s %+v %v", status.Result, status.Error, err)
 	}
-	if a := <-got; a != (asked{"notes", "git.status", `{"path":"/p"}`}) {
+	if a := <-got; a != (asked{"notes", "git.status", `{"path":"/p"}`, HostAccess{}}) {
 		t.Fatalf("host asked %+v", a)
 	}
 	refused, err := s.Call(t.Context(), root, "notes.refused", nil, nil, true, Origin{Caller: CallerCard})
@@ -550,6 +554,13 @@ export default definePlugin({
 	}
 	if a := <-got; a.params != "{}" {
 		t.Fatalf("a call without params sent %q, want {}", a.params)
+	}
+	// A read's ctx.host says so, for the router to keep it to reads.
+	if _, err := s.Call(t.Context(), root, "notes.peek", nil, nil, false, Origin{Caller: CallerCard}); err != nil {
+		t.Fatal(err)
+	}
+	if a := <-got; !a.access.ReadOnly || a.access.Confirmed {
+		t.Fatalf("a read's host call carried %+v, want read-only and unconfirmed", a.access)
 	}
 }
 

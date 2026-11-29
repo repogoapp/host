@@ -43,6 +43,10 @@ func TestSetIsForPlugins(t *testing.T) {
 	if _, err := r.Call(t.Context(), plugin, "activities.set", params); err != nil {
 		t.Fatalf("plugin: %v", err)
 	}
+	read := rpc.Caller{Device: self, Scope: rpc.ScopeLocal, Plugin: "vercel", PluginRead: true}
+	if _, err := r.Call(t.Context(), read, "activities.set", params); !errors.Is(err, rpc.ErrReadOnly) {
+		t.Errorf("from a plugin's read: %v, want ErrReadOnly", err)
+	}
 	bad, _ := json.Marshal(stepactivity.Request{ID: "a"})
 	if _, err := r.Call(t.Context(), plugin, "activities.set", bad); !errors.Is(err, errkind.ErrInvalid) {
 		t.Errorf("no title: %v", err)
