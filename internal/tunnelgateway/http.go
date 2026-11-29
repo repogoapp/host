@@ -390,8 +390,9 @@ func stripCookieDomain(lines []string) []string {
 		parts := strings.Split(value, ";")
 		kept := parts[:1]
 		for _, p := range parts[1:] {
-			name, _, _ := strings.Cut(strings.TrimSpace(p), "=")
-			if !strings.EqualFold(name, "domain") {
+			// Browsers trim around the "=", so "Domain =x" is a Domain too.
+			name, _, _ := strings.Cut(p, "=")
+			if !strings.EqualFold(strings.TrimSpace(name), "domain") {
 				kept = append(kept, p)
 			}
 		}
