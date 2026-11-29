@@ -764,10 +764,9 @@ func endsWithInput(cmd *exec.Cmd) {
 
 // streamChild runs this binary again as args (simcap, screencap,
 // androidcap), passing first and then the input to it as lines, and its
-// framed output on as frames. A child whose video encoder never started
-// (capture.ExitEncoderStalled) is started again once: a one-off stall
-// passes, but an encoder that stays stuck (seen for minutes in a VM) ends
-// the view with why rather than leaving it connecting.
+// framed output on as frames. A child whose encoder never started
+// (capture.ExitEncoderStalled) is started once more, then the view ends
+// with why.
 func streamChild(ctx context.Context, c *controller, send func([]byte) error, pace *pacer, input *inputQueue,
 	args []string, first []byte) error {
 	for restarts := 0; ; restarts++ {

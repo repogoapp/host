@@ -41,12 +41,9 @@ func (p *Provider) Resolve(call agent.ToolCall) agent.ToolCall {
 }
 
 // subagentReport splits a finished subagent's output into its report and the
-// frame the CLI wraps it in for the model. Above the report: notes (the tools
-// it used, a harness note) and a "[Subagent hand-back] … The report follows:"
-// line, with the report under it indented two spaces. Below it: an
-// "agentId: … (use SendMessage …)" line and a <usage> block of
-// subagent_tokens, tool_uses and duration_ms. The usage moves into the result,
-// copied so the stored call is left whole. Output without a frame, such as a
+// CLI's frame: notes and a "[Subagent hand-back]" line above the report
+// (indented two spaces), an "agentId:" line and a <usage> block below. The
+// usage moves into a copy of the result. Output without a frame, such as a
 // background launch, is returned as is.
 func subagentReport(output string, result *agent.ToolResult) (string, *agent.ToolResult) {
 	body, usage := output, ""
