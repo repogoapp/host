@@ -76,9 +76,11 @@ type playChecker struct {
 	now      func() time.Time
 	verdicts *verdicts
 
-	// One decode at a time: Google clears a token decoded twice, so two
-	// pushes racing on a fresh grant must not both send it.
-	decodeMu sync.Mutex
+	// decoding holds each grant whose token is with Google, closed when it
+	// answers: Google clears a token decoded twice, so pushes racing on one
+	// fresh grant wait for the first, and other grants don't wait at all.
+	mu       sync.Mutex
+	decoding map[string]chan struct{}
 }
 
 func (p *playChecker) check(ctx context.Context, pub, msg []byte, grantedAt time.Time, token string, allowDecode func() bool) error {
@@ -89,11 +91,11 @@ func (p *playChecker) check(ctx context.Context, pub, msg []byte, grantedAt time
 	if token == "" {
 		return errors.New("the grant carries no Play Integrity token")
 	}
-	p.decodeMu.Lock()
-	defer p.decodeMu.Unlock()
-	if p.verdicts.passed(hash, p.now()) {
-		return nil
+	done, err := p.claim(ctx, hash)
+	if err != nil || done == nil {
+		return err
 	}
+	defer p.release(hash, done)
 	if !allowDecode() {
 		return errors.New("too many new Android grants from this host; try again in a minute")
 	}
@@ -106,6 +108,40 @@ func (p *playChecker) check(ctx context.Context, pub, msg []byte, grantedAt time
 	}
 	p.verdicts.add(hash, grantedAt.Add(grantMaxAge), p.now())
 	return nil
+}
+
+// claim makes this call the one decoding hash's grant, after any decode of it
+// already under way; nil, nil when that one passed it.
+func (p *playChecker) claim(ctx context.Context, hash string) (chan struct{}, error) {
+	for {
+		if p.verdicts.passed(hash, p.now()) {
+			return nil, nil
+		}
+		p.mu.Lock()
+		wait, busy := p.decoding[hash]
+		if !busy {
+			if p.decoding == nil {
+				p.decoding = map[string]chan struct{}{}
+			}
+			done := make(chan struct{})
+			p.decoding[hash] = done
+			p.mu.Unlock()
+			return done, nil
+		}
+		p.mu.Unlock()
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func (p *playChecker) release(hash string, done chan struct{}) {
+	p.mu.Lock()
+	delete(p.decoding, hash)
+	p.mu.Unlock()
+	close(done)
 }
 
 // integrityPayload is the part of Google's verdict the relay reads.

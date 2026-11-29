@@ -103,9 +103,12 @@ type Gate struct {
 	fcm       Deliver
 	integrity CheckIntegrity
 	trusted   map[device.ID]bool
-	// Play Integrity decodes per host, a minute at a time: a host minting
-	// fake grants spends Google's quota no faster than this.
-	decodes map[device.ID]*Window
+	// Play Integrity decodes a minute at a time, per host, per address and
+	// for the whole relay: hosts are free to mint, so the address and the
+	// total are what keep a flood from spending Google's quota for everyone.
+	decodes       map[string]*Window
+	relayDecodes  Window
+	decodesPruned time.Time
 
 	mu     sync.Mutex
 	tokens map[string]*Window
@@ -117,14 +120,18 @@ func New(deliver Deliver, verify VerifyApp) *Gate {
 	return &Gate{deliver: deliver, verify: verify, now: time.Now, tokens: map[string]*Window{}}
 }
 
-// decodesPerMinute bounds each host's Play Integrity decodes: a phone signs
-// a new grant on each connect, so a real host needs a handful.
-const decodesPerMinute = 20
+// decodesPerMinute bounds each host's and each address's Play Integrity
+// decodes: a phone signs a new grant on each connect, so a real host needs a
+// handful. decodesPerRelay bounds them all, so a day's quota outlasts a flood.
+const (
+	decodesPerMinute = 20
+	decodesPerRelay  = 60
+)
 
 // WithFCM has the gate deliver Android's pushes through fcm, for grants that
 // pass integrity (nil passes none) or come from a trusted device.
 func (g *Gate) WithFCM(fcm Deliver, integrity CheckIntegrity, trusted []device.ID) *Gate {
-	g.fcm, g.integrity, g.trusted, g.decodes = fcm, integrity, map[device.ID]bool{}, map[device.ID]*Window{}
+	g.fcm, g.integrity, g.trusted, g.decodes = fcm, integrity, map[device.ID]bool{}, map[string]*Window{}
 	for _, id := range trusted {
 		g.trusted[id] = true
 	}
@@ -134,6 +141,12 @@ func (g *Gate) WithFCM(fcm Deliver, integrity CheckIntegrity, trusted []device.I
 // Send checks req from host and delivers it. A refusal is a *jsonrpc.Error:
 // CodeNotFound means the token is dead and the host should forget it.
 func (g *Gate) Send(ctx context.Context, host device.ID, req PushRequest) error {
+	return g.SendFrom(ctx, host, "", req)
+}
+
+// SendFrom is Send for a host linked from addr, the relay's key for its
+// address, which shares one Play Integrity budget across the hosts it mints.
+func (g *Gate) SendFrom(ctx context.Context, host device.ID, addr string, req PushRequest) error {
 	deliver := g.deliver
 	switch cmp.Or(req.Service, ServiceAPNs) {
 	case ServiceAPNs:
@@ -154,7 +167,7 @@ func (g *Gate) Send(ctx context.Context, host device.ID, req PushRequest) error 
 	if req.Token == "" || len(req.Payload) == 0 {
 		return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "token and payload are required"}
 	}
-	if err := g.verifyGrant(ctx, host, req); err != nil {
+	if err := g.verifyGrant(ctx, host, addr, req); err != nil {
 		return &jsonrpc.Error{Code: jsonrpc.CodeDenied, Message: err.Error()}
 	}
 	if !g.allowToken(req.Token) {
@@ -171,7 +184,7 @@ func (g *Gate) Send(ctx context.Context, host device.ID, req PushRequest) error 
 
 // Both signatures bind the host and token; App Attest authenticates the app
 // that restricts signing to tokens obtained from its notification APIs.
-func (g *Gate) verifyGrant(ctx context.Context, host device.ID, req PushRequest) error {
+func (g *Gate) verifyGrant(ctx context.Context, host device.ID, addr string, req PushRequest) error {
 	gr := req.Grant
 	pub := gr.PublicKey
 	if !device.ValidPhoneKey(pub) || device.IDFor(pub) != gr.Device {
@@ -188,7 +201,7 @@ func (g *Gate) verifyGrant(ctx context.Context, host device.ID, req PushRequest)
 		return errGrant
 	}
 	if req.Service == ServiceFCM {
-		return g.verifyAndroid(ctx, host, req, msg, granted)
+		return g.verifyAndroid(ctx, host, addr, req, msg, granted)
 	}
 	if g.verify == nil {
 		return errGrant
@@ -197,27 +210,53 @@ func (g *Gate) verifyGrant(ctx context.Context, host device.ID, req PushRequest)
 }
 
 // verifyAndroid passes a trusted device's grant, else asks Play Integrity
-// whether the real app signed it, within the host's decode budget.
-func (g *Gate) verifyAndroid(ctx context.Context, host device.ID, req PushRequest, msg []byte, granted time.Time) error {
+// whether the real app signed it, within the decode budgets.
+func (g *Gate) verifyAndroid(ctx context.Context, host device.ID, addr string, req PushRequest, msg []byte, granted time.Time) error {
 	if g.trusted[req.Grant.Device] {
 		return nil
 	}
 	if g.integrity == nil {
 		return errors.New("this relay can't check Play Integrity, and the phone isn't a trusted device")
 	}
-	return g.integrity(ctx, req.Grant.PublicKey, msg, granted, req.Integrity, func() bool { return g.allowDecode(host) })
+	return g.integrity(ctx, req.Grant.PublicKey, msg, granted, req.Integrity, func() bool { return g.allowDecode(host, addr) })
 }
 
-// allowDecode spends one of host's Play Integrity decodes this minute.
-func (g *Gate) allowDecode(host device.ID) bool {
+// allowDecode spends one Play Integrity decode this minute from host's, addr's
+// and the relay's budgets; an empty addr has none of its own.
+func (g *Gate) allowDecode(host device.ID, addr string) bool {
 	g.mu.Lock()
-	w := g.decodes[host]
-	if w == nil {
-		w = &Window{}
-		g.decodes[host] = w
+	now := g.now()
+	// Lapsed windows are dropped once a minute, so minted hosts don't pile up.
+	if now.Sub(g.decodesPruned) > time.Minute {
+		for key, w := range g.decodes {
+			if w.lapsed(now) {
+				delete(g.decodes, key)
+			}
+		}
+		g.decodesPruned = now
+	}
+	windows := []*Window{g.decodeWindow("host:" + string(host))}
+	if addr != "" {
+		windows = append(windows, g.decodeWindow("addr:"+addr))
 	}
 	g.mu.Unlock()
-	return w.Allow(decodesPerMinute)
+	// The caller's own budgets first: a flood refused there spends none of the relay's.
+	for _, w := range windows {
+		if !w.allowAt(now, decodesPerMinute) {
+			return false
+		}
+	}
+	return g.relayDecodes.allowAt(now, decodesPerRelay)
+}
+
+// decodeWindow is key's decode window, made on first use; g.mu is held.
+func (g *Gate) decodeWindow(key string) *Window {
+	w := g.decodes[key]
+	if w == nil {
+		w = &Window{}
+		g.decodes[key] = w
+	}
+	return w
 }
 
 // allowToken admits one push to token within its minute budget. Windows
@@ -252,6 +291,20 @@ func (w *Window) Allow(limit int) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.allow(time.Now(), limit)
+}
+
+// lapsed is whether the window's minute has passed.
+func (w *Window) lapsed(now time.Time) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return now.Sub(w.since) > time.Minute
+}
+
+// allowAt is Allow as of now, under the window's own lock.
+func (w *Window) allowAt(now time.Time, limit int) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.allow(now, limit)
 }
 
 func (w *Window) allow(now time.Time, limit int) bool {

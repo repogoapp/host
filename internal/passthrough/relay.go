@@ -178,7 +178,7 @@ func (r *Relay) handle(ctx context.Context, c net.Conn) {
 	stream := &replayConn{Conn: c, r: io.MultiReader(bytes.NewReader(hello), reader)}
 	switch {
 	case strings.EqualFold(name, r.LinkName):
-		r.serveLink(ctx, stream)
+		r.serveLink(ctx, stream, ip)
 	case strings.HasSuffix(strings.ToLower(name), strings.ToLower(r.Suffix)):
 		label := name[:len(name)-len(r.Suffix)]
 		r.servePhone(ctx, stream, device.ID(strings.ToLower(label)))
@@ -241,7 +241,7 @@ func (r *Relay) servePhone(ctx context.Context, phone *replayConn, id device.ID)
 
 // serveLink ends the relay's own TLS and reads one control line: a host
 // opening its link, or answering a dial notice.
-func (r *Relay) serveLink(ctx context.Context, raw net.Conn) {
+func (r *Relay) serveLink(ctx context.Context, raw net.Conn, addr string) {
 	conn := tls.Server(raw, r.LinkTLS)
 	if err := conn.HandshakeContext(ctx); err != nil {
 		return
@@ -254,7 +254,7 @@ func (r *Relay) serveLink(ctx context.Context, raw net.Conn) {
 	}
 	switch first.Op {
 	case "link":
-		r.holdLink(ctx, conn, reader, enc)
+		r.holdLink(ctx, conn, reader, enc, addr)
 	case "accept":
 		r.mu.Lock()
 		ready := r.pending[first.Token]
@@ -276,7 +276,7 @@ func (r *Relay) serveLink(ctx context.Context, raw net.Conn) {
 
 // holdLink proves the host holds its identity key, then keeps the link for
 // dial notices and the host's push requests until it drops.
-func (r *Relay) holdLink(ctx context.Context, conn *tls.Conn, reader *bufio.Reader, enc *json.Encoder) {
+func (r *Relay) holdLink(ctx context.Context, conn *tls.Conn, reader *bufio.Reader, enc *json.Encoder, addr string) {
 	nonce := make([]byte, device.NonceLen)
 	rand.Read(nonce)
 	wall := uint64(time.Now().UnixMilli())
@@ -313,12 +313,13 @@ func (r *Relay) holdLink(ctx context.Context, conn *tls.Conn, reader *bufio.Read
 		defer close(stop)
 		go r.ping(l, stop)
 	}
-	r.readPushes(ctx, id, reader, l)
+	r.readPushes(ctx, id, addr, reader, l)
 }
 
 // readPushes answers the host's push lines until the link drops. Each runs on
-// its own goroutine, so a slow APNs never holds up the next.
-func (r *Relay) readPushes(ctx context.Context, id device.ID, reader *bufio.Reader, l *link) {
+// its own goroutine, so a slow APNs never holds up the next. addr is the
+// link's address key, for the budgets the hosts it mints share.
+func (r *Relay) readPushes(ctx context.Context, id device.ID, addr string, reader *bufio.Reader, l *link) {
 	var window pushgate.Window
 	inFlight := make(chan struct{}, maxPushes)
 	for {
@@ -348,7 +349,7 @@ func (r *Relay) readPushes(ctx context.Context, id device.ID, reader *bufio.Read
 			ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 			defer cancel()
 			reply := relayLine{ID: line.ID, OK: true}
-			if err := r.Push.Send(ctx, id, *line.Push); err != nil {
+			if err := r.Push.SendFrom(ctx, id, addr, *line.Push); err != nil {
 				reply = relayLine{ID: line.ID, Code: jsonrpc.CodeInternal, Error: err.Error()}
 				var rpcErr *jsonrpc.Error
 				if errors.As(err, &rpcErr) {
