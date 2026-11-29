@@ -304,6 +304,10 @@ type grant struct {
 // tokenCall posts to the token endpoint. It never follows a redirect: a code
 // or refresh token replayed to another origin is a leak.
 func (s *Service) tokenCall(ctx context.Context, c *oauthClient, form url.Values) (grant, error) {
+	// Checked here too: a server saved before discovery checked it still refreshes.
+	if !webEndpoint(c.TokenEndpoint) {
+		return grant{}, ErrInvalid.Errorf("the server's token address must be https")
+	}
 	if c.Resource != "" {
 		form.Set("resource", c.Resource)
 	}

@@ -133,6 +133,8 @@ type fakeAuth struct {
 	issued    atomic.Int32
 	refreshed atomic.Int32
 	expiresIn int
+	// authorize and tokenURL override the endpoints the server names.
+	authorize, tokenURL string
 }
 
 func newFakeAuth(t *testing.T) *fakeAuth {
@@ -148,8 +150,16 @@ func newFakeAuth(t *testing.T) *fakeAuth {
 		json.NewEncoder(w).Encode(map[string]any{"resource": f.URL + "/mcp", "authorization_servers": []string{f.URL}, "scopes_supported": []string{"read"}})
 	})
 	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
+		authorize := f.authorize
+		if authorize == "" {
+			authorize = f.URL + "/authorize"
+		}
+		tokenURL := f.tokenURL
+		if tokenURL == "" {
+			tokenURL = f.URL + "/token"
+		}
 		json.NewEncoder(w).Encode(map[string]any{
-			"authorization_endpoint": f.URL + "/authorize", "token_endpoint": f.URL + "/token",
+			"authorization_endpoint": authorize, "token_endpoint": tokenURL,
 			"registration_endpoint": f.URL + "/register", "scopes_supported": []string{"read", "offline_access"},
 		})
 	})
@@ -180,6 +190,32 @@ func newFakeAuth(t *testing.T) *fakeAuth {
 		}
 	})
 	return f
+}
+
+// The phone opens the authorization endpoint, so a server can't name another
+// app's scheme, a plain http page elsewhere, or one with credentials in it.
+func TestOAuthEndpointsMustBeWebPages(t *testing.T) {
+	for _, endpoint := range []string{
+		"javascript:alert(1)", "shortcuts://run-shortcut?name=x", "file:///etc/passwd",
+		"http://example.com/authorize", "https://user:pass@example.com/authorize", "https:///authorize", "https://:443/authorize",
+	} {
+		for _, field := range []string{"authorization", "token"} {
+			up := newFakeAuth(t)
+			if field == "token" {
+				up.tokenURL = endpoint
+			} else {
+				up.authorize = endpoint
+			}
+			if _, err := open(t).Probe(context.Background(), up.URL+"/mcp", "Linear", t.TempDir()); !errors.Is(err, ErrInvalid) {
+				t.Errorf("probe with %s endpoint %q = %v, want ErrInvalid", field, endpoint, err)
+			}
+		}
+	}
+	up := newFakeAuth(t)
+	up.authorize = "https://auth.example.com/authorize"
+	if p, err := open(t).Probe(context.Background(), up.URL+"/mcp", "Linear", t.TempDir()); err != nil || p.Auth != AuthOAuth {
+		t.Fatalf("an https authorization endpoint: %+v, %v", p, err)
+	}
 }
 
 func TestOAuthServerSignsInWithPKCEAndRefreshes(t *testing.T) {
@@ -588,5 +624,29 @@ func TestAProbeNamesItsAccountAtTheStart(t *testing.T) {
 	}
 	if len(s.List("").Servers) != 1 {
 		t.Fatalf("servers = %+v", s.List("").Servers)
+	}
+}
+
+type recordTrip struct{ sent atomic.Int32 }
+
+func (r *recordTrip) RoundTrip(*http.Request) (*http.Response, error) {
+	r.sent.Add(1)
+	return nil, errors.New("recordTrip sends nothing")
+}
+
+// A server saved before discovery checked its token address still can't
+// draw a refresh token to a plain http one elsewhere.
+func TestATokenGoesOnlyToAWebAddress(t *testing.T) {
+	s := open(t)
+	trip := &recordTrip{}
+	s.http = &http.Client{Transport: trip}
+	for _, endpoint := range []string{"http://example.com/token", "shortcuts://x", "https://user:pw@example.com/token"} {
+		_, err := s.tokenCall(context.Background(), &oauthClient{TokenEndpoint: endpoint}, url.Values{"grant_type": {"refresh_token"}})
+		if !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v, want ErrInvalid", endpoint, err)
+		}
+	}
+	if n := trip.sent.Load(); n != 0 {
+		t.Fatalf("%d token requests went out", n)
 	}
 }

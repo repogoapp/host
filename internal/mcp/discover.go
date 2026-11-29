@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -86,6 +87,12 @@ func (s *Service) discover(ctx context.Context, target string, redirects []strin
 	}
 	if r, ok := resource["resource"].(string); ok {
 		client.Resource = r
+	}
+	// The server names these, and the phone opens the first: only a web page
+	// will do, never another app's scheme or a link with a password in it.
+	if !webEndpoint(client.AuthorizationEndpoint) || !webEndpoint(client.TokenEndpoint) ||
+		(client.RegistrationEndpoint != "" && !webEndpoint(client.RegistrationEndpoint)) {
+		return probe{}, ErrInvalid.Errorf("this server's sign-in addresses must be https")
 	}
 	p := probe{url: target, auth: AuthOAuth, oauth: client}
 	if client.RegistrationEndpoint == "" {
@@ -270,4 +277,21 @@ func firstString(v any) string {
 		return list[0]
 	}
 	return ""
+}
+
+// webEndpoint is an https address, or http on this machine's loopback, with a
+// host and no credentials in it.
+func webEndpoint(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return true
+	case "http":
+		ip := net.ParseIP(u.Hostname())
+		return u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())
+	}
+	return false
 }
