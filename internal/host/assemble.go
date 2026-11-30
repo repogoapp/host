@@ -592,13 +592,13 @@ func (h *Host) attention(at chatlive.Attention) {
 	if at.Kind == chatlive.AttentionApproval {
 		ask, question := push.AskOf(at.Approval)
 		go h.alerts.NeedsYouAlert(h.ctx, push.NeedsYou{
-			ChatID: at.ChatID, Agent: row.Agent, Project: project, Sender: sender,
+			ChatID: at.ChatID, Agent: row.Agent, Project: project, CWD: row.CWD, Sender: sender,
 			Prompt: row.LastUserMessagePreview, Title: row.Title, Question: question, Ask: ask,
 		})
 		return
 	}
 	go h.alerts.TurnEnded(h.ctx, push.TurnEnd{
-		ChatID: at.ChatID, Agent: row.Agent, Project: project, Sender: sender, Kind: at.Kind,
+		ChatID: at.ChatID, Agent: row.Agent, Project: project, CWD: row.CWD, Sender: sender, Kind: at.Kind,
 		Prompt: row.LastUserMessagePreview, Title: row.Title, Summary: at.Summary, Error: at.Error,
 	})
 }

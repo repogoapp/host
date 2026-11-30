@@ -238,6 +238,8 @@ func (n *Notifier) pushSender(ctx context.Context, sender device.ID, m note) {
 // the chat, who asks where, and what it asks.
 type NeedsYou struct {
 	ChatID, Agent, Project string
+	// CWD is the chat's folder, which names the project icon the phone shows.
+	CWD string
 	// Sender is the device that sent the turn, empty for none.
 	Sender device.ID
 	// Prompt is the chat's last user message; Title the chat's.
@@ -261,7 +263,7 @@ func (n *Notifier) NeedsYouAlert(ctx context.Context, w NeedsYou) {
 		subtitle: who(w.Agent, what, w.Project),
 		body:     clip(cmp.Or(oneLine(w.Ask), fallback), 240),
 		thread:   w.ChatID, collapse: w.ChatID,
-		fields: map[string]string{"host_id": n.hostID(), "chat_id": w.ChatID, "kind": "needs_you"},
+		fields: map[string]string{"host_id": n.hostID(), "chat_id": w.ChatID, "kind": "needs_you", "project": w.CWD},
 	})
 }
 
@@ -308,6 +310,8 @@ func who(agentKind, what, project string) string {
 // alert for it shows: the chat's title, the user's message, and the recap.
 type TurnEnd struct {
 	ChatID, Agent, Project string
+	// CWD is the chat's folder, which names the project icon the phone shows.
+	CWD string
 	// Sender is the device that sent the turn, empty for none.
 	Sender device.ID
 	// Kind is finished, failed or stopped (chatlive's attention kinds).
@@ -344,7 +348,7 @@ func (t TurnEnd) note(hostID string) note {
 		body:     clip(body, 240),
 		thread:   t.ChatID, collapse: "end:" + t.ChatID,
 		// header is who ended where, for Android's line beside the app's name.
-		fields: map[string]string{"host_id": hostID, "chat_id": t.ChatID, "kind": "turn_end", "header": ended},
+		fields: map[string]string{"host_id": hostID, "chat_id": t.ChatID, "kind": "turn_end", "header": ended, "project": t.CWD},
 		// The app fetches the chat's new rows, so a tap opens on the reply.
 		wake: true,
 	}

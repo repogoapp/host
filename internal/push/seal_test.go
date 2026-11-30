@@ -139,7 +139,7 @@ func TestTurnEndedIsSealedOnly(t *testing.T) {
 	}
 	sender := &pushtest.Sender{}
 	n := New(store, sender, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	end := TurnEnd{ChatID: "claude:s1", Agent: "claude", Project: "web", Kind: "finished",
+	end := TurnEnd{ChatID: "claude:s1", Agent: "claude", Project: "web", CWD: "/code/web", Kind: "finished",
 		Title: "Session refresh", Prompt: "Fix the login\nbug please", Summary: "Fixed the token refresh; tests pass."}
 
 	n.TurnEnded(context.Background(), end)
@@ -155,7 +155,8 @@ func TestTurnEndedIsSealedOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.TurnEnded(context.Background(), end)
-	if len(sender.Calls) != 1 || strings.Contains(string(sender.Calls[0].Payload), "login") {
+	if len(sender.Calls) != 1 || strings.Contains(string(sender.Calls[0].Payload), "login") ||
+		strings.Contains(string(sender.Calls[0].Payload), "/code/web") {
 		t.Fatalf("calls %d: %s", len(sender.Calls), sender.Calls[0].Payload)
 	}
 	var body struct {
@@ -178,7 +179,7 @@ func TestTurnEndedIsSealedOnly(t *testing.T) {
 	_ = json.Unmarshal(plain, &alert)
 	if alert.Title != "Session refresh" || alert.Subtitle != "Fix the login bug please" ||
 		alert.Body != "Fixed the token refresh; tests pass." || alert.Fields["kind"] != "turn_end" || alert.Fields["chat_id"] != "claude:s1" ||
-		alert.Fields["header"] != "Claude finished in web" {
+		alert.Fields["header"] != "Claude finished in web" || alert.Fields["project"] != "/code/web" {
 		t.Fatalf("opened %+v", alert)
 	}
 }
