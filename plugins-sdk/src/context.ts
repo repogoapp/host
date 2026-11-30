@@ -141,6 +141,8 @@ export type Manifest = {
     crons: ManifestCron[];
     storage: ManifestStorage;
   }[];
+  /** Plugins whose app.ts failed to load, each with why; the others still load and answer. */
+  failed: { name: string; error: string }[];
 };
 
 // What every method and handler receives. Kept small on purpose: it is the

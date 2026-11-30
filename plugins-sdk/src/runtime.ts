@@ -102,6 +102,16 @@ type StartedChat = { turn_id: string };
 type WaitedTurn = { chat_id?: string; state: string; reply?: string; error?: string };
 
 const pluginName = /^[a-z][a-z0-9-]*$/;
+
+/** An import that settles within `loadTimeoutMs`; a late one is ignored, since an import can't be stopped. */
+function withinLoadTime<T>(loading: Promise<T>, loadTimeoutMs: number): Promise<T> {
+  let timer: Timer | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`app.ts took over ${loadTimeoutMs / 1000} s to load; a top-level await may never finish`)), loadTimeoutMs);
+  });
+  loading.catch(() => {});
+  return Promise.race([loading, late]).finally(() => clearTimeout(timer));
+}
 const namespaceName = /^[a-z][a-z0-9.-]*$/;
 
 // Loads every plugin in the plugins dir, opens the namespace its data lives
@@ -111,6 +121,10 @@ export class Runtime {
   readonly events = new EventBus();
   readonly methods = new Map<string, RegisteredMethod>();
   readonly plugins = new Map<string, PluginDefinition>();
+  /** How long a plugin's app.ts may take to import, top-level awaits and all, before it's left out. */
+  static loadTimeoutMs = 10_000;
+  /** Plugins whose app.ts failed to load, with why; calls to them answer it. */
+  readonly failed = new Map<string, string>();
   readonly crons: CronJob[] = [];
   private contexts = new Map<string, Context>();
   private databases = new Map<string, Database>();
@@ -158,13 +172,43 @@ export class Runtime {
       if (only && !only.includes(entry.name)) continue;
       // A folder with only an agent.json is an agent, not a plugin.
       if (!existsSync(join(pluginsDir, entry.name, "app.ts"))) continue;
-      // Lines written while the module loads are the plugin's, with no run behind them.
-      const module = await logContext.run({ plugin: entry.name }, () => import(join(pluginsDir, entry.name, "app.ts")));
-      await this.add(entry.name, module.default);
+      // One plugin failing to load leaves it out with its error; the rest still load.
+      try {
+        // Lines written while the module loads are the plugin's, with no run behind them.
+        const module = await logContext.run({ plugin: entry.name }, () =>
+          withinLoadTime(import(join(pluginsDir, entry.name, "app.ts")), Runtime.loadTimeoutMs));
+        if (!module.default) throw new Error("app.ts has no default export: end it with export default definePlugin({ … })");
+        await this.add(entry.name, module.default);
+      } catch (error) {
+        const message = toCallError(error).message;
+        this.failed.set(entry.name, message);
+        record("error", [`${entry.name} failed to load:`, error], { plugin: entry.name });
+      }
     }
   }
 
+  /** Adds a plugin whole or not at all: a throw partway takes back what it registered. */
   async add(name: string, plugin: PluginDefinition) {
+    try {
+      await this.install(name, plugin);
+    } catch (error) {
+      this.forget(name);
+      throw error;
+    }
+  }
+
+  /** Takes back a plugin's methods, context and its claim on stores; a store no plugin names any more closes. */
+  private forget(name: string) {
+    for (const [key, method] of this.methods) if (method.plugin === name) this.methods.delete(key);
+    this.contexts.delete(name);
+    for (const [tag, { store }] of this.stores) {
+      if (!store.plugins.delete(name) || store.plugins.size) continue;
+      store.close();
+      this.stores.delete(tag);
+    }
+  }
+
+  private async install(name: string, plugin: PluginDefinition) {
     if (!pluginName.test(name)) throw new Error(`plugin names are lowercase letters, digits and hyphens: ${name}`);
     const collections: Context["collections"] = {};
     const buckets: Context["buckets"] = {};
@@ -289,10 +333,10 @@ export class Runtime {
       for (const method of workflowMethods(name, namespace, workflowName, definition, ctx, this.workflows, () => this.pluginsDir)) this.register(method);
     }
 
+    // Last, as nothing after it throws: a handler can't be taken back.
     for (const [event, handler] of Object.entries(plugin.on ?? {})) {
       this.events.on(`${name}.${event}`, (e) => logContext.run(this.logContextFor(name), () => handler(e.payload, ctx)));
     }
-
     this.plugins.set(name, plugin);
   }
 
@@ -340,7 +384,12 @@ export class Runtime {
       return this.callCaller.run(caller, () => this.call(name, input, rest));
     }
     const method = this.methods.get(name);
-    if (!method) throw new MethodError("NOT_FOUND", `There is no method ${name}.`);
+    if (!method) {
+      const plugin = name.split(".")[0];
+      const why = this.failed.get(plugin);
+      if (why) throw new MethodError("INTERNAL", `The plugin ${plugin} failed to load: ${why}`);
+      throw new MethodError("NOT_FOUND", `There is no method ${name}.`);
+    }
     // Lines the method writes carry it, under the outermost call's id.
     const where = this.logContextFor(method.plugin, name, options.chat);
     if (!logContext.getStore()) return runWith(where, () => this.call(name, input, options));
@@ -379,7 +428,12 @@ export class Runtime {
    */
   stream(name: string, input: unknown, options: { root?: string; caller?: Caller; signal: AbortSignal }, onItem: (item: unknown) => void): Promise<void> {
     const method = this.methods.get(name);
-    if (!method) throw new MethodError("NOT_FOUND", `There is no method ${name}.`);
+    if (!method) {
+      const plugin = name.split(".")[0];
+      const why = this.failed.get(plugin);
+      if (why) throw new MethodError("INTERNAL", `The plugin ${plugin} failed to load: ${why}`);
+      throw new MethodError("NOT_FOUND", `There is no method ${name}.`);
+    }
     if (!method.stream) throw new MethodError("VALIDATION", `${name} is not a stream.`);
     const raw = input ?? {};
     const parsed = method.input.parse(raw);
@@ -465,6 +519,8 @@ export class Runtime {
 
   /** Checks an entry against what's loaded, so one that could never run says why. */
   private cronJob(entry: CronEntry, timezone: string, signature: string): CronJob {
+    const why = this.failed.get(entry.plugin);
+    if (why) throw new Error(`${entry.plugin} failed to load: ${why}`);
     if (!this.plugins.has(entry.plugin)) throw new Error(`${entry.plugin} isn't loaded here`);
     const name = `${entry.plugin}.${entry.method}`;
     const method = this.methods.get(name);
@@ -581,7 +637,8 @@ export class Runtime {
         streams: this.storesOf(name, "streams").map((store) => ({ name: store.name, path: (store as Stream<any>).path })),
       },
     }));
-    return { plugins };
+    const failed = [...this.failed].map(([name, error]) => ({ name, error }));
+    return { plugins, failed };
   }
 
   /** The crons running now, to name in a warning when something has blocked the Worker. */

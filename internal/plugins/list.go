@@ -36,7 +36,10 @@ type Listed struct {
 	Title  string `json:"title,omitempty"`
 	Icon   *Icon  `json:"icon,omitempty"`
 	Errors int    `json:"errors,omitempty"`
-	Page   string `json:"page,omitempty"`
+	// LoadError is why its app.ts failed to load; it then has no methods,
+	// and the other plugins still answer.
+	LoadError string `json:"load_error,omitempty"`
+	Page      string `json:"page,omitempty"`
 	// UI is its own pages/index page, which a device opens when the plugin is
 	// tapped; Page may fall back to another plugin's page showing its methods.
 	UI          string         `json:"ui,omitempty"`
@@ -66,6 +69,7 @@ type Detail struct {
 	Icon        *Icon           `json:"icon,omitempty"`
 	Path        string          `json:"path"`
 	Errors      int             `json:"errors,omitempty"`
+	LoadError   string          `json:"load_error,omitempty"`
 	Description string          `json:"description,omitempty"`
 	Methods     []DetailMethod  `json:"methods"`
 	Storage     json.RawMessage `json:"storage,omitempty"`
@@ -107,6 +111,8 @@ type manifestPlugin struct {
 	Description string           `json:"description"`
 	Methods     []manifestMethod `json:"methods"`
 	Storage     json.RawMessage  `json:"storage"`
+	// LoadError is set on a plugin from the Worker's failed list.
+	LoadError string `json:"-"`
 }
 
 type manifestMethod struct {
@@ -281,6 +287,10 @@ func (s *Service) manifest(ctx context.Context, t Target) ([]listedPlugin, *outc
 	}
 	var manifest struct {
 		Plugins []manifestPlugin `json:"plugins"`
+		Failed  []struct {
+			Name  string `json:"name"`
+			Error string `json:"error"`
+		} `json:"failed"`
 	}
 	if err := json.Unmarshal(answer.Result, &manifest); err != nil {
 		return nil, nil, fmt.Errorf("plugins: manifest of %s: %w", t.Dir, err)
@@ -289,11 +299,14 @@ func (s *Service) manifest(ctx context.Context, t Target) ([]listedPlugin, *outc
 	for _, p := range manifest.Plugins {
 		out = append(out, listedPlugin{manifestPlugin: p, target: t})
 	}
+	for _, f := range manifest.Failed {
+		out = append(out, listedPlugin{manifestPlugin: manifestPlugin{Name: f.Name, LoadError: f.Error}, target: t})
+	}
 	return out, nil, nil
 }
 
 func listed(p listedPlugin, errorCount int, all []Page, bases map[Address]string) Listed {
-	out := Listed{Name: p.Name, Title: p.Title, Icon: pluginIcon(p.Icon, filepath.Join(p.target.Dir, p.Name)), Errors: errorCount, Page: indexPage(p.Name, all), UI: ownIndex(p.Name, filepath.Join(p.target.Dir, p.Name)), Description: p.Description, Methods: []ListedMethod{}}
+	out := Listed{Name: p.Name, Title: p.Title, Icon: pluginIcon(p.Icon, filepath.Join(p.target.Dir, p.Name)), Errors: errorCount, LoadError: p.LoadError, Page: indexPage(p.Name, all), UI: ownIndex(p.Name, filepath.Join(p.target.Dir, p.Name)), Description: p.Description, Methods: []ListedMethod{}}
 	for _, m := range p.Methods {
 		var at []Address
 		for _, u := range methodURLs(bases, p.Name, m) {
@@ -306,7 +319,7 @@ func listed(p listedPlugin, errorCount int, all []Page, bases map[Address]string
 
 func describe(p listedPlugin, errorCount int, all []Page, crons []Cron, bases map[Address]string) Detail {
 	dir := filepath.Join(p.target.Dir, p.Name)
-	out := Detail{Name: p.Name, Title: p.Title, Icon: pluginIcon(p.Icon, dir), Path: dir, Errors: errorCount, Description: p.Description, Methods: []DetailMethod{}, Storage: present(p.Storage), Screens: screens(p.Name, dir), Crons: crons}
+	out := Detail{Name: p.Name, Title: p.Title, Icon: pluginIcon(p.Icon, dir), Path: dir, Errors: errorCount, LoadError: p.LoadError, Description: p.Description, Methods: []DetailMethod{}, Storage: present(p.Storage), Screens: screens(p.Name, dir), Crons: crons}
 	for _, m := range p.Methods {
 		out.Methods = append(out.Methods, DetailMethod{Name: m.Name, Effect: m.Effect, Stream: m.Stream, Description: m.Description, Approve: m.Approve, ApproveUpTo: m.ApproveUpTo, Input: schema(m.Input), Output: schema(m.Output), URLs: methodURLs(bases, p.Name, m)})
 	}

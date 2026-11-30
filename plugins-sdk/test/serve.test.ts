@@ -261,12 +261,16 @@ test("a subscription only runs queries", async () => {
   expect(reply).toMatchObject({ error: { code: "FORBIDDEN" } });
 });
 
-test("plugins that fail to load answer every request with why", async () => {
+test("a plugin that fails to load answers why, and its neighbours still work", async () => {
   const { client } = await start();
-  const { dir } = await checkout({ broken: "export default {{{" });
-  const reply = await client.request("list", { dir });
+  const { dir } = await checkout({ broken: "export default {{{", notes: notesApp });
+  const listed = result(await client.request("list", { dir }));
+  expect(listed.plugins.map((plugin: { name: string }) => plugin.name)).toEqual(["notes"]);
+  expect(listed.failed).toEqual([{ name: "broken", error: expect.any(String) }]);
+  const reply = await client.request("call", { dir, name: "broken.anything" });
   expect(reply).toMatchObject({ error: { code: "INTERNAL" } });
-  expect("error" in reply && reply.error.message).toContain("failed to load");
+  expect("error" in reply && reply.error.message).toContain("The plugin broken failed to load");
+  expect(result(await client.request("call", { dir, name: "notes.notes.list" }))).toEqual([]);
 });
 
 test("a malformed request is refused with its fields", async () => {

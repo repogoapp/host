@@ -57,6 +57,37 @@ export default definePlugin({
 });
 `
 
+// A plugin that fails to load lists with why and no methods; its neighbour
+// still lists and answers.
+func TestListShowsAPluginThatFailedToLoad(t *testing.T) {
+	dir := sdk(t)
+	s, _ := newService(t, dir)
+	root := environment(t, s, dir, map[string]string{"shelf": shelfPlugin, "broken": `throw new Error("bad import");`})
+
+	list, err := s.List(t.Context(), root, "")
+	if err != nil || list.Error != nil {
+		t.Fatalf("list: %+v %v", list.Error, err)
+	}
+	var got Listing
+	if err := json.Unmarshal(list.Result, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Plugins) != 2 || got.Plugins[0].Name != "shelf" || len(got.Plugins[0].Methods) != 2 {
+		t.Fatalf("list = %s", list.Result)
+	}
+	if broken := got.Plugins[1]; broken.Name != "broken" || !strings.Contains(broken.LoadError, "bad import") || len(broken.Methods) != 0 {
+		t.Fatalf("broken = %+v", broken)
+	}
+
+	called, err := s.Call(t.Context(), root, "broken.anything", nil, nil, true, Origin{})
+	if err != nil || called.Error == nil || !strings.Contains(called.Error.Message, "The plugin broken failed to load") {
+		t.Fatalf("broken call = %+v %v", called.Error, err)
+	}
+	if books, err := s.Call(t.Context(), root, "shelf.books", nil, nil, true, Origin{}); err != nil || books.Error != nil {
+		t.Fatalf("shelf.books = %+v %v", books.Error, err)
+	}
+}
+
 // The default answer is a line per method; naming the plugin answers its
 // schemas, approve and pages, and an unknown name lists the names.
 func TestListAnswersSmallAndInFull(t *testing.T) {

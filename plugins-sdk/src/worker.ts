@@ -42,7 +42,7 @@ type Subscription = {
 let runtime: Runtime | null = null;
 /** Requests that arrive while the plugins load wait for it. */
 let ready: Promise<void> = Promise.resolve();
-/** Set when the plugins failed to load; every request answers with it until a reload. */
+/** Set when the folder itself couldn't be opened; every request answers with it until a reload. A plugin that fails alone is the runtime's `failed`. */
 let loadError: CallError | null = null;
 const subscriptions = new Map<string, Subscription>();
 /** Subscribes whose first run is still out; an unsubscribe meanwhile removes

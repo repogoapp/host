@@ -456,6 +456,73 @@ test("an agent's folder in the plugins folder isn't loaded as a plugin", async (
   expect([...runtime.plugins.keys()]).toEqual(["notes"]);
 });
 
+// One plugin failing to load leaves it out, with its error, and the rest answer.
+test("a plugin that fails to load is left out with why, and the others still load", async () => {
+  dataDir = await mkdtemp(join(tmpdir(), "repogo-plugins-"));
+  const dir = await mkdtemp(join(tmpdir(), "repogo-failing-"));
+  const sdk = JSON.stringify(join(import.meta.dir, "../src"));
+  const write = (name: string, source: string) => Bun.write(join(dir, name, "app.ts"), source);
+  await write("good", `export default { methods: {} };`);
+  await write("throws", `throw new Error("bad import");`);
+  await write("syntax", `export default {{{`);
+  await write("empty", `export const nothing = 1;`);
+  // Its collection's methods register before the unasked destructive method throws.
+  await write("half", `import { definePlugin, method, z } from ${sdk};
+    export default definePlugin({
+      namespace: "half",
+      collections: { notes: z.object({ text: z.string() }) },
+      methods: { wipe: method(z.object({}), async () => null, { effect: "destructive" }) },
+    });`);
+  runtime = await Runtime.open({ dataDir, root: dir });
+  await runtime.loadDir(dir);
+
+  expect([...runtime.plugins.keys()]).toEqual(["good"]);
+  expect([...runtime.failed.keys()].sort()).toEqual(["empty", "half", "syntax", "throws"]);
+  expect(runtime.failed.get("throws")).toContain("bad import");
+  expect(runtime.failed.get("empty")).toContain("no default export");
+  expect(runtime.failed.get("half")).toContain("needs an approve question");
+  // Nothing of a half-added plugin stays behind.
+  expect([...runtime.methods.keys()].filter((name) => name.startsWith("half."))).toEqual([]);
+  expect(runtime.manifest().failed.map((plugin) => plugin.name).sort()).toEqual(["empty", "half", "syntax", "throws"]);
+
+  const error = await runtime.call("half.notes.list").catch(toCallError);
+  expect(error).toMatchObject({ code: "INTERNAL" });
+  expect(error.message).toContain("The plugin half failed to load");
+  expect(await runtime.call("missing.method").catch(toCallError)).toMatchObject({ code: "NOT_FOUND" });
+  expect(runtime.setCrons([{ plugin: "throws", method: "tick", schedule: "* * * * *" }])[0].error).toContain("throws failed to load: bad import");
+});
+
+test("a plugin whose import never finishes is left out after the load time", async () => {
+  dataDir = await mkdtemp(join(tmpdir(), "repogo-plugins-"));
+  const dir = await mkdtemp(join(tmpdir(), "repogo-slow-"));
+  await Bun.write(join(dir, "good", "app.ts"), `export default { methods: {} };`);
+  await Bun.write(join(dir, "stuck", "app.ts"), `await new Promise(() => {}); export default { methods: {} };`);
+  const was = Runtime.loadTimeoutMs;
+  Runtime.loadTimeoutMs = 100;
+  try {
+    runtime = await Runtime.open({ dataDir, root: dir });
+    await runtime.loadDir(dir);
+  } finally {
+    Runtime.loadTimeoutMs = was;
+  }
+  expect([...runtime.plugins.keys()]).toEqual(["good"]);
+  expect(runtime.failed.get("stuck")).toContain("took over 0.1 s to load");
+});
+
+test("a plugin added again after a failed add starts clean", async () => {
+  await open();
+  const bad = definePlugin({
+    namespace: "again",
+    kv: { state: z.object({ n: z.number() }) },
+    methods: { wipe: method(z.object({}), async () => null, { effect: "destructive" }) },
+  });
+  await expect(runtime.add("again", bad)).rejects.toThrow("needs an approve question");
+  expect([...runtime.methods.keys()].filter((name) => name.startsWith("again."))).toEqual([]);
+  expect(runtime.hasStorage).toBe(false);
+  await runtime.add("again", definePlugin({ namespace: "again", kv: { state: z.object({ n: z.number() }) }, methods: {} }));
+  expect(runtime.methods.has("again.state.get")).toBe(true);
+});
+
 test("a cron runs its method when due, once, and the manifest says how it went", async () => {
   await open();
   const runs: string[] = [];

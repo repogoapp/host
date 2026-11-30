@@ -57,5 +57,5 @@ test("a bad input comes back as field errors", async () => {
 test("a missing plugins folder lists nothing", async () => {
   const root = await mkdtemp(join(tmpdir(), "repogo-plugins-run-"));
   const { output } = await run(["list"], { pluginsDir: join(root, "none"), dataDir: join(root, "data") });
-  expect(output).toEqual({ plugins: [] });
+  expect(output).toEqual({ plugins: [], failed: [] });
 });
