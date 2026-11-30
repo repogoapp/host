@@ -65,6 +65,10 @@ type Config struct {
 	// the agent's own session id: the folder it ran in. A turn sent to one
 	// makes it RepoGo's, reopening the agent's session.
 	Adopt func(session string) (cwd string, ok bool)
+	// Process picks the process a chat's turns run on from the agent's
+	// session id, for an agent that keeps sessions in more than one place.
+	// Nil runs every chat on the manifest Find gives.
+	Process func(m projectagent.Manifest, session string) projectagent.Manifest
 	// Trust runs before each turn, once the chat has its id: an error stops
 	// the turn before the agent starts in the folder. Nil runs every turn.
 	Trust func(ctx context.Context, cwd, chatID string, io agent.TurnIO) error
@@ -262,6 +266,9 @@ func (p *Provider) open(req agent.TurnRequest, io agent.TurnIO) (chat, error) {
 		m, err := p.cfg.Find(info.Cwd, p.agentID(info.Agent))
 		if err != nil {
 			return chat{}, err
+		}
+		if p.cfg.Process != nil && info.Session != "" {
+			m = p.cfg.Process(m, info.Session)
 		}
 		// Every turn names its chat: the phone's live view of a turn starts here.
 		if io.Session != nil {

@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,11 +12,13 @@ import (
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/agents/acp"
 	"github.com/repogoapp/host/internal/session"
+
+	_ "github.com/mattn/go-sqlite3"
 )
 
 // history is Antigravity's chats: the host's files for RepoGo's, and agy's
 // logs (brain/<id>/.system_generated/logs/transcript_full.jsonl) for the ones
-// agy ran on its own. A chat RepoGo started names its agy conversation, which
+// agy or the desktop app ran on their own. A chat RepoGo started names its agy conversation, which
 // is left out; one RepoGo adopted (a terminal chat continued from the phone)
 // has agy's id as its own and is read from agy's log, which has every turn.
 type history struct {
@@ -38,19 +41,11 @@ func (h *history) List() ([]session.Meta, error) {
 		}
 		out = append(out, m)
 	}
-	entries, err := os.ReadDir(filepath.Join(h.p.home, "brain"))
-	if err != nil {
-		return out, nil
-	}
-	conversations := h.p.conversations()
-	for _, e := range entries {
-		id := e.Name()
+	for id, c := range h.p.conversations() {
 		if l, ok := links[id]; ok && l.Chat != id {
 			continue // RepoGo's own chat, listed from the host's file
 		}
-		c := conversations[id]
-		path := filepath.Join(h.p.home, "brain", id, ".system_generated", "logs", usageLog)
-		info, err := os.Stat(path)
+		info, err := os.Stat(c.log)
 		if err != nil || c.cwd == "" {
 			continue
 		}
@@ -64,7 +59,7 @@ func (h *history) List() ([]session.Meta, error) {
 		}
 		out = append(out, session.Meta{
 			ID: id, Agent: agent.KindAntigravity, Cwd: c.cwd, Title: title,
-			Path: path, UpdatedAt: info.ModTime(), SizeBytes: info.Size(),
+			Path: c.log, UpdatedAt: info.ModTime(), SizeBytes: info.Size(),
 		})
 	}
 	return out, nil
@@ -240,13 +235,51 @@ func isLogResult(e agent.Event) bool {
 	return e.Kind == agent.EventToolResult && e.Tool != nil && strings.HasPrefix(e.Tool.CallID, logResult)
 }
 
-// conversation is what agy's metadata says about one: its folder and title.
-type conversation struct{ cwd, title string }
+// conversation is what agy's metadata says about one: its folder, title and
+// log, whether the desktop app ran it rather than agy, and whether the app is
+// running a turn in it now.
+type conversation struct {
+	cwd, title, log string
+	app, running    bool
+}
 
-// conversations is agy's conversations by id, from the metadata it caches
-// beside them; one it no longer lists has none.
+// conversations is agy's and the desktop app's conversations by id, from the
+// metadata each keeps beside them; one they no longer list has none. Each
+// lists the other's too (agy run with --app_data_dir records the app's in its
+// cache, and the app indexes agy's), so an id both list is the one whose
+// folder has its log.
 func (p *Provider) conversations() map[string]conversation {
-	raw, err := os.ReadFile(filepath.Join(p.home, "cache", "conversation_metadata.json"))
+	out := summaries(p.appHome, true)
+	if out == nil {
+		out = map[string]conversation{}
+	}
+	cli := summaries(p.home, false)
+	if cli == nil {
+		cli = map[string]conversation{}
+	}
+	for id, c := range cliConversations(p.home) {
+		if c.title == "" {
+			c.title = cli[id].title
+		}
+		cli[id] = c
+	}
+	for id, c := range cli {
+		if app, ok := out[id]; ok {
+			if _, err := os.Stat(c.log); err != nil {
+				if _, err := os.Stat(app.log); err == nil {
+					continue
+				}
+			}
+		}
+		out[id] = c
+	}
+	return out
+}
+
+// cliConversations reads the metadata agy caches as JSON, which only its
+// interactive sessions write; a title there wins its summaries database's.
+func cliConversations(home string) map[string]conversation {
+	raw, err := os.ReadFile(filepath.Join(home, "cache", "conversation_metadata.json"))
 	if err != nil {
 		return nil
 	}
@@ -263,14 +296,55 @@ func (p *Provider) conversations() map[string]conversation {
 	}
 	out := make(map[string]conversation, len(file.Conversations))
 	for id, c := range file.Conversations {
-		conv := conversation{title: c.Summary.Title}
-		for _, uri := range c.Summary.WorkspaceURIs {
-			if dir, ok := strings.CutPrefix(uri, "file://"); ok && dir != "" {
-				conv.cwd = dir
-				break
-			}
-		}
-		out[id] = conv
+		out[id] = conversation{cwd: workspace(c.Summary.WorkspaceURIs), title: c.Summary.Title, log: logPath(home, id)}
 	}
 	return out
+}
+
+// summaries reads the summaries database agy and the desktop app each keep in
+// their folder, opened read only since they may be writing it; app marks the
+// desktop app's.
+func summaries(home string, app bool) map[string]conversation {
+	path := filepath.Join(home, "conversation_summaries.db")
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	db, err := sql.Open("sqlite3", "file:"+path+"?mode=ro&_busy_timeout=1000")
+	if err != nil {
+		return nil
+	}
+	defer db.Close()
+	rows, err := db.Query(`SELECT conversation_id, title, workspace_uris, status, not_fully_idle FROM conversation_summaries`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	out := map[string]conversation{}
+	for rows.Next() {
+		var id, title, uris, status string
+		var notIdle bool
+		if rows.Scan(&id, &title, &uris, &status, &notIdle) != nil {
+			continue
+		}
+		var list []string
+		_ = json.Unmarshal([]byte(uris), &list)
+		running := notIdle || (status != "" && status != "CASCADE_RUN_STATUS_IDLE" && status != "CASCADE_RUN_STATUS_UNSPECIFIED")
+		out[id] = conversation{cwd: workspace(list), title: title, log: logPath(home, id), app: app, running: app && running}
+	}
+	return out
+}
+
+// workspace is the first local folder of a conversation's workspaces.
+func workspace(uris []string) string {
+	for _, uri := range uris {
+		if dir, ok := strings.CutPrefix(uri, "file://"); ok && dir != "" {
+			return dir
+		}
+	}
+	return ""
+}
+
+// logPath is a conversation's full log under home.
+func logPath(home, id string) string {
+	return filepath.Join(home, "brain", id, ".system_generated", "logs", usageLog)
 }

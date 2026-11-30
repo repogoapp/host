@@ -64,21 +64,23 @@ type Provider struct {
 	run    *acp.Provider
 	status *signIn
 	trust  *trust
-	// home is agy's own folder, where it keeps its conversations; configDir
-	// is where it reads hooks.json.
-	home, configDir string
+	// home is agy's own folder, where it keeps its conversations; appHome
+	// is the Antigravity desktop app's, which keeps its own; configDir is
+	// where both read hooks.json.
+	home, appHome, configDir string
 }
 
 // New builds this host's Antigravity provider. A Root in deps (tests, the
 // hermetic test host) keeps its chats under it.
 func New(deps agent.Dependencies) *Provider {
 	user, _ := os.UserHomeDir()
-	home, configDir := filepath.Join(user, ".gemini", "antigravity-cli"), filepath.Join(user, ".gemini", "config")
+	gemini := filepath.Join(user, ".gemini")
+	home, appHome, configDir := filepath.Join(gemini, "antigravity-cli"), filepath.Join(gemini, "antigravity"), filepath.Join(gemini, "config")
 	if deps.Root != "" {
-		home = filepath.Join(deps.Root, string(agent.KindAntigravity), "agy")
-		configDir = filepath.Join(deps.Root, string(agent.KindAntigravity), "config")
+		root := filepath.Join(deps.Root, string(agent.KindAntigravity))
+		home, appHome, configDir = filepath.Join(root, "agy"), filepath.Join(root, "app"), filepath.Join(root, "config")
 	}
-	p := &Provider{deps: deps, status: &signIn{}, home: home, configDir: configDir, trust: &trust{}}
+	p := &Provider{deps: deps, status: &signIn{}, home: home, appHome: appHome, configDir: configDir, trust: &trust{}}
 	if deps.State != "" {
 		p.trust.path = filepath.Join(deps.State, trustFile)
 	}
@@ -92,6 +94,7 @@ func New(deps agent.Dependencies) *Provider {
 		Steers:      true,
 		MCPOverHTTP: true,
 		Adopt:       p.adoptable,
+		Process:     p.process,
 		Label:       label,
 		Trust:       p.trust.check,
 	})
@@ -125,8 +128,15 @@ func (p *Provider) Available() error {
 }
 
 func (p *Provider) Send(ctx context.Context, req agent.TurnRequest, io agent.TurnIO) (agent.Result, error) {
+	if c, ok := p.conversations()[req.SessionID]; ok && c.app && c.running {
+		return agent.Result{}, errRunningInApp
+	}
 	return p.run.Send(ctx, req, io)
 }
+
+// errRunningInApp is a turn sent to a chat the desktop app is answering:
+// both would write it at once. One that is only open there is fine.
+var errRunningInApp = errors.New("Antigravity is answering this chat in its app. Send again when it's done")
 
 // Steer sends req into the chat's running turn; agy reads it before its next
 // step.
@@ -137,14 +147,17 @@ func (p *Provider) Steer(ctx context.Context, turnID string, req agent.TurnReque
 // Sessions is Antigravity's chats: RepoGo's, and the ones agy ran on its own.
 func (p *Provider) Sessions() session.Provider { return &history{host: p.run.Chats(), p: p} }
 
-// adoptable is the folder of a conversation agy ran on its own, for a turn
-// that continues it from RepoGo.
+// adoptable is the folder of a conversation agy or the desktop app ran on
+// its own, for a turn that continues it from RepoGo.
 func (p *Provider) adoptable(id string) (string, bool) {
-	if _, err := os.Stat(filepath.Join(p.home, "brain", id, ".system_generated", "logs", usageLog)); err != nil {
+	c := p.conversations()[id]
+	if c.cwd == "" {
 		return "", false
 	}
-	cwd := p.conversations()[id].cwd
-	return cwd, cwd != ""
+	if _, err := os.Stat(c.log); err != nil {
+		return "", false
+	}
+	return c.cwd, true
 }
 
 func (p *Provider) ToolRow(call agent.ToolCall) chatwire.Tool             { return p.run.ToolRow(call) }
@@ -161,6 +174,18 @@ func manifest(cwd string) projectagent.Manifest {
 		Command: bin, Args: []string{"acp"},
 		Dir: bin, Project: cwd, Fingerprint: bin,
 	}
+}
+
+// process runs a desktop-app chat on an agy of its own, pointed at the app's
+// folder by agy's --app_data_dir (unlisted in its help; a name under
+// ~/.gemini), so the turn continues the app's conversation in place.
+func (p *Provider) process(m projectagent.Manifest, session string) projectagent.Manifest {
+	if !p.conversations()[session].app {
+		return m
+	}
+	m.Args = append([]string{"--app_data_dir=" + filepath.Base(p.appHome)}, m.Args...)
+	m.Dir, m.Fingerprint = p.appHome, m.Fingerprint+" app"
+	return m
 }
 
 // executable is the native install when there is one, else agy on PATH.

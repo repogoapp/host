@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"slices"
@@ -122,6 +123,68 @@ func TestTerminalChatsAreListedAndRead(t *testing.T) {
 	if raw, _ := os.ReadFile(terminal.Path); string(raw) != sampleLog {
 		t.Fatal("agy's log was written to")
 	}
+}
+
+// The desktop app's chats are listed and read from its own folder, with the
+// title and folder its summaries database gives, and continued on an agy
+// pointed at that folder, unless the app is answering it.
+func TestDesktopAppChatsAreListedAndRead(t *testing.T) {
+	p := New(agent.Dependencies{Root: t.TempDir()})
+	defer p.Close()
+	work := t.TempDir()
+	dir := filepath.Join(p.appHome, "brain", "desk", ".system_generated", "logs")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, usageLog), []byte(sampleLog), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite3", filepath.Join(p.appHome, "conversation_summaries.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text NOT NULL DEFAULT "", workspace_uris text NOT NULL, status text NOT NULL DEFAULT "", not_fully_idle numeric NOT NULL DEFAULT false)`,
+		`INSERT INTO conversation_summaries VALUES ('desk', 'Casual Greeting', '["file://` + work + `"]', 'CASCADE_RUN_STATUS_IDLE', 0), ('nowhere', 'No folder', '', '', 0), ('busy', 'Busy', '["file://` + work + `"]', 'CASCADE_RUN_STATUS_RUNNING', 0)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	// agy run with --app_data_dir records the app's chat in its own cache too,
+	// though the log stays in the app's folder.
+	_ = os.MkdirAll(filepath.Join(p.home, "cache"), 0o700)
+	if err := os.WriteFile(filepath.Join(p.home, "cache", "conversation_metadata.json"), []byte(`{"conversations":{"desk":{"summary":{"Title":"Casual Greeting","WorkspaceURIs":["file://`+work+`"]}}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	h := p.Sessions()
+	metas, err := h.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(metas) != 1 || metas[0].ID != "desk" || metas[0].Cwd != work || metas[0].Title != "Casual Greeting" {
+		t.Fatalf("listed %+v", metas)
+	}
+	events, err := session.ReadAll(metas[0], h)
+	if err != nil || len(events) == 0 || events[0].Text != "List the files" {
+		t.Fatalf("read %v %+v", err, events)
+	}
+	if cwd, ok := p.adoptable("desk"); !ok || cwd != work {
+		t.Fatalf("adoptable %q %v", cwd, ok)
+	}
+	base := manifest(work)
+	if m := p.process(base, "desk"); m.Args[0] != "--app_data_dir=app" || m.Key() == base.Key() || m.Fingerprint == base.Fingerprint {
+		t.Fatalf("app process %+v", m)
+	}
+	if m := p.process(base, "terminal"); m.Key() != base.Key() || len(m.Args) != 1 {
+		t.Fatalf("terminal process %+v", m)
+	}
+	if _, err := p.Send(context.Background(), agent.TurnRequest{SessionID: "busy"}, agent.TurnIO{}); err != errRunningInApp {
+		t.Fatalf("send while the app answers: %v", err)
+	}
+
 }
 
 // A watched chat's results find their calls as agy writes them, a step's

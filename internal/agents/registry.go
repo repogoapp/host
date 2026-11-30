@@ -16,6 +16,7 @@ import (
 	"github.com/repogoapp/host/internal/clitool"
 	"github.com/repogoapp/host/internal/notify"
 	"github.com/repogoapp/host/internal/projectagent"
+	"github.com/repogoapp/host/internal/release"
 	"github.com/repogoapp/host/internal/session"
 	"github.com/repogoapp/host/internal/shipping"
 )
@@ -24,12 +25,17 @@ import (
 // two hosts in one process, as in tests, never share an adapter or a cache.
 type Factory func(agent.Dependencies) agent.Identity
 
-// factories is every production provider, in report order.
-var factories = []Factory{
-	func(d agent.Dependencies) agent.Identity { return claude.New(d) },
-	func(d agent.Dependencies) agent.Identity { return codex.New(d) },
-	func(d agent.Dependencies) agent.Identity { return antigravity.New(d) },
-	func(d agent.Dependencies) agent.Identity { return acp.New(d) },
+// Factories is every provider a host builds, in report order. Antigravity is
+// only in development builds: a released host doesn't list, run or install it.
+func Factories(dev bool) []Factory {
+	out := []Factory{
+		func(d agent.Dependencies) agent.Identity { return claude.New(d) },
+		func(d agent.Dependencies) agent.Identity { return codex.New(d) },
+	}
+	if dev {
+		out = append(out, func(d agent.Dependencies) agent.Identity { return antigravity.New(d) })
+	}
+	return append(out, func(d agent.Dependencies) agent.Identity { return acp.New(d) })
 }
 
 // Registry is one host's providers, sorted by what each can do. Every slice is
@@ -49,8 +55,10 @@ type Registry struct {
 	Providers agent.Providers
 }
 
-// New constructs the production providers for one host.
-func New(deps agent.Dependencies) (*Registry, error) { return Construct(deps, factories...) }
+// New constructs this build's providers for one host.
+func New(deps agent.Dependencies) (*Registry, error) {
+	return Construct(deps, Factories(release.IsDev())...)
+}
 
 // Construct builds a registry from any factories, so tests can add providers
 // that run no CLI; only identity is mandatory. A kind may appear once.
