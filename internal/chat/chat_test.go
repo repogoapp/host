@@ -406,6 +406,24 @@ func TestAnAgentsStartIsAChildCappedAtItsCaller(t *testing.T) {
 	}
 }
 
+// An agent whose own permission is unset, as a plugin's ctx.agent chat is,
+// sends at the strictest one, never "keep the target's" (which may be full access).
+func TestAnUnsetCallerSendsAtTheStrictestPermission(t *testing.T) {
+	svc, rec, _ := newService(t, agent.KindCodex)
+	from := &chat.Caller{ChatID: "claude:other"}
+
+	if _, err := svc.Send("codex:sess-1", chat.Turn{Prompt: "run this", From: from}); err != nil {
+		t.Fatal(err)
+	}
+	if rec.last.Config.PermissionMode != agent.PermissionApprovalRequired {
+		t.Fatalf("permission %q, want %q", rec.last.Config.PermissionMode, agent.PermissionApprovalRequired)
+	}
+	_, err := svc.Send("codex:sess-1", chat.Turn{Prompt: "run this", Config: agent.TurnConfig{PermissionMode: agent.PermissionFullAccess}, From: from})
+	if !errors.Is(err, errkind.ErrDenied) {
+		t.Fatalf("full access from an unset caller: err %v, want ErrDenied", err)
+	}
+}
+
 // A steer lands in a turn that is already running, under that turn's own
 // permission: an agent's would run its words with more than it was given.
 func TestOnlyADeviceSteers(t *testing.T) {
