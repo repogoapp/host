@@ -19,7 +19,7 @@ import (
 
 const pluginsInstructions = " `plugins` lists the environment's plugins (`~/.repogo/plugins`), which every project " +
 	"can call, and their methods; `plugin_call` runs one; `plugins_logs` reads what they wrote, and `plugins_urls` " +
-	"the URLs of methods served over HTTP."
+	"the URLs of methods served over HTTP; `plugins_create` starts a new one from the starter."
 
 var pluginsTool = tool{
 	Name: "plugins",

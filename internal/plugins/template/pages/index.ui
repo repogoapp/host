@@ -1,0 +1,13 @@
+<Router id="__name__" initial="home">
+  <Route path="home" title="__title__">
+    <Data name="status" method="plugin:__name__.status">
+      <List>
+        <Section footer="Edit ~/.repogo/plugins/__name__/app.ts, or ask your agent to build it out.">
+          <Item icon="checkmark.circle.fill" iconColor="green" label="Working" detail="{{status.project | name}}" show="status.ok"/>
+        </Section>
+      </List>
+      <Loading><List><Section><Item icon="hourglass" iconColor="gray" label="Loading…"/></Section></List></Loading>
+      <Failed as="problem"><List><Section><Item icon="exclamationmark.triangle.fill" iconColor="orange" label="{{problem.message}}"/></Section></List></Failed>
+    </Data>
+  </Route>
+</Router>

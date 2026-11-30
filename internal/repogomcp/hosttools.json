@@ -648,6 +648,30 @@
     }
   },
   {
+    "name": "plugins_create",
+    "method": "plugins.create",
+    "description": "Start a new environment plugin from RepoGo's starter: ~/.repogo/plugins/\u003cname\u003e/app.ts with one read, \u003cname\u003e.test.ts, and unless no_page, pages/index.ui showing that read, linked from plugin.ui (the Plugins tab). Use it instead of writing those by hand, then edit app.ts. It refuses a name that's taken and writes nothing then. Not in plan mode.",
+    "read_only": false,
+    "mcp": true,
+    "input_schema": {
+      "properties": {
+        "name": {
+          "description": "Its folder and id: lowercase letters, digits and hyphens, starting with a letter",
+          "type": "string"
+        },
+        "no_page": {
+          "description": "No page and no Plugins tab entry, for a plugin only agents call",
+          "type": "boolean"
+        },
+        "title": {
+          "description": "The name devices show; the name in words when left out",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "projects_list",
     "method": "projects.list",
     "description": "The projects on this environment, with each one's folder (the cwd chats take), name, pin and changed files.",

@@ -5,7 +5,9 @@ package plugins
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 
+	"github.com/repogoapp/host/internal/errkind"
 	"github.com/repogoapp/host/internal/outcome"
 	pluginscore "github.com/repogoapp/host/internal/plugins"
 	"github.com/repogoapp/host/internal/rpc"
@@ -93,14 +95,35 @@ type URLsResult struct {
 	Methods []pluginscore.ServedMethod `json:"methods"`
 }
 
+// CreateParams names a new environment plugin and how it shows.
+type CreateParams struct {
+	Name  string `json:"name" doc:"Its folder and id: lowercase letters, digits and hyphens, starting with a letter"`
+	Title string `json:"title,omitempty" doc:"The name devices show; the name in words when left out"`
+	// NoPage is false by default so the usual plugin gets its page and tab entry.
+	NoPage bool `json:"no_page,omitempty" doc:"No page and no Plugins tab entry, for a plugin only agents call"`
+}
+
+// CreateResult is what plugins.create wrote.
+type CreateResult struct {
+	Dir   string   `json:"dir" doc:"The plugin's folder"`
+	Files []string `json:"files" doc:"Every file written"`
+	Page  string   `json:"page,omitempty" doc:"Its page, as a page: action opens it; linked from plugin.ui"`
+	// TabMade says plugin.ui, the Plugins tab, was new.
+	TabMade bool `json:"tab_made,omitempty"`
+	// SDKInstalled says @repogo/plugins is installed beside the plugins, which its test needs.
+	SDKInstalled bool   `json:"sdk_installed"`
+	Next         string `json:"next" doc:"What to do now"`
+}
+
 // KeyParams names an environment plugin.
 type KeyParams struct {
 	Plugin string `json:"plugin"`
 }
 
 func Register(r *rpc.Router, d Deps) {
-	// A paired device's own: the CLI, agents and plugins have the plugins tool and plugins.urls.
-	rpc.Add(r, "plugins.list", d.list, rpc.Paired)
+	// For devices and `repogo plugins` on this machine; not a tool, so agents
+	// and plugins can't call it (they have the plugins tool and ctx.plugins).
+	rpc.Add(r, "plugins.list", d.list)
 	rpc.Add(r, "plugins.get", d.get, rpc.Paired)
 	rpc.Add(r, "plugins.logs", d.logs, rpc.MCP, rpc.NotRemote, rpc.Tool("The console lines plugins wrote, newest first, each with the plugin, "+
 		"the method and the call that wrote it, and errors methods threw. Read it when a plugin or a card showing one misbehaves. "+
@@ -112,6 +135,10 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "plugins.urls", d.urls, rpc.MCP, rpc.Tool("The environment's plugin methods that answer plain HTTP: each URL, "+
 		"device (this machine and its containers) or public (the internet), and whether it needs the plugin's key, "+
 		"which the user prints with repogo keys <plugin>."), rpc.Read)
+	rpc.Add(r, "plugins.create", d.create, rpc.MCP, rpc.Tool("Start a new environment plugin from RepoGo's starter: "+
+		"~/.repogo/plugins/<name>/app.ts with one read, <name>.test.ts, and unless no_page, pages/index.ui showing that read, "+
+		"linked from plugin.ui (the Plugins tab). Use it instead of writing those by hand, then edit app.ts. "+
+		"It refuses a name that's taken and writes nothing then. Not in plan mode."), rpc.Write)
 	rpc.Add(r, "plugins.call", d.call)
 	rpc.Add(r, "plugins.subscribe", d.subscribe)
 	rpc.Add(r, "plugins.unsubscribe", d.unsubscribe)
@@ -202,4 +229,24 @@ func (d Deps) deleteKey(_ context.Context, _ rpc.Caller, p KeyParams) (rpc.Ack, 
 		return rpc.Ack{}, rpc.ErrInvalidParams
 	}
 	return rpc.OK, d.Plugins.DeleteKey(p.Plugin)
+}
+
+// create writes a plugin from the starter, as `repogo plugins new` does.
+func (d Deps) create(_ context.Context, c rpc.Caller, p CreateParams) (CreateResult, error) {
+	if c.Agent != nil && c.Agent.Mode == "plan" {
+		return CreateResult{}, errkind.New(errkind.Denied, "this chat is in plan mode, so plugins.create doesn't run; put it in the plan")
+	}
+	made, err := d.Plugins.Create(p.Name, p.Title, !p.NoPage)
+	if err != nil {
+		return CreateResult{}, errkind.ErrInvalid.Errorf("%s", err)
+	}
+	out := CreateResult{Dir: made.Dir, Files: made.Files, Page: made.Page, TabMade: made.TabMade, SDKInstalled: made.SDKInstalled}
+	out.Next = "Build it out in " + made.Dir + "/app.ts (keep API clients and logic in files beside it), then run bun test there."
+	if made.Page != "" {
+		out.Next += " Its page is linked from the Plugins tab; change it to show what the plugin does."
+	}
+	if !made.SDKInstalled {
+		out.Next += " The test needs @repogo/plugins/testing: run bun add -d @repogo/plugins@latest in " + filepath.Dir(made.Dir) + " once."
+	}
+	return out, nil
 }

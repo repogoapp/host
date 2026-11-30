@@ -48,6 +48,10 @@ func table() []command {
 			fs.Bool("json", false, "print the host's answer as JSON")
 		}, run: hostsCommand},
 		{name: "tunnels", args: "[close <slug>]", summary: "List open public tunnels, or close one", run: tunnelsCommand},
+		{name: "plugins", args: "[new <name> [--title T] [--no-page]]", summary: "List plugins and any load errors, or start one from the starter", flags: func(fs *flag.FlagSet) {
+			fs.String("title", "", "new: the name devices show; the name in words when unset")
+			fs.Bool("no-page", false, "new: no page and no Plugins tab entry, for a plugin only agents call")
+		}, run: pluginsCommand},
 		{name: "urls", args: "[<plugin>]", summary: "List the plugin methods that answer plain HTTP and their URLs", run: urlsCommand},
 		{name: "keys", args: "[<plugin> [--new | --delete]]", summary: "Show a plugin's key for its HTTP methods, making it if needed", flags: func(fs *flag.FlagSet) {
 			fs.Bool("new", false, "replace the plugin's key; the old one stops working")

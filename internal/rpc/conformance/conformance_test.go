@@ -153,6 +153,7 @@ var unchecked = map[string]string{
 	"plugins.urls":         "same",
 	"plugins.create_key":   "same",
 	"plugins.delete_key":   "same",
+	"plugins.create":       "writes into the environment's plugins folder; covered in internal/plugins and internal/rpc/plugins",
 	"uploads.write":        "paired devices only, and loopback callers are denied; covered in internal/uploads",
 	"uploads.remove":       "same",
 	"chats.resolve":        "needs a chat cache; covered in the chats family suite",

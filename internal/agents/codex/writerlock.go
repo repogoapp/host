@@ -3,6 +3,8 @@ package codex
 import (
 	"os"
 	"path/filepath"
+
+	"github.com/repogoapp/host/internal/filelock"
 )
 
 // threadOpenElsewhere reports whether another Codex process (a terminal, the
@@ -15,22 +17,22 @@ func threadOpenElsewhere(home, threadID string) bool {
 		return false
 	}
 	defer coordination.Close()
-	if lockFile(coordination) != nil {
+	if filelock.Lock(coordination) != nil {
 		return false
 	}
-	defer unlockFile(coordination)
+	defer filelock.Unlock(coordination)
 
 	thread, err := os.OpenFile(filepath.Join(dir, threadID+".lock"), os.O_RDWR, 0)
 	if err != nil {
 		return false
 	}
 	defer thread.Close()
-	held, err := tryLockFile(thread)
+	held, err := filelock.TryLock(thread)
 	if held {
 		return true
 	}
 	if err == nil {
-		unlockFile(thread)
+		filelock.Unlock(thread)
 	}
 	return false
 }

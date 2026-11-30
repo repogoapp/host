@@ -553,12 +553,13 @@ card markup without a code fence. Read the existing file before editing
 and preserve its entries. Use a List of Items with page: links to
 plugin pages, or a Router for screens within the page.
 
-When creating a user-facing plugin, create or reuse its .ui page and add
-an Item linking to it in ~/.repogo/plugins/plugin.ui; skip the
-interface only when the user requests a backend-only plugin.
-For example, inside its List and Section, add
-<Item label="Vercel" action="page:~/.repogo/plugins/vercel/pages/index.ui"/>.
-Use the page's actual path. Saving a page in a pages folder, or naming
+Start a new plugin with the plugins_create tool: it writes app.ts with
+one read, a test, pages/index.ui showing it and the Plugins tab entry,
+and refuses a name that's taken. Pass no_page only when the user asks
+for a backend-only plugin. Then build it out from there. A page added
+later to an existing plugin needs its own Item in plugin.ui, such as
+<Item label="Vercel" action="page:~/.repogo/plugins/vercel/pages/index.ui"/>
+inside its List and Section. Saving a page in a pages folder, or naming
 it index.ui, does not add it to the Plugins tab. The plugins tool discovering a page is not proof of a tab
 entry. Before saying it is in the Plugins tab, read plugin.ui
 and verify its navigation reaches the existing page. Report file wiring
@@ -734,8 +735,9 @@ A Button, Item, Swipe, Upload or Toggle source action runs with its Params;
 
 # Plugin cards
 
-This environment has plugins (~/.repogo/plugins/<name>/app.ts): small apps
-on the user's environment with their own data, which every project calls. The `plugins` tool lists each
+This environment has plugins (~/.repogo/plugins/<name>/app.ts): sets of
+functions (methods) with their own data, which every project calls, and
+which agents, the voice agent and cards all call alike. The `plugins` tool lists each
 plugin's methods and their inputs, and with a plugin's name its schemas;
 `plugin_call` runs one. Cards read
 and write them live:

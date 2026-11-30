@@ -11,6 +11,7 @@
   },
   "path": "path",
   "errors": 1,
+  "load_error": "load_error",
   "description": "description",
   "methods": [
     {

@@ -1398,8 +1398,6 @@ Result:
 
 ## `plugins.get`
 
-Paired devices only: refused at the machine.
-
 Params:
 
 - `project` string: As in plugins.list
@@ -1474,6 +1472,7 @@ Params:
 - `uploads` [string] (omitted when empty) (nullable)
 
 Result:
+- `load_error` string (omitted when empty)
 
 - `result` json (omitted when empty) (nullable)
 - `error` object{Failure} (omitted when empty) (nullable)
@@ -1523,6 +1522,25 @@ Result:
 Params:
 
 - `plugin` string
+
+## `plugins.create`
+
+Tool (write): Start a new environment plugin from RepoGo's starter: ~/.repogo/plugins/<name>/app.ts with one read, <name>.test.ts, and unless no_page, pages/index.ui showing that read, linked from plugin.ui (the Plugins tab). Use it instead of writing those by hand, then edit app.ts. It refuses a name that's taken and writes nothing then. Not in plan mode.
+
+Params:
+
+- `name` string: Its folder and id: lowercase letters, digits and hyphens, starting with a letter
+- `title` string (omitted when empty): The name devices show; the name in words when left out
+- `no_page` bool (omitted when empty): No page and no Plugins tab entry, for a plugin only agents call
+
+Result:
+
+- `dir` string: The plugin's folder
+- `files` [string] (nullable): Every file written
+- `page` string (omitted when empty): Its page, as a page: action opens it; linked from plugin.ui
+- `tab_made` bool (omitted when empty)
+- `sdk_installed` bool
+- `next` string: What to do now
 
 Result:
 

@@ -1,10 +1,13 @@
 # @repogo/plugins
 
-Plugins are small apps that run on your environment, the machine the RepoGo
-host runs on. A plugin keeps its own data, does work with your tools and APIs,
-and is reached two ways: agents call its methods as tools, and cards on your
-phone draw its data live and run its methods when you tap. A method may also
-opt into plain HTTP, for this machine's containers or the public.
+A plugin is a set of functions, its methods, that runs on your environment,
+the machine the RepoGo host runs on. One method is called by everything:
+coding agents call it as a tool, the voice agent calls it when you ask, cards
+on your phone read it live and run it when you tap, and other plugins and
+crons call it too, with the same input and answer. A method can ask the user
+first (`approve`); when it asks depends on who calls it (see
+[Errors and approvals](#errors-and-approvals)). A plugin also keeps its own
+data, and a method may opt into plain HTTP.
 
 - [Quick start](#quick-start)
 - [Where plugins live](#where-plugins-live)
@@ -20,6 +23,11 @@ opt into plain HTTP, for this machine's containers or the public.
 - [Testing](#testing)
 
 ## Quick start
+
+`repogo plugins new <name>` writes a starter, `app.ts` with one read, a page
+showing it, a test, and a link from the Plugins tab (`plugin.ui`); add
+`--title` for the name devices show, `--no-page` for a plugin only agents
+call. A plugin by hand is one file:
 
 ```ts
 // ~/.repogo/plugins/notes/app.ts
@@ -97,10 +105,12 @@ https, is left out.
 
 The
 environment's plugins run together in one Worker, so a plugin's blocking code
-stalls the others: use async APIs. They load together too: one that fails to
-load (a throw at import, a destructive method without an `approve`, data without
-a `namespace`, a method named like a generated one) stops every plugin in the
-folder, and each call answers its error, until it's fixed.
+stalls the others: use async APIs. Each loads on its own: one that fails to
+load (a throw at import, no default export, a destructive method without an
+`approve`, data without a `namespace`, a method named like a generated one, an
+`app.ts` still importing after 10 s) is left out whole, and the rest load. Its
+calls and crons answer `The plugin <name> failed to load: …`, the `plugins`
+tool lists it with `load_error`, and its logs hold the error, until it's fixed.
 
 Pages beside an environment plugin (`pages/*.ui`, or `pages/*.md`) open from
 any project as `~/.repogo/plugins/<name>/pages/<page>.ui`. A

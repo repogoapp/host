@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/repogoapp/host/internal/agent"
+	"github.com/repogoapp/host/internal/filelock"
 )
 
 // holdWriterLock lays out Codex's lock files under home and, when held,
@@ -30,7 +31,7 @@ func holdWriterLock(t *testing.T, home, threadID string, held bool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { lock.Close() })
-	if held, err := tryLockFile(lock); held || err != nil {
+	if held, err := filelock.TryLock(lock); held || err != nil {
 		t.Fatalf("taking the lock: held %v, %v", held, err)
 	}
 }

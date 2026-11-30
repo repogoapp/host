@@ -12,6 +12,7 @@
         "image": "image"
       },
       "errors": 1,
+      "load_error": "load_error",
       "page": "page",
       "ui": "ui",
       "description": "description",

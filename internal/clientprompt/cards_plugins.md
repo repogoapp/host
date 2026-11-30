@@ -1,7 +1,8 @@
 # Plugin cards
 
-This environment has plugins (~/.repogo/plugins/<name>/app.ts): small apps
-on the user's environment with their own data, which every project calls. The `plugins` tool lists each
+This environment has plugins (~/.repogo/plugins/<name>/app.ts): sets of
+functions (methods) with their own data, which every project calls, and
+which agents, the voice agent and cards all call alike. The `plugins` tool lists each
 plugin's methods and their inputs, and with a plugin's name its schemas;
 `plugin_call` runs one. Cards read
 and write them live:
