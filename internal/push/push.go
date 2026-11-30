@@ -305,7 +305,7 @@ func who(agentKind, what, project string) string {
 }
 
 // TurnEnd is a turn that finished, failed or was stopped, as the app's own
-// alert for it shows: the user's message, who ended where, and the recap.
+// alert for it shows: the chat's title, the user's message, and the recap.
 type TurnEnd struct {
 	ChatID, Agent, Project string
 	// Sender is the device that sent the turn, empty for none.
@@ -321,18 +321,40 @@ type TurnEnd struct {
 // TurnEnded alerts the phone that sent the turn (pushSender), sealed as every
 // alert is. An app that is open shows its in-app alert instead (`kind` turn_end).
 func (n *Notifier) TurnEnded(ctx context.Context, t TurnEnd) {
+	n.pushSender(ctx, t.Sender, t.note(n.hostID()))
+}
+
+// note is the alert: the chat's title, the user's message under it, and the
+// recap, which a failed or stopped turn starts with Failed or Stopped.
+func (t TurnEnd) note(hostID string) note {
 	verb := cmp.Or(t.Kind, "finished") // finished, failed or stopped
 	ended := who(t.Agent, verb, t.Project)
-	m := note{
-		title:    clip(cmp.Or(oneLine(t.Prompt), oneLine(t.Title), "Task "+verb), 80),
-		subtitle: ended,
-		body:     clip(cmp.Or(oneLine(t.Summary), oneLine(t.Error), ended), 240),
+	title, prompt := oneLine(t.Title), oneLine(t.Prompt)
+	if title == "" || sameText(title, prompt) {
+		// A chat not yet titled is named by its message: show it once.
+		title, prompt = cmp.Or(prompt, title, "Task "+verb), ""
+	}
+	body := cmp.Or(oneLine(t.Summary), oneLine(t.Error), ended)
+	if verb != "finished" && body != ended {
+		body = strings.ToUpper(verb[:1]) + verb[1:] + ": " + body
+	}
+	return note{
+		title:    clip(title, 80),
+		subtitle: clip(prompt, 120),
+		body:     clip(body, 240),
 		thread:   t.ChatID, collapse: "end:" + t.ChatID,
-		fields: map[string]string{"host_id": n.hostID(), "chat_id": t.ChatID, "kind": "turn_end"},
+		// header is who ended where, for Android's line beside the app's name.
+		fields: map[string]string{"host_id": hostID, "chat_id": t.ChatID, "kind": "turn_end", "header": ended},
 		// The app fetches the chat's new rows, so a tap opens on the reply.
 		wake: true,
 	}
-	n.pushSender(ctx, t.Sender, m)
+}
+
+// sameText is whether a chat's title is its message, or the start of it (a
+// title made from the message and cut short).
+func sameText(title, prompt string) bool {
+	t := strings.TrimSuffix(title, "…")
+	return t != "" && strings.HasPrefix(prompt, t)
 }
 
 // Line is s on one line, cut to at most n characters: a title or body as an

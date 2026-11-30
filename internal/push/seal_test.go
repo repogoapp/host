@@ -131,7 +131,7 @@ func TestIOSAlertIsSealedForTheExtension(t *testing.T) {
 }
 
 // A turn's end reaches only phones that open sealed alerts, reading as the
-// app's own alert: the user's message, who ended where, the recap.
+// app's own alert: the chat's title, the user's message, the recap.
 func TestTurnEndedIsSealedOnly(t *testing.T) {
 	store, iphone := storeWithPhones(t)
 	if err := store.SetClient(iphone, device.Client{Platform: "ios"}); err != nil {
@@ -140,7 +140,7 @@ func TestTurnEndedIsSealedOnly(t *testing.T) {
 	sender := &pushtest.Sender{}
 	n := New(store, sender, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	end := TurnEnd{ChatID: "claude:s1", Agent: "claude", Project: "web", Kind: "finished",
-		Prompt: "Fix the login\nbug please", Summary: "Fixed the token refresh; tests pass."}
+		Title: "Session refresh", Prompt: "Fix the login\nbug please", Summary: "Fixed the token refresh; tests pass."}
 
 	n.TurnEnded(context.Background(), end)
 	if len(sender.Calls) != 0 {
@@ -176,8 +176,9 @@ func TestTurnEndedIsSealedOnly(t *testing.T) {
 	}
 	var alert sealedAlert
 	_ = json.Unmarshal(plain, &alert)
-	if alert.Title != "Fix the login bug please" || alert.Subtitle != "Claude finished in web" ||
-		alert.Body != "Fixed the token refresh; tests pass." || alert.Fields["kind"] != "turn_end" || alert.Fields["chat_id"] != "claude:s1" {
+	if alert.Title != "Session refresh" || alert.Subtitle != "Fix the login bug please" ||
+		alert.Body != "Fixed the token refresh; tests pass." || alert.Fields["kind"] != "turn_end" || alert.Fields["chat_id"] != "claude:s1" ||
+		alert.Fields["header"] != "Claude finished in web" {
 		t.Fatalf("opened %+v", alert)
 	}
 }

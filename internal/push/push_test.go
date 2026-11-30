@@ -292,3 +292,29 @@ func TestAndroidGetsTheAlertAsADataMessage(t *testing.T) {
 		t.Errorf("browser request %v", b)
 	}
 }
+
+// A turn's end reads as the chat's title, the user's message, then the recap;
+// a chat named by its message shows it once, and a failure says so.
+func TestTurnEndText(t *testing.T) {
+	cases := []struct {
+		name                  string
+		end                   TurnEnd
+		title, subtitle, body string
+	}{
+		{"titled", TurnEnd{Title: "Login bug", Prompt: "Fix it\nplease", Summary: "Fixed."},
+			"Login bug", "Fix it please", "Fixed."},
+		{"named by its message", TurnEnd{Title: "Fix the login…", Prompt: "Fix the login bug", Summary: "Fixed."},
+			"Fix the login bug", "", "Fixed."},
+		{"untitled", TurnEnd{Prompt: "Fix it", Summary: "Fixed."}, "Fix it", "", "Fixed."},
+		{"failed", TurnEnd{Title: "Login bug", Prompt: "Fix it", Kind: "failed", Error: "rate limited"},
+			"Login bug", "Fix it", "Failed: rate limited"},
+		{"nothing", TurnEnd{Agent: "claude", Project: "web", Kind: "stopped"},
+			"Task stopped", "", "Claude stopped in web"},
+	}
+	for _, c := range cases {
+		m := c.end.note("h1")
+		if m.title != c.title || m.subtitle != c.subtitle || m.body != c.body {
+			t.Errorf("%s: got %q / %q / %q", c.name, m.title, m.subtitle, m.body)
+		}
+	}
+}
