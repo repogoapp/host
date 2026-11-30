@@ -64,3 +64,15 @@ func TestListOnThisMachine(t *testing.T) {
 		t.Log(err)
 	}
 }
+
+func TestRuntimeOS(t *testing.T) {
+	for id, want := range map[string]OS{
+		"com.apple.CoreSimulator.SimRuntime.iOS-27-1":            {Name: "iOS", Version: "27.1"},
+		"com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4": {Name: "iOS", Version: "27.2"},
+		"com.apple.CoreSimulator.SimRuntime.visionOS":            {Name: "visionOS"},
+	} {
+		if got := runtimeOS(id); got != want {
+			t.Errorf("runtimeOS(%q) = %+v, want %+v", id, got, want)
+		}
+	}
+}

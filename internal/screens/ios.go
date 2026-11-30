@@ -65,13 +65,22 @@ func parseSimctl(out []byte) ([]Screen, error) {
 }
 
 // runtimeOS reads "com.apple.CoreSimulator.SimRuntime.iOS-27-1" as iOS 27.1.
+// A runtime made for one device ("iOS-27-2-iPhone19-4", the Duo's) ends
+// with that device's model, which isn't part of the version.
 func runtimeOS(id string) OS {
 	name := id[strings.LastIndex(id, ".")+1:]
-	platform, version, ok := strings.Cut(name, "-")
+	platform, rest, ok := strings.Cut(name, "-")
 	if !ok {
 		return OS{Name: name}
 	}
-	return OS{Name: platform, Version: strings.ReplaceAll(version, "-", ".")}
+	var version []string
+	for _, part := range strings.Split(rest, "-") {
+		if part == "" || strings.Trim(part, "0123456789") != "" {
+			break
+		}
+		version = append(version, part)
+	}
+	return OS{Name: platform, Version: strings.Join(version, ".")}
 }
 
 func simState(s string) ScreenState {
