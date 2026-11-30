@@ -32,6 +32,7 @@ func definition() agent.Provider {
 				Keychain:  keychainService,
 				// Claude uses an API key from its environment instead of a login.
 				AuthEnv: []string{"ANTHROPIC_API_KEY"},
+				APIKey:  apiKey(),
 				// The native installer puts it here, and that build updates itself.
 				NativePaths:          []string{".local/bin/claude", ".claude/local/claude"},
 				NativeUpdate:         []string{"claude", "update"},

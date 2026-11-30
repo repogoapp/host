@@ -47,6 +47,10 @@ func (in *Inventory) Logout(ctx context.Context, kind string) (UpdateResult, err
 	if t.Spec.AfterSignOut != nil {
 		t.Spec.AfterSignOut()
 	}
+	if err := in.dropSavedKey(ctx, t); err != nil {
+		res.Error = current.Name + " signed out but its saved API key is still in use: " + err.Error()
+		return res, nil
+	}
 
 	after, _ := in.find(ctx, kind)
 	if after.Authed {

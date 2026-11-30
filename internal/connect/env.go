@@ -2,15 +2,19 @@ package connect
 
 import (
 	"context"
+	"os"
 	"path/filepath"
+	"strings"
+	"unicode"
 
+	"github.com/repogoapp/host/internal/apphome"
 	"github.com/repogoapp/host/internal/git"
 )
 
 // An env key: one secret step, saved as a line of a dotenv file the host finds.
 
 func (s *Service) envStatus(project string, key envKey, c *Connection) error {
-	file, err := s.resolve(project, key.Scope)
+	file, err := s.resolve(project, key)
 	if err != nil {
 		return err
 	}
@@ -22,7 +26,7 @@ func (s *Service) envStatus(project string, key envKey, c *Connection) error {
 }
 
 func (s *Service) startEnv(ctx context.Context, f *flow, note, help string) error {
-	file, err := s.resolve(f.project, f.target.Env.Scope)
+	file, err := s.resolve(f.project, f.target.Env)
 	if err != nil {
 		return err
 	}
@@ -38,13 +42,21 @@ func (s *Service) startEnv(ctx context.Context, f *flow, note, help string) erro
 	return nil
 }
 
-// disconnectEnv removes the key's lines from the file the flow saved to.
-func (s *Service) disconnectEnv(f flow) error {
-	if err := s.samePath(f); err != nil {
+// disconnectEnv has an `agent:` key's CLI stop using it, then removes the
+// key's lines from the file the flow saved to. A CLI that can't let go keeps
+// the key, so the sheet can try again.
+func (s *Service) disconnectEnv(ctx context.Context, f flow) error {
+	file, err := s.samePath(f)
+	if err != nil {
 		return err
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if file.agent != "" {
+		if err := s.d.CLIs.ForgetAPIKey(ctx, file.agent); err != nil {
+			return err
+		}
+	}
 	return removeKey(f.envPath, f.target.Env.Name)
 }
 
@@ -66,30 +78,56 @@ func (s *Service) committable(ctx context.Context, path string) string {
 	return filepath.Base(path) + " isn't ignored by git, so the key could be committed."
 }
 
-func (s *Service) submitEnv(f flow, value string) error {
+// submitEnv saves the key, then hands an `agent:` key to its CLI; a CLI
+// that refuses it leaves the file as it was.
+func (s *Service) submitEnv(ctx context.Context, f flow, value string) error {
+	s.d.Redact.Add(value)
+	file, err := s.samePath(f)
+	if err != nil {
+		return err
+	}
+	if file.agent != "" {
+		// An API key is one token; what a paste adds around it isn't the key.
+		value = strings.TrimSpace(value)
+		s.d.Redact.Add(value)
+		if value == "" || strings.ContainsFunc(value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+			return ErrInvalid.Errorf("an API key is one line with no spaces")
+		}
+	}
 	line, err := envLine(f.target.Env.Name, value)
 	if err != nil {
 		return err
 	}
-	if err := s.samePath(f); err != nil {
-		return err
-	}
-	s.d.Redact.Add(value)
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return writeKey(f.envPath, f.target.Env.Name, line)
+	before, readErr := os.ReadFile(f.envPath)
+	if err := writeKey(f.envPath, f.target.Env.Name, line); err != nil {
+		return err
+	}
+	if file.agent == "" {
+		return nil
+	}
+	if err := s.d.CLIs.UseAPIKey(ctx, file.agent, value); err != nil {
+		if readErr == nil {
+			apphome.WriteFile(f.envPath, before, 0o600)
+		} else {
+			removeKey(f.envPath, f.target.Env.Name)
+		}
+		return ErrInvalid.Errorf("%s", s.d.Redact.Text(err.Error()))
+	}
+	return nil
 }
 
 // samePath refuses a file that now resolves somewhere other than where the
 // sheet said (a folder swapped for a link), so a write or removal goes there
 // or nowhere.
-func (s *Service) samePath(f flow) error {
-	file, err := s.resolve(f.project, f.target.Env.Scope)
+func (s *Service) samePath(f flow) (envFile, error) {
+	file, err := s.resolve(f.project, f.target.Env)
 	if err != nil {
-		return err
+		return envFile{}, err
 	}
 	if file.Path != f.envPath {
-		return errRefused.Errorf("where this is saved has changed; start again")
+		return envFile{}, errRefused.Errorf("where this is saved has changed; start again")
 	}
-	return nil
+	return file, nil
 }

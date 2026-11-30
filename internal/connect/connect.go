@@ -67,6 +67,12 @@ type CLIs interface {
 	// PickedAccount is the account id project root picked, "" for none, and
 	// that account; found is false for a pick the CLI no longer has.
 	PickedAccount(ctx context.Context, kind, root string) (id string, account clitool.CLIAccount, found bool)
+	// APIKeyOf is where a CLI's saved key goes, or why it can't take one
+	// here; UseAPIKey and ForgetAPIKey hand the CLI the saved key and take it
+	// back.
+	APIKeyOf(kind string) (clitool.KeyTarget, error)
+	UseAPIKey(ctx context.Context, kind, value string) error
+	ForgetAPIKey(ctx context.Context, kind string) error
 }
 
 type Deps struct {
@@ -221,7 +227,7 @@ func (s *Service) Submit(ctx context.Context, flowID, stepID, value string) (Flo
 	var next *Step
 	switch snapshot.target.Kind {
 	case KindEnv:
-		err = s.submitEnv(snapshot, value)
+		err = s.submitEnv(ctx, snapshot, value)
 	case KindMCP:
 		next, err = s.submitMCP(ctx, snapshot, value)
 	case KindCLI:
@@ -368,7 +374,7 @@ func (s *Service) Disconnect(ctx context.Context, flowID string) (Flow, error) {
 
 	switch snapshot.target.Kind {
 	case KindEnv:
-		err = s.disconnectEnv(snapshot)
+		err = s.disconnectEnv(ctx, snapshot)
 	case KindMCP:
 		err = s.disconnectMCP(snapshot)
 	case KindCLI:

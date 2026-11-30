@@ -101,9 +101,17 @@ type Spec struct {
 	// API key; one set in the host's environment counts as signed in.
 	AuthEnv []string
 
+	// APIKey signs the CLI in with a key saved through Connect; nil for a
+	// CLI that takes none.
+	APIKey *APIKey
+
 	// A binary at one of these paths (relative to $HOME) came from the
 	// tool's own installer or release build and updates through it.
-	NativePaths  []string
+	NativePaths []string
+	// LinkFrom are installs another program keeps (Codex's own installer,
+	// which updates itself): found and linked into ~/.local/bin, but never
+	// updated or removed from here.
+	LinkFrom     []string
 	NativeUpdate []string
 
 	// The tool's own installer, run by sh; empty installs with npm or brew.

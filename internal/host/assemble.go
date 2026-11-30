@@ -479,6 +479,7 @@ func (h *Host) openProjects() error {
 	// them: source control, then agents. Phones hear when a sign-in ends or
 	// an install outlives its call.
 	s.Tools = clitool.NewInventory(h.setupChanged, h.log)
+	s.Tools.KeyDir = h.state("agent-keys")
 	h.onClose(s.Tools.Close)
 	if err := s.Tools.OpenAccounts(h.state("cli-accounts.json")); err != nil {
 		return fmt.Errorf("open CLI accounts: %w", err)

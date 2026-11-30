@@ -55,7 +55,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.mcp = &fakeMCP{}
-	f.clis = &fakeCLIs{installs: map[string]clitool.Install{}}
+	f.clis = &fakeCLIs{installs: map[string]clitool.Install{}, keyDir: filepath.Join(home, "agent-keys")}
 	f.s = New(Deps{
 		Sources: sources,
 		Redact:  redact.New(),
@@ -517,5 +517,88 @@ func TestTheSweepLeavesAWorkingFlowAlone(t *testing.T) {
 	f.s.Tick(ctx, f.now)
 	if _, err := f.s.Get(flow.ID); err != nil {
 		t.Fatalf("a working flow was swept: %v", err)
+	}
+}
+
+func TestAnAgentKeyIsSavedForItsCLIAndTakenBack(t *testing.T) {
+	f := newFixture(t)
+	flow := f.start(t, "env:ANTHROPIC_API_KEY", "agent:claude")
+	if flow.Destination != "Claude's API key on this environment" || flow.Step == nil {
+		t.Fatalf("start = %+v", flow)
+	}
+	// A paste's surrounding whitespace isn't the key.
+	if _, err := f.s.Submit(ctx, flow.ID, flow.Step.ID, "  sk-ant-secret\n"); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(f.home, "agent-keys", "claude.env")
+	if got := read(t, file); got != "ANTHROPIC_API_KEY=sk-ant-secret\n" {
+		t.Fatalf("file = %q", got)
+	}
+	if strings.Join(f.clis.keyUsed, ",") != "claude sk-ant-secret" {
+		t.Fatalf("handed = %v", f.clis.keyUsed)
+	}
+	if _, err := f.s.Disconnect(ctx, flow.ID); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(read(t, file), "sk-ant-secret") {
+		t.Fatal("the key is still saved")
+	}
+	if strings.Join(f.clis.keyForgot, ",") != "claude" {
+		t.Fatalf("taken back = %v", f.clis.keyForgot)
+	}
+}
+
+func TestAnAgentKeyIsOneToken(t *testing.T) {
+	f := newFixture(t)
+	flow := f.start(t, "env:ANTHROPIC_API_KEY", "agent:claude")
+	for _, bad := range []string{"sk ant", "sk-ant\nsecond", " \t "} {
+		if _, err := f.s.Submit(ctx, flow.ID, flow.Step.ID, bad); errkind.Of(err) != errkind.Invalid {
+			t.Errorf("%q: %v, want invalid", bad, err)
+		}
+	}
+	if len(f.clis.keyUsed) != 0 {
+		t.Fatalf("handed %v", f.clis.keyUsed)
+	}
+}
+
+func TestAnAgentKeyTheCLIRefusesLeavesTheFileAsItWas(t *testing.T) {
+	f := newFixture(t)
+	file := filepath.Join(f.home, "agent-keys", "claude.env")
+	os.MkdirAll(filepath.Dir(file), 0o700)
+	f.clis.refuseKey = errors.New("Claude refused sk-ant-secret")
+	flow := f.start(t, "env:ANTHROPIC_API_KEY", "agent:claude")
+	_, err := f.s.Submit(ctx, flow.ID, flow.Step.ID, "sk-ant-secret")
+	if errkind.Of(err) != errkind.Invalid || strings.Contains(err.Error(), "sk-ant-secret") {
+		t.Fatalf("submit = %v; want an invalid value, the key redacted", err)
+	}
+	if b, _ := os.ReadFile(file); strings.Contains(string(b), "sk-ant-secret") {
+		t.Fatal("a refused key was kept")
+	}
+	if again, err := f.s.Get(flow.ID); err != nil || again.State != Waiting {
+		t.Fatalf("flow = %+v, %v; want it waiting for another key", again, err)
+	}
+
+	// A file that held other lines gets them back exactly.
+	os.WriteFile(file, []byte("# mine\n"), 0o600)
+	f.s.Submit(ctx, flow.ID, flow.Step.ID, "sk-ant-other-secret")
+	if got := read(t, file); got != "# mine\n" {
+		t.Fatalf("file = %q, want it as it was", got)
+	}
+}
+
+func TestAnAgentScopeTakesOnlyItsCLIsKey(t *testing.T) {
+	f := newFixture(t)
+	for _, c := range []struct{ target, scope string }{
+		{"env:OPENAI_API_KEY", "agent:claude"},
+		{"env:GH_TOKEN", "agent:gh"},
+		{"env:ANTHROPIC_API_KEY", "agent:../claude"},
+	} {
+		if _, err := f.s.Start(ctx, StartParams{Project: f.project, Target: c.target, Scope: c.scope}); errkind.Of(err) != errkind.Invalid {
+			t.Errorf("%s %s: %v, want invalid", c.target, c.scope, err)
+		}
+	}
+	got := f.s.List(ctx, f.project, []Want{{Target: "env:GH_TOKEN", Scope: "agent:gh"}})
+	if got[0].Status != Unavailable {
+		t.Fatalf("list = %+v, want unavailable", got)
 	}
 }

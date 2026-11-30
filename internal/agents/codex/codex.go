@@ -33,12 +33,16 @@ func definition() agent.Provider {
 				Pkg:       "@openai/codex",
 				Formula:   "codex",
 				AuthPaths: []string{"auth.json"},
+				APIKey:    apiKey(),
 				Account:   codexAccount,
 				// Where codexPackage links it (on Windows through the junction
 				// clitool makes beside the versions); it updates by fetching again.
 				NativePaths: []string{".local/bin/codex", ".local/share/codex-current/bin/codex"},
-				Release:     codexRelease,
-				Package:     codexPackage,
+				// Codex's own installer: its standalone build, and the
+				// daemon-only one, which leaves no link in ~/.local/bin.
+				LinkFrom: []string{".codex/packages/standalone/current/bin/codex", ".codex/packages/app-server-daemon/current/bin/codex"},
+				Release:  codexRelease,
+				Package:  codexPackage,
 				// ChatGPT's device code, which Codex polls for like gh does.
 				LoginArgs:  []string{"login", "--device-auth"},
 				LoginEnv:   []string{"NO_COLOR=1"},

@@ -34,8 +34,8 @@ type envKey struct {
 
 // scope is which dotenv file a key lives in, as a card names it.
 type scope struct {
-	Kind string // file, plugin, plugins or source
-	Name string // the path, the plugin, or the source's handle
+	Kind string // file, plugin, plugins, source or agent
+	Name string // the path, the plugin, the source's handle, or the CLI
 }
 
 var (
@@ -89,8 +89,9 @@ func parseScope(raw string) (scope, error) {
 	case kind == "plugin" && pluginName.MatchString(name):
 	case kind == "source" && name != "":
 	case kind == "file" && strings.TrimSpace(name) != "" && !strings.ContainsRune(name, 0):
+	case kind == "agent" && cliKind.MatchString(name):
 	default:
-		return scope{}, ErrInvalid.Errorf("scope must be file:<path>, plugin:<name>, plugins or source:<handle>")
+		return scope{}, ErrInvalid.Errorf("scope must be file:<path>, plugin:<name>, plugins, source:<handle> or agent:<cli>")
 	}
 	return scope{Kind: kind, Name: name}, nil
 }
@@ -100,11 +101,14 @@ func parseScope(raw string) (scope, error) {
 type envFile struct {
 	Path        string
 	Destination string
+	// agent is the CLI an `agent:` key signs in, told when it's saved or removed.
+	agent string
 }
 
-// resolve finds a scope's file here. A `file:` path is the caller's choice,
+// resolve finds a key's file here. A `file:` path is the caller's choice,
 // so the sheet shows it whole; every other scope is the host's to find.
-func (s *Service) resolve(project string, sc scope) (envFile, error) {
+func (s *Service) resolve(project string, key envKey) (envFile, error) {
+	sc := key.Scope
 	switch sc.Kind {
 	case "file":
 		path, err := s.filePath(project, sc.Name)
@@ -127,6 +131,16 @@ func (s *Service) resolve(project string, sc scope) (envFile, error) {
 			}
 		}
 		return envFile{}, ErrNotFound.Errorf("no env source %q", sc.Name)
+	case "agent":
+		// A CLI's own key, which the host hands the CLI once it's saved.
+		t, err := s.d.CLIs.APIKeyOf(sc.Name)
+		if err != nil {
+			return envFile{}, ErrInvalid.Errorf("%s", err.Error())
+		}
+		if key.Name != t.Variable {
+			return envFile{}, ErrInvalid.Errorf("%s's key is env:%s", t.Tool, t.Variable)
+		}
+		return envFile{Path: t.File, Destination: t.Tool + "'s API key on this environment", agent: sc.Name}, nil
 	}
 	return envFile{}, ErrInvalid.Errorf("unknown scope %q", sc.Kind)
 }

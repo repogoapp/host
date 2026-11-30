@@ -72,6 +72,10 @@ sheet, so no value passes through the chat. Three kinds:
 - cli:<tool>, a CLI's sign-in on the environment, for every project:
   github, codex, claude, gcloud, aws, fly, stripe or firebase. Never run
   a CLI's login yourself (it waits on a browser you can't use): draw this.
+  To sign Claude or Codex in with an API key instead, draw
+  env:ANTHROPIC_API_KEY with scope agent:claude, or env:OPENAI_API_KEY
+  with scope agent:codex: the environment saves it and hands it to the
+  CLI. Never write an agent's key into a file or its settings yourself.
   This project's aws and fly commands already run as the account it
   picked, so don't add --profile or a config flag unless asked.
 - mcp:<url>, an MCP server for this project: its tools for you to use.

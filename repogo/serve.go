@@ -75,6 +75,8 @@ func run(ctx context.Context, log *slog.Logger, port int, lan bool, relayFlag *s
 		return err
 	}
 	h.Start()
+	// The terminal runs CLIs by name: link them and put ~/.local/bin on its PATH.
+	go h.Services.Tools.FixCommands(ctx)
 	if err := recordHostBin(); err != nil {
 		log.Warn("record this host's binary for other hosts", "err", err)
 	}

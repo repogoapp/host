@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -104,6 +105,31 @@ type fakeCLIs struct {
 	picks, pickedOut, pickGone bool
 	// selectErr is what SelectAccount answers.
 	selectErr error
+	// keyUsed and keyForgot are each CLI handed or relieved of a saved key,
+	// with the file it's in; refuseKey is what UseAPIKey answers.
+	keyUsed, keyForgot []string
+	refuseKey          error
+	keyDir             string
+}
+
+func (c *fakeCLIs) APIKeyOf(kind string) (clitool.KeyTarget, error) {
+	if kind == "claude" {
+		return clitool.KeyTarget{Variable: "ANTHROPIC_API_KEY", Tool: "Claude", File: filepath.Join(c.keyDir, "claude.env")}, nil
+	}
+	return clitool.KeyTarget{}, errors.New(kind + " takes no API key here")
+}
+
+func (c *fakeCLIs) UseAPIKey(_ context.Context, kind, value string) error {
+	if c.refuseKey != nil {
+		return c.refuseKey
+	}
+	c.keyUsed = append(c.keyUsed, kind+" "+value)
+	return nil
+}
+
+func (c *fakeCLIs) ForgetAPIKey(_ context.Context, kind string) error {
+	c.keyForgot = append(c.keyForgot, kind)
+	return nil
 }
 
 func (c *fakeCLIs) Logout(_ context.Context, kind string) (clitool.UpdateResult, error) {

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +47,12 @@ type Inventory struct {
 	// loginEnded hears which sign-in ended and how, set once at assembly.
 	loginEnded func(kind string, ok bool)
 	log        *slog.Logger
+
+	// KeyDir holds the API keys saved for CLIs (APIKey), one file each; set
+	// once at assembly.
+	KeyDir string
+	// fixMu runs one FixCommands at a time, so two never add the same line.
+	fixMu sync.Mutex
 }
 
 // OnLoginEnd tells f each sign-in's end by kind, however it was started.
@@ -301,7 +308,7 @@ func FindBinary(s Spec, home string) string {
 	if path, err := exec.LookPath(s.Command); err == nil {
 		return path
 	}
-	return nativeBinary(home, s.NativePaths)
+	return nativeBinary(home, append(slices.Clone(s.NativePaths), s.LinkFrom...))
 }
 
 // ProbeAuth is the sign-in as the CLI leaves it on disk: an API key in the
@@ -312,6 +319,9 @@ func ProbeAuth(ctx context.Context, s Spec, cfg string) (bool, string) {
 		if os.Getenv(name) != "" {
 			return true, "env:" + name
 		}
+	}
+	if s.APIKey != nil && s.APIKey.InUse != nil && cfg != "" && s.APIKey.InUse(cfg) {
+		return true, "api_key"
 	}
 	if cfg != "" {
 		for _, rel := range s.AuthPaths {
@@ -346,6 +356,15 @@ func managerOf(path string, s Spec, home string) string {
 	candidates := []string{path}
 	if real, err := filepath.EvalSymlinks(path); err == nil && real != path {
 		candidates = append(candidates, real)
+	}
+	// Another program's install, through the link or not, is its to update.
+	if home != "" {
+		for _, rel := range s.LinkFrom {
+			kept, err := filepath.EvalSymlinks(filepath.Join(home, rel))
+			if err == nil && slices.Contains(candidates, kept) {
+				return "unknown"
+			}
+		}
 	}
 
 	if home != "" {
@@ -437,7 +456,9 @@ func (in *Inventory) Update(ctx context.Context, kind string) UpdateResult {
 	if fields[0] == current.Command {
 		fields[0] = current.path
 	}
-	res.OK = in.runLocked(ctx, &res, fields[0], fields[1:]...)
+	if res.OK = in.runLocked(ctx, &res, fields[0], fields[1:]...); res.OK {
+		in.FixCommands(ctx)
+	}
 	return res
 }
 
@@ -474,6 +495,7 @@ func (in *Inventory) Install(ctx context.Context, kind string) (UpdateResult, er
 		res.Error = "the installer finished but " + current.Command + " is still not on this environment"
 		return res, nil
 	}
+	in.FixCommands(ctx)
 	res.OK = true
 	return res, nil
 }
@@ -553,6 +575,7 @@ func (in *Inventory) fetchRelease(ctx context.Context, t Tool, res UpdateResult)
 		res.Error = "downloaded " + t.Spec.Command + " but it is still not on this environment"
 		return res
 	}
+	in.FixCommands(ctx)
 	res.OK = true
 	return res
 }
