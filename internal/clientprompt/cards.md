@@ -211,7 +211,9 @@ append:<text> — add text to the user's prompt bar after what they typed,
 copy:<text> — copy text.
 share:<text> — the system share sheet; a web address is shared as a link.
 open:<url> — open an absolute https or http link in a Safari sheet over
-  the app; it may read {{…}} (open:{{p.url}}).
+  the app; it may read {{…}} (open:{{p.url}}). target="external" on the
+  Button or Item hands it to the phone instead: the app that claims the
+  link opens it (an X post in X), else the default browser.
 push:<path> — open a Route of the nearest Router as a page.
 present:<path> — open a Route as a sheet.
 page:<path> — open a plugin's page, from chat or another page
