@@ -497,8 +497,7 @@ test("a plugin that fails to load is left out with why, and the others still loa
   expect(runtime.manifest().failed.map((plugin) => plugin.name).sort()).toEqual(["empty", "half", "syntax", "throws"]);
 
   const error = await runtime.call("half.notes.list").catch(toCallError);
-  expect(error).toMatchObject({ code: "INTERNAL" });
-  expect(error.message).toContain("The plugin half failed to load");
+  expect(error).toMatchObject({ code: "INTERNAL", message: expect.stringContaining("The plugin half failed to load") });
   expect(await runtime.call("missing.method").catch(toCallError)).toMatchObject({ code: "NOT_FOUND" });
   expect(runtime.setCrons([{ plugin: "throws", method: "tick", schedule: "* * * * *" }])[0].error).toContain("throws failed to load: bad import");
 });
@@ -525,6 +524,7 @@ test("a plugin added again after a failed add starts clean", async () => {
   const bad = definePlugin({
     namespace: "again",
     kv: { state: z.object({ n: z.number() }) },
+    // @ts-expect-error A destructive method without approve is the failure under test.
     methods: { wipe: method(z.object({}), async () => null, { effect: "destructive" }) },
   });
   await expect(runtime.add("again", bad)).rejects.toThrow("needs an approve question");
