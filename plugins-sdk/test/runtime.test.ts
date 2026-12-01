@@ -190,6 +190,17 @@ test("a method's approve reaches the manifest, and a collection's delete asks by
   expect(listed("notes.notes.create").approve).toBeNull();
 });
 
+test("a plugin's mcp opt-in reaches the manifest, with its instructions", async () => {
+  const runtime = await open();
+  await runtime.add("deploys", definePlugin({ mcp: { instructions: "Ship services." }, methods: {} }));
+  await runtime.add("shared", definePlugin({ mcp: true, methods: {} }));
+  const plugins = runtime.manifest().plugins;
+  const listed = (name: string) => plugins.find((p) => p.name === name)!;
+  expect(listed("deploys").mcp).toEqual({ instructions: "Ship services." });
+  expect(listed("shared").mcp).toEqual({ instructions: null });
+  expect(listed("notes").mcp).toBeNull();
+});
+
 test("approveUpTo names a mode and needs a question; the old confirm is refused", () => {
   // @ts-expect-error a mode RepoGo doesn't have
   expect(() => method(z.object({}), () => null, { approve: "Sure?", approveUpTo: "yolo" })).toThrow("approveUpTo is one of");

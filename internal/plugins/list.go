@@ -13,6 +13,7 @@ import (
 
 	"github.com/repogoapp/host/internal/errkind"
 	"github.com/repogoapp/host/internal/outcome"
+	"github.com/repogoapp/host/tunnelwire"
 )
 
 // The `plugins` tool answers small by default, a line per method, since most
@@ -80,6 +81,13 @@ type Detail struct {
 	Screens []Screen `json:"screens,omitempty"`
 	Pages   []Page   `json:"pages,omitempty"`
 	Crons   []Cron   `json:"crons,omitempty"`
+	// MCP is whether it serves itself as an MCP server (`mcp` in
+	// definePlugin); MCPURL is where, set by plugins.get only on a host that
+	// serves outside apps.
+	MCP    bool   `json:"mcp,omitempty"`
+	MCPURL string `json:"mcp_url,omitempty"`
+	// MCPInstructions is what it tells an MCP app it's for.
+	MCPInstructions string `json:"-"`
 }
 
 // KeyStatus is whether a plugin's HTTP key is made, and when (milliseconds).
@@ -109,10 +117,16 @@ type manifestPlugin struct {
 	Title       string           `json:"title"`
 	Icon        json.RawMessage  `json:"icon"`
 	Description string           `json:"description"`
+	MCP         *manifestMCP     `json:"mcp"`
 	Methods     []manifestMethod `json:"methods"`
 	Storage     json.RawMessage  `json:"storage"`
 	// LoadError is set on a plugin from the Worker's failed list.
 	LoadError string `json:"-"`
+}
+
+// manifestMCP is a plugin's `mcp` opt-in; Instructions is empty when unset.
+type manifestMCP struct {
+	Instructions string `json:"instructions"`
 }
 
 type manifestMethod struct {
@@ -297,6 +311,11 @@ func (s *Service) manifest(ctx context.Context, t Target) ([]listedPlugin, *outc
 	}
 	out := make([]listedPlugin, 0, len(manifest.Plugins))
 	for _, p := range manifest.Plugins {
+		// RepoGo's own paths answer before a plugin with one of these names
+		// could, so its addresses would be silently hidden: say so instead.
+		if tunnelwire.ReservedPluginName(p.Name) {
+			p = manifestPlugin{Name: p.Name, LoadError: fmt.Sprintf("%q is RepoGo's own name, so this plugin can't be reached; rename its folder", p.Name)}
+		}
 		out = append(out, listedPlugin{manifestPlugin: p, target: t})
 	}
 	for _, f := range manifest.Failed {
@@ -322,6 +341,9 @@ func describe(p listedPlugin, errorCount int, all []Page, crons []Cron, bases ma
 	out := Detail{Name: p.Name, Title: p.Title, Icon: pluginIcon(p.Icon, dir), Path: dir, Errors: errorCount, LoadError: p.LoadError, Description: p.Description, Methods: []DetailMethod{}, Storage: present(p.Storage), Screens: screens(p.Name, dir), Crons: crons}
 	for _, m := range p.Methods {
 		out.Methods = append(out.Methods, DetailMethod{Name: m.Name, Effect: m.Effect, Stream: m.Stream, Description: m.Description, Approve: m.Approve, ApproveUpTo: m.ApproveUpTo, Input: schema(m.Input), Output: schema(m.Output), URLs: methodURLs(bases, p.Name, m)})
+	}
+	if p.MCP != nil {
+		out.MCP, out.MCPInstructions = true, p.MCP.Instructions
 	}
 	for _, page := range all {
 		if ownMethod(p.Name, page.Method) {

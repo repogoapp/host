@@ -1,0 +1,16 @@
+{
+  "approvals": [
+    {
+      "id": "id",
+      "title": "title",
+      "asker": "asker",
+      "plugin": "plugin",
+      "method": "method",
+      "input": {
+        "input": "input"
+      },
+      "opened_at": 1,
+      "expires_at": 1
+    }
+  ]
+}

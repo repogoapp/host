@@ -30,6 +30,10 @@ const (
 	// ScopeLocal is a caller that read the token out of the 0600 runtime file,
 	// which only this user's own processes can do.
 	ScopeLocal
+
+	// ScopeToken is an app outside RepoGo signed in to its MCP server: it
+	// reaches only what an agent may (Agent is set).
+	ScopeToken
 )
 
 // Caller is the authenticated identity behind one call. Always established by
@@ -212,6 +216,10 @@ var errChild = errkind.New(errkind.Denied, "another chat started this one, so it
 func (s Spec) allows(c Caller) error {
 	agent := c.Agent
 	switch {
+	// The host always builds a token caller agent-shaped and never as a
+	// plugin; this holds if a future one doesn't.
+	case c.Scope == ScopeToken && (agent == nil || c.Plugin != ""):
+		return errkind.New(errkind.Denied, "a token reaches only RepoGo's MCP tools")
 	case s.Access == LocalOnly && c.Scope != ScopeLocal:
 		return fmt.Errorf("%w: %s", ErrLocalOnly, s.Name)
 	case s.Access == PairedOnly && c.Scope != ScopeRemote:

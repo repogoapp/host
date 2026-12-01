@@ -1,0 +1,13 @@
+{
+  "tokens": [
+    {
+      "id": "id",
+      "name": "name",
+      "permission_mode": "permission_mode",
+      "plugin": "plugin",
+      "created_at": 1,
+      "last_used_at": 1
+    }
+  ],
+  "url": "url"
+}

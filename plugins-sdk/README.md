@@ -807,6 +807,29 @@ streams emit none. A plugin's `on` hears only its own events, and runs inside
 the call that emitted them, so a slow handler delays that call's answer.
 Events run in memory: none is retried, and a handler that throws is logged.
 
+## Serving as an MCP server
+
+A plugin can be an MCP server of its own, for apps outside RepoGo such as
+Claude or Cursor. Set `mcp`, with optional instructions for the app:
+
+```ts
+export default definePlugin({
+  title: "Deploys",
+  mcp: { instructions: "Ship and roll back this team's services." },
+  methods: { /* … */ },
+});
+```
+
+Its address is `https://h-<host id>.repogo.dev/mcp/<plugin>` (`plugins.get`
+answers it as `mcp_url`). An app added there signs in through RepoGo, and the
+phone shows that it wants this plugin only; the app's access reaches nothing
+else. Each method and generated method is a tool, named without the plugin
+(`tasks_list`), with its input as the schema. A `read` is marked read-only and
+a `destructive` method destructive, so the app asks before those. A method
+with `approve` runs unasked only when the app's permission level is past its
+`approveUpTo`; otherwise it's refused, since no chat is there to ask. A stream
+answers what arrives in its first seconds. Development hosts only.
+
 ## How cards and agents reach a plugin
 
 **Agents** use two tools. `plugins` lists every plugin with a line per method

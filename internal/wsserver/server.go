@@ -116,7 +116,8 @@ func (s *Server) Online(id device.ID) bool {
 }
 
 // revoked closes every socket a removed device holds; its calls end with them.
-func (s *Server) revoked(id device.ID) {
+func (s *Server) revoked(r device.Revoked) {
+	id := r.Device.ID
 	s.mu.Lock()
 	var gone []*conn
 	for c := range s.open {

@@ -7,8 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +22,7 @@ import (
 	"github.com/repogoapp/host/internal/agentcatalog"
 	"github.com/repogoapp/host/internal/agentusage"
 	"github.com/repogoapp/host/internal/api"
+	"github.com/repogoapp/host/internal/approvals"
 	"github.com/repogoapp/host/internal/chat"
 	"github.com/repogoapp/host/internal/chatlive"
 	"github.com/repogoapp/host/internal/chatsync"
@@ -65,6 +69,7 @@ import (
 	"github.com/repogoapp/host/internal/tunnel"
 	"github.com/repogoapp/host/internal/uploads"
 	"github.com/repogoapp/host/internal/wsserver"
+	"github.com/repogoapp/host/tunnelwire"
 )
 
 func (h *Host) state(name ...string) string {
@@ -166,6 +171,12 @@ func (h *Host) openTools() error {
 		},
 		Events: h.emitter,
 		Keys:   pluginKeys{h},
+		// A host with no relay has no notifier, and nowhere to push.
+		KeyChanged: func(c pluginscore.KeyChange) {
+			if h.alerts != nil {
+				go h.alerts.PluginKey(h.ctx, c.Plugin, c.Made, c.By)
+			}
+		},
 		// The identity opens after this; it's read only once requests arrive.
 		HostID:     func() string { return string(h.devices.Identity().ID) },
 		DevicePort: h.cfg.DevicePort,
@@ -173,6 +184,26 @@ func (h *Host) openTools() error {
 		Log:        h.log,
 	})
 	h.onClose(h.Services.Plugins.Close)
+	// Outside apps reach the server only on a development host while the feature is tried.
+	// The identity opens after this; both are read only once requests arrive.
+	hostID := func() string { return string(h.devices.Identity().ID) }
+	h.Services.MCPTokens = repogomcp.NewTokens(repogomcp.TokensConfig{
+		Store: mcpTokens{h}, On: release.IsDev(), Events: h.emitter, HostID: hostID,
+		Alerts: appAlerts{h},
+		URL: func() string {
+			return "https://" + tunnelwire.EnvLabel(hostID()) + "." + tunnel.Domain + repogomcp.Path
+		},
+		ServesPlugin: h.servesPluginMCP,
+	})
+	h.Services.Approvals = approvals.New(approvals.Config{
+		Events: h.emitter,
+		// A host with no relay has no notifier, and nowhere to push.
+		Notify: func(a approvals.Approval) {
+			if h.alerts != nil {
+				go h.alerts.Approval(h.ctx, a)
+			}
+		},
+	})
 	h.tools = repogomcp.New(repogomcp.Config{
 		URL:     func() string { u, _ := h.toolsURL.Load().(string); return u },
 		On:      func(string) bool { return h.mcps.BuiltinOn(mcp.BuiltinID) },
@@ -181,6 +212,7 @@ func (h *Host) openTools() error {
 		// Both are built after this, and read only once a turn calls a tool.
 		Hosts:  func() *remotehost.Service { return h.Services.Hosts },
 		HostID: func() string { return string(h.devices.Identity().ID) },
+		Tokens: h.Services.MCPTokens, Approvals: h.Services.Approvals, Home: h.cfg.Home,
 	})
 	h.Services.Browser = browser
 	return nil
@@ -195,6 +227,115 @@ func (k pluginKeys) SetPluginKey(plugin, key string, at int64) error {
 	return k.h.db.SetPluginKey(plugin, key, at)
 }
 func (k pluginKeys) DeletePluginKey(plugin string) error { return k.h.db.DeletePluginKey(plugin) }
+
+// appAlerts pushes the phones about apps outside RepoGo, in the background,
+// since its callers hold locks or a page's reply; a host with no relay has no
+// notifier, and nowhere to push. The other pushes here go the same way.
+type appAlerts struct{ h *Host }
+
+func (a appAlerts) Asking(s repogomcp.SignIn) {
+	if a.h.alerts != nil {
+		go a.h.alerts.SignInAsking(a.h.ctx, push.SignInAsked{App: s.Client, RedirectHost: s.RedirectHost, ID: s.ID})
+	}
+}
+
+func (a appAlerts) Connected(c repogomcp.Connected) {
+	if a.h.alerts != nil {
+		go a.h.alerts.AppConnected(a.h.ctx, push.AppConnected{App: c.App, Plugin: c.Plugin, Tools: toolsSaid(c.Tools), By: c.By})
+	}
+}
+
+func (a appAlerts) Revoked(app string, by device.ID) {
+	if a.h.alerts != nil {
+		go a.h.alerts.AppRevoked(a.h.ctx, app, by)
+	}
+}
+
+func (a appAlerts) Copied(app string) {
+	if a.h.alerts != nil {
+		go a.h.alerts.AppTokenCopied(a.h.ctx, app)
+	}
+}
+
+// toolsSaid is what a connected app may call, as its alert says it: "all
+// tools", or how many.
+func toolsSaid(tools []string) string {
+	switch {
+	case slices.Contains(tools, "*"):
+		return "all tools"
+	case len(tools) == 1:
+		return "1 tool"
+	default:
+		return strconv.Itoa(len(tools)) + " tools"
+	}
+}
+
+// servesPluginMCP reports whether plugin serves itself as an MCP server.
+func (h *Host) servesPluginMCP(plugin string) bool {
+	d, err := h.Services.Plugins.Detail(h.ctx, "", plugin)
+	return err == nil && d.MCP
+}
+
+// mcpTokens is state.db's mcp_tokens, read only once requests arrive.
+type mcpTokens struct{ h *Host }
+
+func (k mcpTokens) MCPTokens() ([]store.MCPToken, error) { return k.h.db.MCPTokens() }
+func (k mcpTokens) MCPTokenByHash(hash []byte) (store.MCPToken, bool, error) {
+	return k.h.db.MCPTokenByHash(hash)
+}
+func (k mcpTokens) MCPTokenByRefresh(hash []byte) (store.MCPRefresh, bool, error) {
+	return k.h.db.MCPTokenByRefresh(hash)
+}
+func (k mcpTokens) AddMCPToken(t store.MCPToken, secrets store.MCPSecrets) error {
+	return k.h.db.AddMCPToken(t, secrets)
+}
+func (k mcpTokens) RotateMCPToken(id string, secrets store.MCPSecrets, retired []byte, at int64) error {
+	return k.h.db.RotateMCPToken(id, secrets, retired, at)
+}
+func (k mcpTokens) TouchMCPToken(id string, at int64) error { return k.h.db.TouchMCPToken(id, at) }
+func (k mcpTokens) SetMCPTokenTools(id string, tools []string) error {
+	return k.h.db.SetMCPTokenTools(id, tools)
+}
+func (k mcpTokens) DeleteMCPToken(id string) error { return k.h.db.DeleteMCPToken(id) }
+
+// envRoutes is what the environment's public address serves: RepoGo's MCP
+// server for outside apps at /mcp/repogo, a plugin's own at /mcp/<plugin>
+// (paths the gateway already passes as plugin routes), their sign-in, and
+// the plugins' own HTTP methods.
+type envRoutes struct{ h *Host }
+
+// A host that serves outside apps keeps the gateway up, so an app can sign
+// in before any token exists.
+func (e envRoutes) HasRoutes() bool {
+	return e.h.Services.MCPTokens.On() || e.h.Services.Plugins.HasRoutes()
+}
+
+func (e envRoutes) ServeHTTP(ctx context.Context, route tunnelwire.PluginRoute, req *http.Request) (*http.Response, error) {
+	tokens := e.h.Services.MCPTokens
+	var serve http.HandlerFunc
+	if tokens.On() {
+		plugin, isPlugin := tunnelwire.MCPPluginOf(req.URL.Path)
+		switch {
+		case tunnelwire.IsOAuthPath(req.URL.Path):
+			serve = tokens.ServeOAuth
+		case req.URL.Path == repogomcp.Path:
+			serve = e.h.tools.ServeExternal
+		case isPlugin:
+			serve = func(w http.ResponseWriter, r *http.Request) { e.h.tools.ServePlugin(w, r, plugin) }
+		}
+	}
+	if serve == nil {
+		if route.Plugin == "" {
+			return nil, tunnel.ErrNoRoute
+		}
+		return e.h.Services.Plugins.ServeHTTP(ctx, route, req)
+	}
+	// The tunnel takes a whole *http.Response, as the plugins answer; the
+	// recorder turns these handlers' writes into one.
+	rec := httptest.NewRecorder()
+	serve(rec, req.WithContext(ctx))
+	return rec.Result(), nil
+}
 
 // pluginHost runs a plugin's ctx.host as the host's own device; the router
 // keeps a plugin caller to the methods marked rpc.Tool or rpc.Plugins, and a
@@ -254,11 +395,21 @@ func (h *Host) openDevices() error {
 		h.pairer.SetTLSPin(h.hostTLS.Current().Pin)
 	}
 
-	h.devices.OnRevoke(func(device.ID) { h.emitter.All(devicesrpc.Changed{}) })
-	h.pairer.OnComplete(func(inviteID string) {
+	h.devices.OnRevoke(func(r device.Revoked) {
 		h.emitter.All(devicesrpc.Changed{})
-		if inviteID != "" {
-			h.emitter.All(pairingrpc.Completed{InviteID: inviteID})
+		// A host with no relay has no notifier, and nowhere to push.
+		if h.alerts != nil {
+			go h.alerts.DeviceRemoved(h.ctx, r.Device, r.By)
+		}
+	})
+	h.pairer.OnComplete(func(done device.Paired) {
+		h.emitter.All(devicesrpc.Changed{})
+		if done.InviteID != "" {
+			h.emitter.All(pairingrpc.Completed{InviteID: done.InviteID})
+		}
+		// A host with no relay has no notifier, and nowhere to push.
+		if h.alerts != nil {
+			go h.alerts.DevicePaired(h.ctx, done.Device)
 		}
 	})
 
@@ -267,7 +418,7 @@ func (h *Host) openDevices() error {
 		Path: h.state("tunnels.json"), Identity: h.devices.Identity(), Peers: h.devices,
 		Gateway: h.cfg.Gateway, Plaintext: h.cfg.GatewayPlaintext,
 		Events: h.emitter, OwnPort: h.info.Port, DevicePort: h.cfg.DevicePort,
-		Plugins: h.Services.Plugins, Log: h.log,
+		Plugins: envRoutes{h}, Log: h.log,
 	})
 	if err != nil {
 		return err
@@ -400,7 +551,8 @@ func (h *Host) openProjects() error {
 		// and so is their data, so a card can open a bucket's file in the viewer.
 		ReadOnly: []files.ReadOnlyDir{
 			{Path: h.cfg.Attachments, MaxBytes: agent.MaxUploadBytes},
-			{Path: h.state("plugins"), MaxBytes: files.MaxFileBytes},
+			// The plugins folder lists too, for a plugin's Files tab; still never written.
+			{Path: h.state("plugins"), MaxBytes: files.MaxFileBytes, List: true},
 			{Path: h.state("plugin-data"), MaxBytes: files.MaxFileBytes},
 			// Simulator screenshots and recordings, for the phone to share and cards to show.
 			{Path: h.state("tmp", "screens"), MaxBytes: files.MaxFileBytes},

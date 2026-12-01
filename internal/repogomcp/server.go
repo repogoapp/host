@@ -17,15 +17,18 @@ import (
 	"sync"
 
 	"github.com/repogoapp/host/internal/agent"
+	"github.com/repogoapp/host/internal/approvals"
 	"github.com/repogoapp/host/internal/jsonrpc"
 	"github.com/repogoapp/host/internal/mcp"
 	"github.com/repogoapp/host/internal/plugins"
 	"github.com/repogoapp/host/internal/remotehost"
 	"github.com/repogoapp/host/internal/rpc"
+	"github.com/repogoapp/host/tunnelwire"
 )
 
-// Path is where the host's loopback server mounts the handler.
-const Path = "/mcp/repogo"
+// Path is where the host's loopback server mounts the handler, and where the
+// environment's public address answers outside apps.
+const Path = tunnelwire.MCPPath
 
 // JSON-RPC's own code for a body that is not JSON; the host's catalog has no use for it.
 const codeParseError = -32700
@@ -56,7 +59,14 @@ type Config struct {
 	// HostID is this host's id, sent as the calling host, and a host argument
 	// naming it runs here.
 	HostID func() string
-	Log    *slog.Logger
+	// Tokens are what an app outside RepoGo calls ServeExternal with.
+	Tokens *Tokens
+	// Approvals asks the user, on their phones, before an outside app's call
+	// to a plugin method that asks first.
+	Approvals *approvals.Service
+	// Home is where an outside app's plugin calls run, as a cron's do.
+	Home string
+	Log  *slog.Logger
 }
 
 type Server struct {
@@ -127,6 +137,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	serveRPC(w, r, func(ctx context.Context, req rpcRequest) (any, *jsonrpc.Error) {
+		return s.handle(ctx, session, req)
+	})
+}
+
+// serveRPC reads one JSON-RPC request from r and writes handle's answer.
+func serveRPC(w http.ResponseWriter, r *http.Request, handle func(context.Context, rpcRequest) (any, *jsonrpc.Error)) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -147,7 +164,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	result, rpcErr := s.handle(r.Context(), session, req)
+	result, rpcErr := handle(r.Context(), req)
 	writeRPC(w, req.ID, result, rpcErr)
 }
 
@@ -160,20 +177,7 @@ func (s *Server) withPlugins() bool {
 func (s *Server) handle(ctx context.Context, session attached, req rpcRequest) (any, *jsonrpc.Error) {
 	switch req.Method {
 	case "initialize":
-		var p struct {
-			ProtocolVersion string `json:"protocolVersion"`
-		}
-		_ = json.Unmarshal(req.Params, &p)
-		version := protocols[0]
-		if slices.Contains(protocols, p.ProtocolVersion) {
-			version = p.ProtocolVersion
-		}
-		return map[string]any{
-			"protocolVersion": version,
-			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
-			"serverInfo":      map[string]any{"name": agent.ToolsServer, "version": "2"},
-			"instructions":    s.instructions(session.cwd),
-		}, nil
+		return initialized(req, s.instructions(session.cwd)), nil
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
@@ -189,24 +193,57 @@ func (s *Server) handle(ctx context.Context, session attached, req rpcRequest) (
 		}
 		return map[string]any{"tools": tools}, nil
 	case "tools/call":
-		var p struct {
-			Name      string          `json:"name"`
-			Arguments json.RawMessage `json:"arguments"`
+		name, args, rpcErr := toolCall(req)
+		if rpcErr != nil {
+			return nil, rpcErr
 		}
-		if err := json.Unmarshal(req.Params, &p); err != nil {
-			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "invalid params"}
-		}
-		return s.call(ctx, session, p.Name, p.Arguments), nil
+		return s.call(ctx, session, name, args), nil
 	}
 	return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "method not found: " + req.Method}
 }
 
+// toolCall reads a tools/call request: the tool's name and its arguments.
+func toolCall(req rpcRequest) (string, json.RawMessage, *jsonrpc.Error) {
+	var p struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal(req.Params, &p); err != nil {
+		return "", nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "invalid params"}
+	}
+	return p.Name, p.Arguments, nil
+}
+
+// initialized answers initialize in the client's MCP revision, or the newest.
+func initialized(req rpcRequest, instructions string) map[string]any {
+	var p struct {
+		ProtocolVersion string `json:"protocolVersion"`
+	}
+	_ = json.Unmarshal(req.Params, &p)
+	version := protocols[0]
+	if slices.Contains(protocols, p.ProtocolVersion) {
+		version = p.ProtocolVersion
+	}
+	return map[string]any{
+		"protocolVersion": version,
+		"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
+		"serverInfo":      map[string]any{"name": agent.ToolsServer, "version": "2"},
+		"instructions":    instructions,
+	}
+}
+
+// instructions is what an agent in cwd is told of its tools.
 func (s *Server) instructions(cwd string) string {
-	out := instructions
+	return s.toolInstructions(instructions, s.withMCP(cwd))
+}
+
+// toolInstructions is base and a line for each kind of tool a session gets.
+func (s *Server) toolInstructions(base string, withMCP bool) string {
+	out := base
 	if s.withPlugins() {
 		out += pluginsInstructions
 	}
-	if s.withMCP(cwd) {
+	if withMCP {
 		out += mcpToolsInstructions
 	}
 	if s.router() != nil {
@@ -298,6 +335,9 @@ type tool struct {
 // annotations are MCP's hints about a tool; a client may skip asking before a read.
 type annotations struct {
 	ReadOnlyHint bool `json:"readOnlyHint,omitempty"`
+	// DestructiveHint is set only on a tool that isn't read-only: MCP reads
+	// it unset as true.
+	DestructiveHint *bool `json:"destructiveHint,omitempty"`
 }
 
 // toolResult is MCP's CallToolResult.

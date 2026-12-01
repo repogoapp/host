@@ -801,6 +801,91 @@
     }
   },
   {
+    "name": "schedules_save",
+    "method": "schedules.save",
+    "description": "Create a scheduled prompt, or replace one by its id (blank id creates). It starts a new chat with prompt in the project at path, with agent (as agents_list names it) and config, at minute past the hour (hourly), at hour:minute (daily), or on weekday (1 = Sunday … 7) at hour:minute (weekly), in timezone (IANA, such as America/New_York). Send every field: weekday 1 to 7 even when unused, enabled true to run it. Saved by an agent, its permissions are no broader than the calling chat's.",
+    "read_only": false,
+    "mcp": true,
+    "not_from_child": true,
+    "not_remote": true,
+    "input_schema": {
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "config": {
+          "properties": {
+            "context_window": {
+              "type": "string"
+            },
+            "fast_mode": {
+              "type": "boolean"
+            },
+            "mode": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "permission_mode": {
+              "type": "string"
+            },
+            "reasoning_level": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "frequency": {
+          "type": "string"
+        },
+        "hour": {
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "minute": {
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "weekday": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "schedules_delete",
+    "method": "schedules.delete",
+    "description": "Delete a scheduled prompt by its id; a run it already started goes on as a chat.",
+    "read_only": false,
+    "mcp": true,
+    "input_schema": {
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "screens_list",
     "method": "screens.list",
     "description": "This environment's iOS simulators and Android emulators, and its display: each id, name, platform, OS, form and whether it's booted. Booted ones take the other screens_ tools.",

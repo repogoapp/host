@@ -87,6 +87,9 @@ func TestTheRouterAllowsEachCallerWhatItsMethodDeclares(t *testing.T) {
 		{"child", rpc.Caller{Scope: rpc.ScopeLocal, Agent: &rpc.AgentCaller{ChatID: "c1", Child: true}}},
 		{"remote", rpc.Caller{Scope: rpc.ScopeLocal, Agent: &rpc.AgentCaller{ChatID: "c1", HostID: "H2"}}},
 		{"plugin", rpc.Caller{Scope: rpc.ScopeLocal, Plugin: "p"}},
+		{"token", rpc.Caller{Scope: rpc.ScopeToken, Agent: &rpc.AgentCaller{PermissionMode: "approval-required"}}},
+		// A token caller the host forgot to make agent-shaped reaches nothing.
+		{"bare-token", rpc.Caller{Scope: rpc.ScopeToken}},
 	}
 	// Allowed, in the callers' order above.
 	want := map[string]string{
@@ -95,9 +98,9 @@ func TestTheRouterAllowsEachCallerWhatItsMethodDeclares(t *testing.T) {
 		"t.paired":   "phone",
 		"t.plugins":  "phone cli plugin",
 		"t.card":     "phone cli plugin",
-		"t.mcp":      "phone cli agent child remote plugin",
-		"t.nochild":  "phone cli agent remote plugin",
-		"t.noremote": "phone cli agent child plugin",
+		"t.mcp":      "phone cli agent child remote plugin token",
+		"t.nochild":  "phone cli agent remote plugin token",
+		"t.noremote": "phone cli agent child plugin token",
 	}
 	for method, allowed := range want {
 		got := ""

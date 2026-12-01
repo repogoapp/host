@@ -19,7 +19,7 @@ func TestPinnedParentSurvivesPathReplacement(t *testing.T) {
 		}
 	}
 	s := New(Config{Roots: StaticRoots{base}})
-	p, err := s.filePath(filepath.Join(parent, "file"), Scope{}, false)
+	p, err := s.filePath(filepath.Join(parent, "file"), Scope{}, accessRead)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestPinnedReadRefusesReplacedLeaf(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := New(Config{Roots: StaticRoots{base}})
-	p, err := s.filePath(path, Scope{}, false)
+	p, err := s.filePath(path, Scope{}, accessRead)
 	if err != nil {
 		t.Fatal(err)
 	}

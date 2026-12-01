@@ -318,3 +318,94 @@ func TestTurnEndText(t *testing.T) {
 		}
 	}
 }
+
+// A connected app and a new device tell every phone but the one that did it,
+// with a tap that opens the right screen.
+func TestAccessAlertsSkipWhoDidIt(t *testing.T) {
+	store, _ := storeWithPhones(t)
+	second, _ := device.Generate()
+	if err := store.Add(device.Peer{ID: second.ID, Public: second.Public, Label: "Pixel"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RegisterPush(second.ID, "", second.GrantPush(store.Identity().ID, device.PushTarget{Service: device.PushAPNs, Token: "ef01", Environment: "sandbox"})); err != nil {
+		t.Fatal(err)
+	}
+	keyed(t, store, second.ID)
+	sender := &pushtest.Sender{}
+	n := New(store, sender, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	n.AppConnected(context.Background(), AppConnected{App: "Claude", Tools: "all tools", By: second.ID})
+	joined, _ := store.Peer(second.ID)
+	n.DevicePaired(context.Background(), joined)
+
+	if len(sender.Calls) != 2 || sender.Calls[0].Token != "abcd" || sender.Calls[1].Token != "abcd" {
+		t.Fatalf("pushed %+v", sender.Calls)
+	}
+	connected := opened(t, store, sender.Calls[0].Payload)
+	if connected.Title != "Claude connected" || !strings.Contains(connected.Body, "Allowed from Pixel") ||
+		connected.Fields["kind"] != "app_connected" {
+		t.Errorf("connected %+v", connected)
+	}
+	paired := opened(t, store, sender.Calls[1].Payload)
+	if paired.Title != "New device paired" || !strings.HasPrefix(paired.Body, "Pixel can now reach") ||
+		paired.Fields["kind"] != "device_paired" {
+		t.Errorf("paired %+v", paired)
+	}
+}
+
+// A removed device tells every phone but the one that removed it, and the
+// removed device itself, on the push target it had.
+func TestDeviceRemovedTellsTheOthersAndItself(t *testing.T) {
+	store, remover := storeWithPhones(t)
+	lost, _ := device.Generate()
+	if err := store.Add(device.Peer{ID: lost.ID, Public: lost.Public, Label: "Old iPad"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RegisterPush(lost.ID, "", lost.GrantPush(store.Identity().ID, device.PushTarget{Service: device.PushAPNs, Token: "9999", Environment: "sandbox"})); err != nil {
+		t.Fatal(err)
+	}
+	keyed(t, store, lost.ID)
+	removed, _ := store.Peer(lost.ID)
+	if err := store.Revoke(remover, lost.ID); err != nil {
+		t.Fatal(err)
+	}
+	sender := &pushtest.Sender{}
+	n := New(store, sender, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	n.DeviceRemoved(context.Background(), removed, "")
+	if len(sender.Calls) != 2 || sender.Calls[0].Token != "abcd" || sender.Calls[1].Token != "9999" {
+		t.Fatalf("pushed %+v", sender.Calls)
+	}
+	if told := opened(t, store, sender.Calls[0].Payload); told.Title != "Device removed" || told.Fields["kind"] != "device_removed" ||
+		!strings.HasPrefix(told.Body, "Old iPad can no longer") {
+		t.Errorf("the others got %+v", told)
+	}
+
+	sender.Calls = nil
+	n.DeviceRemoved(context.Background(), removed, remover)
+	if len(sender.Calls) != 1 || sender.Calls[0].Token != "9999" {
+		t.Fatalf("with the remover skipped, pushed %+v", sender.Calls)
+	}
+}
+
+// A plugin key made from the machine tells every phone; revoked from a phone,
+// every other one.
+func TestPluginKeyTellsTheOthers(t *testing.T) {
+	store, first := storeWithPhones(t)
+	sender := &pushtest.Sender{}
+	n := New(store, sender, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	n.PluginKey(context.Background(), "lab", true, "")
+	if len(sender.Calls) != 1 {
+		t.Fatalf("made from the machine pushed %+v", sender.Calls)
+	}
+	if made := opened(t, store, sender.Calls[0].Payload); made.Title != "New key for the lab plugin" ||
+		made.Fields["kind"] != "plugin_key" || made.Fields["plugin"] != "lab" {
+		t.Errorf("made %+v", made)
+	}
+	sender.Calls = nil
+	n.PluginKey(context.Background(), "lab", false, first)
+	if len(sender.Calls) != 0 {
+		t.Fatalf("the phone that revoked it was told: %+v", sender.Calls)
+	}
+}

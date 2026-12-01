@@ -25,7 +25,7 @@ type Store struct {
 	mu       sync.RWMutex
 	identity *Identity
 	peers    map[ID]Peer
-	revoked  []func(ID)
+	revoked  []func(Revoked)
 }
 
 type fileFormat struct {
@@ -126,9 +126,16 @@ func (s *Store) Add(p Peer) error {
 	return s.commit(func() { s.peers[p.ID] = p })
 }
 
+// Revoked is a device just removed, as it was (its label and push targets,
+// for its own last alert), and the device that removed it: empty for the CLI.
+type Revoked struct {
+	Device Peer
+	By     ID
+}
+
 // OnRevoke adds fn to what runs once a device is revoked, outside the lock, so
 // each transport can end the sessions that device still holds.
-func (s *Store) OnRevoke(fn func(ID)) {
+func (s *Store) OnRevoke(fn func(Revoked)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.revoked = append(s.revoked, fn)
@@ -138,30 +145,32 @@ func (s *Store) OnRevoke(fn func(ID)) {
 // refused as unknown. caller is the device asking, which removes itself by
 // forgetting the host instead.
 func (s *Store) Revoke(caller, id ID) error {
-	listeners, err := s.revoke(caller, id)
+	removed, listeners, err := s.revoke(caller, id)
 	for _, fn := range listeners {
-		fn(id)
+		fn(Revoked{Device: removed, By: caller})
 	}
 	return err
 }
 
-// revoke returns the listeners to tell once the lock is released.
-func (s *Store) revoke(caller, id ID) ([]func(ID), error) {
+// revoke returns the device removed and the listeners to tell once the lock
+// is released.
+func (s *Store) revoke(caller, id ID) (Peer, []func(Revoked), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch id {
 	case caller:
-		return nil, ErrRevokeSelf
+		return Peer{}, nil, ErrRevokeSelf
 	case s.identity.ID:
-		return nil, ErrRevokeHost
+		return Peer{}, nil, ErrRevokeHost
 	}
-	if _, ok := s.peers[id]; !ok {
-		return nil, ErrUnknownDevice
+	removed, ok := s.peers[id]
+	if !ok {
+		return Peer{}, nil, ErrUnknownDevice
 	}
 	if err := s.commit(func() { delete(s.peers, id) }); err != nil {
-		return nil, err
+		return Peer{}, nil, err
 	}
-	return slices.Clone(s.revoked), nil
+	return removed, slices.Clone(s.revoked), nil
 }
 
 // The RegisterPush kinds: the alert token is the empty kind.

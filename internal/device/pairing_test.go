@@ -185,7 +185,11 @@ func TestInviteCarriesTheHostLabel(t *testing.T) {
 func TestCompleteReportsInviteID(t *testing.T) {
 	p, _ := openPairer(t)
 	var heard []string
-	p.OnComplete(func(id string) { heard = append(heard, id) })
+	var labels []string
+	p.OnComplete(func(done Paired) {
+		heard = append(heard, done.InviteID)
+		labels = append(labels, done.Device.Label)
+	})
 
 	tagged, err := p.Begin("addr", "sheet-1")
 	if err != nil {
@@ -204,6 +208,9 @@ func TestCompleteReportsInviteID(t *testing.T) {
 	}
 	if len(heard) != 2 || heard[0] != "sheet-1" || heard[1] != "" {
 		t.Fatalf("heard %q, want [sheet-1 \"\"]", heard)
+	}
+	if labels[0] != "iPad" || labels[1] != "iPhone" {
+		t.Fatalf("heard devices %q, want [iPad iPhone]", labels)
 	}
 }
 

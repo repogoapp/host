@@ -1,0 +1,11 @@
+{
+  "sign_ins": [
+    {
+      "id": "id",
+      "client": "client",
+      "redirect_host": "redirect_host",
+      "plugin": "plugin",
+      "created_at": 1
+    }
+  ]
+}

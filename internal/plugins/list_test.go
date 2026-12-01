@@ -191,7 +191,7 @@ func TestDeviceListingAndDetail(t *testing.T) {
 		t.Fatalf("screens: %s", got)
 	}
 
-	made, err := s.CreateKey(t.Context(), "hello")
+	made, err := s.CreateKey(t.Context(), "hello", "")
 	if err != nil {
 		t.Fatal(err)
 	}

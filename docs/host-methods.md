@@ -109,6 +109,29 @@ Result:
 
 - `agents` [object{AgentChoice}]
 
+## `approvals.list`
+
+Params:
+
+- none
+
+Result:
+
+- `approvals` [object{Approval}]
+
+## `approvals.answer`
+
+Paired devices only: refused at the machine.
+
+Params:
+
+- `id` string
+- `allow` bool
+
+Result:
+
+- `decision` string
+
 ## `browser.pending`
 
 Params:
@@ -1302,6 +1325,123 @@ Result:
 - `result` json (omitted when empty) (nullable)
 - `error` object{Failure} (omitted when empty) (nullable)
 
+## `mcp.tokens`
+
+Paired devices only: refused at the machine.
+
+Params:
+
+- none
+
+Result:
+
+- `tokens` [object{Token}]
+- `url` string
+
+## `mcp.delete_token`
+
+Paired devices only: refused at the machine.
+
+Params:
+
+- `id` string
+
+Result:
+
+- `ok` bool
+
+## `mcp.sign_ins`
+
+Paired devices only: refused at the machine.
+
+Params:
+
+- none
+
+Result:
+
+- `sign_ins` [object{SignIn}]
+
+## `mcp.approve_sign_in`
+
+Paired devices only: refused at the machine.
+
+Params:
+
+- `id` string
+- `permission_mode` string (omitted when empty)
+- `all` bool
+- `tools` [string] (omitted when empty) (nullable)
+
+Result:
+
+- `code` string
+
+## `mcp.deny_sign_in`
+
+Paired devices only: refused at the machine.
+
+Params:
+
+- `id` string
+
+Result:
+
+- `ok` bool
+
+## `mcp.sign_in_tools`
+
+Paired devices only: refused at the machine.
+
+Params:
+
+- `id` string
+
+Result:
+
+- `all` bool
+- `tools` [object{TokenTool}]
+
+## `mcp.sign_in_status`
+
+Paired devices only: refused at the machine.
+
+Params:
+
+- `id` string
+
+Result:
+
+- `status` string
+
+## `mcp.token_tools`
+
+Paired devices only: refused at the machine.
+
+Params:
+
+- `id` string
+
+Result:
+
+- `all` bool
+- `tools` [object{TokenTool}]
+
+## `mcp.set_token_tools`
+
+Paired devices only: refused at the machine.
+
+Params:
+
+- `id` string
+- `all` bool
+- `tools` [string] (omitted when empty) (nullable)
+
+Result:
+
+- `all` bool
+- `tools` [object{TokenTool}]
+
 ## `pair.begin`
 
 Local only: refused to a paired device.
@@ -1384,8 +1524,6 @@ Result:
 
 ## `plugins.list`
 
-Paired devices only: refused at the machine.
-
 Params:
 
 - `project` string: The project's folder, which decides the pages that match and the plugins' ctx.root; empty is the environment alone
@@ -1397,6 +1535,8 @@ Result:
 - `error` string (omitted when empty)
 
 ## `plugins.get`
+
+Paired devices only: refused at the machine.
 
 Params:
 
@@ -1410,6 +1550,7 @@ Result:
 - `icon` object{Icon} (omitted when empty) (nullable)
 - `path` string
 - `errors` int (omitted when empty)
+- `load_error` string (omitted when empty)
 - `description` string (omitted when empty)
 - `methods` [object{DetailMethod}] (nullable)
 - `storage` json (omitted when empty) (nullable)
@@ -1417,6 +1558,8 @@ Result:
 - `screens` [object{Screen}] (omitted when empty) (nullable)
 - `pages` [object{Page}] (omitted when empty) (nullable)
 - `crons` [object{Cron}] (omitted when empty) (nullable)
+- `mcp` bool (omitted when empty)
+- `mcp_url` string (omitted when empty)
 
 ## `plugins.logs`
 
@@ -1460,6 +1603,25 @@ Result:
 
 - `methods` [object{ServedMethod}] (nullable)
 
+## `plugins.create`
+
+Tool (write): Start a new environment plugin from RepoGo's starter: ~/.repogo/plugins/<name>/app.ts with one read, <name>.test.ts, and unless no_page, pages/index.ui showing that read, linked from plugin.ui (the Plugins tab). Use it instead of writing those by hand, then edit app.ts. It refuses a name that's taken and writes nothing then. Not in plan mode.
+
+Params:
+
+- `name` string: Its folder and id: lowercase letters, digits and hyphens, starting with a letter
+- `title` string (omitted when empty): The name devices show; the name in words when left out
+- `no_page` bool (omitted when empty): No page and no Plugins tab entry, for a plugin only agents call
+
+Result:
+
+- `dir` string: The plugin's folder
+- `files` [string] (nullable): Every file written
+- `page` string (omitted when empty): Its page, as a page: action opens it; linked from plugin.ui
+- `tab_made` bool (omitted when empty)
+- `sdk_installed` bool
+- `next` string: What to do now
+
 ## `plugins.call`
 
 Params:
@@ -1472,7 +1634,6 @@ Params:
 - `uploads` [string] (omitted when empty) (nullable)
 
 Result:
-- `load_error` string (omitted when empty)
 
 - `result` json (omitted when empty) (nullable)
 - `error` object{Failure} (omitted when empty) (nullable)
@@ -1522,25 +1683,6 @@ Result:
 Params:
 
 - `plugin` string
-
-## `plugins.create`
-
-Tool (write): Start a new environment plugin from RepoGo's starter: ~/.repogo/plugins/<name>/app.ts with one read, <name>.test.ts, and unless no_page, pages/index.ui showing that read, linked from plugin.ui (the Plugins tab). Use it instead of writing those by hand, then edit app.ts. It refuses a name that's taken and writes nothing then. Not in plan mode.
-
-Params:
-
-- `name` string: Its folder and id: lowercase letters, digits and hyphens, starting with a letter
-- `title` string (omitted when empty): The name devices show; the name in words when left out
-- `no_page` bool (omitted when empty): No page and no Plugins tab entry, for a plugin only agents call
-
-Result:
-
-- `dir` string: The plugin's folder
-- `files` [string] (nullable): Every file written
-- `page` string (omitted when empty): Its page, as a page: action opens it; linked from plugin.ui
-- `tab_made` bool (omitted when empty)
-- `sdk_installed` bool
-- `next` string: What to do now
 
 Result:
 
@@ -1798,6 +1940,8 @@ Result:
 
 ## `schedules.save`
 
+Tool (write): Create a scheduled prompt, or replace one by its id (blank id creates). It starts a new chat with prompt in the project at path, with agent (as agents_list names it) and config, at minute past the hour (hourly), at hour:minute (daily), or on weekday (1 = Sunday … 7) at hour:minute (weekly), in timezone (IANA, such as America/New_York). Send every field: weekday 1 to 7 even when unused, enabled true to run it. Saved by an agent, its permissions are no broader than the calling chat's.
+
 Params:
 
 - `id` string
@@ -1831,6 +1975,8 @@ Result:
 - `next_run_at` int
 
 ## `schedules.delete`
+
+Tool (write): Delete a scheduled prompt by its id; a run it already started goes on as a chat.
 
 Params:
 

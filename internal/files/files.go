@@ -141,9 +141,11 @@ type Config struct {
 }
 
 // ReadOnlyDir is a directory a phone may see but not change, with its own read limit.
+// List lets it list and search the folders too, as the plugins' Files tab does.
 type ReadOnlyDir struct {
 	Path     string
 	MaxBytes int64
+	List     bool
 }
 
 type Service struct {
@@ -299,7 +301,7 @@ func (s *Service) ReadRange(path string, scope Scope, offset, length int64) (Fil
 // openRegular opens path for reading, refusing a folder or anything but a
 // regular file. The caller closes both the file and p.root.
 func (s *Service) openRegular(path string, scope Scope) (rootedPath, *os.File, os.FileInfo, error) {
-	p, err := s.filePath(path, scope, false)
+	p, err := s.filePath(path, scope, accessRead)
 	if err != nil {
 		return rootedPath{}, nil, nil, err
 	}
@@ -345,7 +347,7 @@ func (s *Service) write(path string, content []byte, opts WriteOptions) (File, e
 	if opts.Scope.narrows() && len(content) > MaxFileBytes {
 		return File{}, fmt.Errorf("%w: %d bytes", ErrTooLarge, len(content))
 	}
-	p, err := s.filePath(path, opts.Scope, true)
+	p, err := s.filePath(path, opts.Scope, accessWrite)
 	if err != nil {
 		return File{}, err
 	}
@@ -452,6 +454,40 @@ func resolveIn(roots []string, path string, allowMissing bool) (string, string, 
 	return "", "", fmt.Errorf("%w: %s", ErrOutsideRoots, path)
 }
 
+// readOnlyDir finds the ReadOnly directory holding path, already resolved;
+// list asks for one that may be listed.
+func (s *Service) readOnlyDir(resolved string, list bool) (ReadOnlyDir, string, bool) {
+	for _, dir := range s.cfg.ReadOnly {
+		if dir.Path == "" || (list && !dir.List) {
+			continue
+		}
+		if base := resolveDeepest(filepath.Clean(dir.Path)); Within(base, resolved) {
+			return dir, base, true
+		}
+	}
+	return ReadOnlyDir{}, "", false
+}
+
+// containList is where a folder may be listed: a project, or a ReadOnly
+// directory marked List. Never home at large, as homeFile is one file.
+func (s *Service) containList(path string) (string, string, error) {
+	path = s.expand(path)
+	if clean := filepath.Clean(path); path != "" && filepath.IsAbs(clean) {
+		resolved := resolveDeepest(clean)
+		if _, base, ok := s.readOnlyDir(resolved, true); ok {
+			if _, err := os.Lstat(resolved); err != nil {
+				return "", "", fmt.Errorf("%w: %s", ErrNotFound, path)
+			}
+			return resolved, base, nil
+		}
+	}
+	roots, err := s.resolvedRoots()
+	if err != nil {
+		return "", "", err
+	}
+	return resolveIn(roots, path, true)
+}
+
 // containRead is contain widened by the ReadOnly directories, checked first so
 // a host with no projects still shows what it was sent, and then by one file
 // under home (homeFile). Symlinks resolve before
@@ -460,15 +496,12 @@ func (s *Service) containRead(path string) (string, string, int64, error) {
 	path = s.expand(path)
 	if clean := filepath.Clean(path); path != "" && filepath.IsAbs(clean) {
 		resolved := resolveDeepest(clean)
-		for _, dir := range s.cfg.ReadOnly {
-			if dir.Path == "" || !Within(resolveDeepest(filepath.Clean(dir.Path)), resolved) {
-				continue
-			}
+		if dir, base, ok := s.readOnlyDir(resolved, false); ok {
 			// Missing under the directory is not found, whether or not the directory is.
 			if _, err := os.Lstat(resolved); err != nil {
 				return "", "", 0, fmt.Errorf("%w: %s", ErrNotFound, path)
 			}
-			return resolved, resolveDeepest(filepath.Clean(dir.Path)), dir.MaxBytes, nil
+			return resolved, base, dir.MaxBytes, nil
 		}
 	}
 	roots, err := s.resolvedRoots()

@@ -13,7 +13,7 @@ type rootedPath struct {
 }
 
 func (s *Service) directory(path string, scope Scope) (*os.Root, string, error) {
-	p, err := s.filePath(path, scope, true)
+	p, err := s.filePath(path, scope, accessList)
 	if err != nil {
 		return nil, "", err
 	}
@@ -26,19 +26,31 @@ func (s *Service) directory(path string, scope Scope) (*os.Root, string, error) 
 	return root, p.full, wrap(err)
 }
 
+// access is what a path is checked for: reading one file, writing, or listing a folder.
+type access int
+
+const (
+	accessRead access = iota
+	accessWrite
+	accessList
+)
+
 // filePath pins the checked parent so later path replacements cannot redirect I/O.
-func (s *Service) filePath(path string, scope Scope, write bool) (rootedPath, error) {
+func (s *Service) filePath(path string, scope Scope, mode access) (rootedPath, error) {
 	var full, base string
 	var limit int64
 	var err error
-	if write {
+	switch mode {
+	case accessRead:
+		full, base, limit, err = s.containRead(path)
+	case accessList:
+		full, base, err = s.containList(path)
+	default:
 		roots, rootsErr := s.resolvedRoots()
 		if rootsErr != nil {
 			return rootedPath{}, rootsErr
 		}
 		full, base, err = resolveIn(roots, path, true)
-	} else {
-		full, base, limit, err = s.containRead(path)
 	}
 	if err != nil {
 		return rootedPath{}, err

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/repogoapp/host/internal/agent"
+	"github.com/repogoapp/host/internal/approvals"
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/jsonrpc"
 	"github.com/repogoapp/host/internal/power"
@@ -106,6 +107,141 @@ func (n *Notifier) BrowserRequest(ctx context.Context, to device.ID, requestID s
 			n.pushPeer(ctx, peer, m)
 		}
 	}
+}
+
+// Approval asks every paired phone a question the host waits on: "Claude
+// asks: Ring Ada?". A tap opens the app, whose sheet answers it; the alert
+// itself never does, since only the sheet shows the full detail.
+func (n *Notifier) Approval(ctx context.Context, a approvals.Approval) {
+	n.push(ctx, note{
+		title: a.Asker + " asks", body: a.Title, collapse: "approval:" + a.ID,
+		fields: map[string]string{"host_id": n.hostID(), "kind": "approval", "approval_id": a.ID},
+		// So the phone has the question before the user opens it.
+		wake: true,
+	})
+}
+
+// DevicePaired tells every other paired phone that joined can now reach this
+// environment, so a pairing the user didn't make stands out. A tap opens the
+// environment's settings, where Paired Devices removes it. The new device has
+// no push set up yet, and is skipped anyway.
+func (n *Notifier) DevicePaired(ctx context.Context, joined device.Peer) {
+	n.pushOthers(ctx, joined.ID, note{
+		title:    "New device paired",
+		body:     cmp.Or(joined.Label, "A device") + " can now reach this environment. If you didn't pair it, remove it in Paired Devices.",
+		collapse: "paired:" + string(joined.ID),
+		fields:   map[string]string{"host_id": n.hostID(), "kind": "device_paired"},
+	})
+}
+
+// DeviceRemoved tells every phone but the one that removed it that removed
+// can no longer reach this environment, so a removal the user didn't make
+// stands out; a tap opens the environment's settings. The removed device hears
+// too, on the push target it had, since its next connection is refused.
+func (n *Notifier) DeviceRemoved(ctx context.Context, removed device.Peer, by device.ID) {
+	name := cmp.Or(removed.Label, "A device")
+	n.pushOthers(ctx, by, note{
+		title:    "Device removed",
+		body:     name + " can no longer reach this environment. If you didn't remove it, check Paired Devices.",
+		collapse: "removed:" + string(removed.ID),
+		fields:   map[string]string{"host_id": n.hostID(), "kind": "device_removed"},
+	})
+	n.pushPeer(ctx, removed, note{
+		title:    "Removed from this environment",
+		body:     "This device can no longer reach it. Pair it again to use it here.",
+		collapse: "removed:" + string(removed.ID),
+		fields:   map[string]string{"host_id": n.hostID()},
+	})
+}
+
+// AppRevoked tells every phone but the one that revoked it that an app outside
+// RepoGo was signed out; a tap opens the environment's Connected Apps.
+func (n *Notifier) AppRevoked(ctx context.Context, app string, by device.ID) {
+	n.pushOthers(ctx, by, note{
+		title:    app + " disconnected",
+		body:     app + " can no longer reach this environment. If you didn't revoke it, check Connected Apps.",
+		collapse: "connected:" + app,
+		fields:   map[string]string{"host_id": n.hostID(), "kind": "app_disconnected"},
+	})
+}
+
+// AppTokenCopied tells every phone that an app's refresh token was used
+// twice, which can mean it was copied: the host signed the app out, both the
+// copy and the app itself. A tap opens Connected Apps, where it signs in again.
+func (n *Notifier) AppTokenCopied(ctx context.Context, app string) {
+	n.push(ctx, note{
+		title:    app + " was signed out",
+		body:     "Its sign-in was used twice, which can mean it was copied. Sign it in again if it's yours.",
+		collapse: "connected:" + app,
+		fields:   map[string]string{"host_id": n.hostID(), "kind": "app_disconnected"},
+	})
+}
+
+// PluginKey tells every phone but the one that did it that a plugin's key was
+// made (or replaced) or deleted. A key lets anyone holding it call the
+// plugin's HTTP methods from the internet, so one the user didn't make should
+// stand out; one made from the machine (`repogo keys`) tells every phone.
+func (n *Notifier) PluginKey(ctx context.Context, plugin string, made bool, by device.ID) {
+	m := note{
+		title:    "New key for the " + plugin + " plugin",
+		body:     "Anyone with it can call the plugin's HTTP methods. If you didn't make it, revoke it on the plugin's page.",
+		collapse: "plugin-key:" + plugin,
+		fields:   map[string]string{"host_id": n.hostID(), "kind": "plugin_key", "plugin": plugin},
+	}
+	if !made {
+		m.title = "The " + plugin + " plugin's key was revoked"
+		m.body = "Its HTTP methods that take a key stop answering calls."
+	}
+	n.pushOthers(ctx, by, m)
+}
+
+// SignInAsked is an app outside RepoGo asking to sign in: its name, where its
+// sign-in page answers (claude.ai), and the sign-in's id, which a tap opens.
+type SignInAsked struct {
+	App, RedirectHost, ID string
+}
+
+// SignInAsking tells every phone that an app is asking to sign in, since its
+// page may be on a computer, whose Open RepoGo link reaches no phone. A tap
+// opens the Allow sheet for that sign-in; it says to allow only one the user
+// started, since anyone with the address can start one.
+func (n *Notifier) SignInAsking(ctx context.Context, s SignInAsked) {
+	n.push(ctx, note{
+		title:    s.App + " wants to connect",
+		body:     s.RedirectHost + ". Allow it only if you just started this sign-in.",
+		collapse: "sign-in:" + s.ID,
+		fields:   map[string]string{"host_id": n.hostID(), "kind": "mcp_sign_in", "request_id": s.ID},
+	})
+}
+
+// AppConnected is an app outside RepoGo let in to the environment's MCP
+// server: its name, the one plugin it reaches ("" for the environment), what
+// it may call, and the phone that tapped Allow.
+type AppConnected struct {
+	App, Plugin string
+	// Tools is what it may call, as said: "all tools", "3 tools".
+	Tools string
+	By    device.ID
+}
+
+// AppConnected tells every phone but the one that allowed it that an app
+// got in, so a sign-in the user didn't make stands out. A tap opens the
+// environment's Connected Apps, where it's revoked.
+func (n *Notifier) AppConnected(ctx context.Context, c AppConnected) {
+	reach := c.Tools
+	if c.Plugin != "" {
+		reach = c.Plugin + " plugin, " + c.Tools
+	}
+	from := ""
+	if peer, err := n.store.Peer(c.By); err == nil && peer.Label != "" {
+		from = "Allowed from " + peer.Label + " · "
+	}
+	n.pushOthers(ctx, c.By, note{
+		title:    c.App + " connected",
+		body:     from + reach + ". If this wasn't you, revoke it in Connected Apps.",
+		collapse: "connected:" + c.App,
+		fields:   map[string]string{"host_id": n.hostID(), "kind": "app_connected"},
+	})
 }
 
 // PluginNotice is a plugin's alert: `plugins.Notice` as this package takes it.
@@ -215,8 +351,16 @@ func (m note) fcm(at int64) []byte {
 
 // push sends one alert to every paired phone with a token.
 func (n *Notifier) push(ctx context.Context, m note) {
+	n.pushOthers(ctx, "", m)
+}
+
+// pushOthers sends one alert to every paired phone with a token but except,
+// the phone that did what it's about, which already knows.
+func (n *Notifier) pushOthers(ctx context.Context, except device.ID, m note) {
 	for _, peer := range n.store.Peers() {
-		n.pushPeer(ctx, peer, m)
+		if except == "" || peer.ID != except {
+			n.pushPeer(ctx, peer, m)
+		}
 	}
 }
 

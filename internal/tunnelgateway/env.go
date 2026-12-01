@@ -20,7 +20,7 @@ func (s *Server) serveEnv(w http.ResponseWriter, r *http.Request, label string) 
 		writeError(w, r, http.StatusNotFound, "Not found", "Nothing is served at this address.")
 		return
 	}
-	if _, ok := tunnelwire.ParsePluginPath(r.URL.Path); !ok {
+	if _, ok := tunnelwire.ParsePluginPath(r.URL.Path); !ok && !tunnelwire.IsOAuthPath(r.URL.Path) {
 		writeError(w, r, http.StatusNotFound, "Not found", "Nothing is served at this address.")
 		return
 	}

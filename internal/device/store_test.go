@@ -67,13 +67,14 @@ func TestRevocationSurvivesRestart(t *testing.T) {
 	if err := first.RegisterPush(id, "", phone.GrantPush(first.Identity().ID, PushTarget{Service: PushAPNs, Token: "ab", Environment: "sandbox"})); err != nil {
 		t.Fatalf("register push: %v", err)
 	}
-	var told []ID
-	first.OnRevoke(func(id ID) { told = append(told, id) })
+	var told []Revoked
+	first.OnRevoke(func(r Revoked) { told = append(told, r) })
 	if err := first.Revoke("", id); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
-	if len(told) != 1 || told[0] != id {
-		t.Errorf("revoke listeners heard %v, want [%s]", told, id)
+	// As it was, push target and all, for its own last alert.
+	if len(told) != 1 || told[0].Device.ID != id || told[0].Device.Label != "Old phone" || told[0].Device.Push == nil {
+		t.Errorf("revoke listeners heard %+v, want %s as it was", told, id)
 	}
 
 	second, err := Open(path)

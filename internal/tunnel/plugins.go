@@ -48,8 +48,9 @@ func (l *link) servePlugin(ctx context.Context, req *tunnelwire.PluginRequest) {
 		return
 	}
 	pathOnly, _, _ := strings.Cut(path, "?")
+	// An OAuth path goes on with no plugin named, for the MCP server's sign-in.
 	route, ok := tunnelwire.ParsePluginPath(pathOnly)
-	if !ok {
+	if !ok && !tunnelwire.IsOAuthPath(pathOnly) {
 		notFound()
 		return
 	}

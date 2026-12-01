@@ -169,7 +169,7 @@ func TestKeyOpensOnlyItsPlugin(t *testing.T) {
 	if !errors.Is(keyed(""), tunnel.ErrNoRoute) {
 		t.Fatal("keyed answered with no key made")
 	}
-	made, err := s.CreateKey(t.Context(), "hello")
+	made, err := s.CreateKey(t.Context(), "hello", "")
 	if err != nil || !strings.HasPrefix(made.Key, "rgk_") || made.CreatedAt == 0 {
 		t.Fatalf("CreateKey: %+v %v", made, err)
 	}
@@ -181,14 +181,14 @@ func TestKeyOpensOnlyItsPlugin(t *testing.T) {
 			t.Errorf("%s: answered", name)
 		}
 	}
-	if _, err := s.CreateKey(t.Context(), "notes"); !errors.Is(err, ErrNoKeyedPlugin) {
+	if _, err := s.CreateKey(t.Context(), "notes", ""); !errors.Is(err, ErrNoKeyedPlugin) {
 		t.Fatalf("a plugin with no keyed method got a key: %v", err)
 	}
-	again, _ := s.CreateKey(t.Context(), "hello")
+	again, _ := s.CreateKey(t.Context(), "hello", "")
 	if !errors.Is(keyed(made.Key), tunnel.ErrNoRoute) || keyed(again.Key) != nil {
 		t.Fatal("a replaced key still answers, or the new one doesn't")
 	}
-	if err := s.DeleteKey("hello"); err != nil || !errors.Is(keyed(again.Key), tunnel.ErrNoRoute) {
+	if err := s.DeleteKey("hello", ""); err != nil || !errors.Is(keyed(again.Key), tunnel.ErrNoRoute) {
 		t.Fatalf("a deleted key still answers: %v", err)
 	}
 }

@@ -99,6 +99,14 @@ export type PluginDefinition = {
   /** One line, shown to the agent in the index of plugins, and under its name on a device. */
   description?: string;
   /**
+   * Serves the plugin as an MCP server of its own, for apps outside RepoGo
+   * (Claude, Cursor) at `/mcp/<name>` on the environment's address: each
+   * method a tool, each app let in by a sign-in the phone approves, reaching
+   * this plugin only. `instructions` tells the app what the plugin is for.
+   * Development hosts only.
+   */
+  mcp?: boolean | { instructions?: string };
+  /**
    * Where the plugin's data lives: `<namespace>/` in the data dir, holding `data.db`
    * and its buckets' and streams' files. Plugins naming the same namespace share its
    * data. Required once the plugin keeps data; by convention a project's own is

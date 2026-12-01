@@ -140,6 +140,37 @@ CREATE TABLE IF NOT EXISTS plugin_keys (
   created_at INTEGER NOT NULL   -- ms; when it was made or last replaced
 ) WITHOUT ROWID;
 
+-- Each app outside RepoGo signed in to the environment's MCP server, by a
+-- sign-in the phone approved. Only its tokens' hashes are kept; the app
+-- holds the tokens. One writer: mcptokens.go.
+CREATE TABLE IF NOT EXISTS mcp_tokens (
+  id              TEXT    PRIMARY KEY,
+  name            TEXT    NOT NULL,  -- the app's own, such as "Claude"
+  hash            BLOB    NOT NULL,  -- SHA-256 of the access token
+  permission_mode TEXT    NOT NULL,  -- the most a chat it starts or messages may get
+  created_at      INTEGER NOT NULL,  -- ms
+  last_used_at    INTEGER,           -- ms; null until it's used
+  -- The access token (hash above) works until expires_at; the app trades
+  -- its refresh token for a new pair, which retires it (mcp_retired_refresh).
+  expires_at         INTEGER NOT NULL,  -- ms
+  refresh_hash       BLOB    NOT NULL,  -- SHA-256 of the refresh token
+  refresh_expires_at INTEGER NOT NULL,  -- ms; unused this long, the app signs in again
+  scope              TEXT    NOT NULL,  -- the server it signed in to: '' RepoGo's, 'plugin:<name>' that plugin's
+  tools              TEXT    NOT NULL   -- JSON array of what it may call there: ["*"] everything (repogomcp/grants.go)
+) WITHOUT ROWID;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_tokens_hash ON mcp_tokens(hash);
+
+-- Every refresh token an app traded, kept until the app is signed out, so
+-- any of them coming back is caught as a copy, however many trades later.
+-- Deleted with its app in one transaction (no foreign keys here).
+-- One writer: mcptokens.go.
+CREATE TABLE IF NOT EXISTS mcp_retired_refresh (
+  hash       BLOB    PRIMARY KEY,  -- SHA-256 of the traded refresh token
+  token_id   TEXT    NOT NULL,     -- mcp_tokens.id
+  retired_at INTEGER NOT NULL      -- ms; when it was traded
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_mcp_retired_refresh_token ON mcp_retired_refresh(token_id);
+
 -- A request a phone may send again after its reply was lost, kept a day so
 -- the repeat gets the first answer instead of running twice. A failed
 -- request isn't kept. One writer: idempotency.go.

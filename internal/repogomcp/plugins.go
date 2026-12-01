@@ -99,7 +99,13 @@ func pluginsTools(service *plugins.Service, turn agent.RunningTurn, name string,
 		return failed("CONFIRM: " + answer.Error.Message + " " + p.Method + " asks the user first, and this chat can't ask. " +
 			"Draw a Button with action=\"plugin:" + p.Method + "\" and a Param per input field; the user's tap asks this question and runs it.")
 	}
-	switch approve(turn, p.Method, p.Input, answer.Error.Message) {
+	outcome := approve(turn, p.Method, p.Input, answer.Error.Message)
+	if turn.OutsideApp {
+		return outsideOutcome(outcome, func() toolResult {
+			return pluginResult(service.Call(turn.Ctx, turn.Cwd, p.Method, p.Input, nil, true, origin))
+		}, p.Method, answer.Error.Message)
+	}
+	switch outcome {
 	case approveYes:
 		return pluginResult(service.Call(turn.Ctx, turn.Cwd, p.Method, p.Input, nil, true, origin))
 	case approveNo:
@@ -110,6 +116,25 @@ func pluginsTools(service *plugins.Service, turn agent.RunningTurn, name string,
 			"so the user runs it when they're ready.")
 	default:
 		return failed("Nobody answered " + p.Method + "'s question (\"" + answer.Error.Message + "\"), so it didn't run.")
+	}
+}
+
+// outsideOutcome is an outside app's answer once the phone has: run on yes,
+// and in plain words why not, since the app can't draw RepoGo's buttons.
+func outsideOutcome(outcome approveAnswer, run func() toolResult, method, question string) toolResult {
+	switch outcome {
+	case approveYes:
+		return run()
+	case approveNo:
+		return failed("The user declined " + method + " (\"" + question + "\") in RepoGo. It didn't run; don't call it again unless they ask.")
+	case approveTimedOut:
+		return failed(method + " (\"" + question + "\") needs the user's approval in RepoGo, and nobody answered in time, so it didn't run. " +
+			"Ask them to approve it on their phone when you call it again.")
+	case approveBusy:
+		return failed(method + " (\"" + question + "\") didn't run: questions from this app are already waiting on the user's phone. " +
+			"Wait for them to answer those before asking again.")
+	default:
+		return failed("The call to " + method + " ended before the user answered its question in RepoGo, so it didn't run.")
 	}
 }
 
@@ -140,7 +165,13 @@ const (
 	approveYes
 	approveNo
 	approveTimedOut
+	// approveBusy is an outside app with its share of questions already
+	// waiting on the phone: this one was never asked.
+	approveBusy
 )
+
+// errApprovalsBusy is askPhone's refusal to put another question on the phone.
+var errApprovalsBusy = errors.New("too many questions from this app are waiting on the phone")
 
 // approveWait is how long a plugin's question waits for the user. It must end
 // before Claude drops the call (MCP_TOOL_TIMEOUT, set in agents/claude), so the
@@ -168,8 +199,12 @@ func approve(turn agent.RunningTurn, method string, input json.RawMessage, quest
 		},
 	})
 	if err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		// An asker with a shorter wait of its own (askPhone) times out first.
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
 			return approveTimedOut
+		}
+		if errors.Is(err, errApprovalsBusy) {
+			return approveBusy
 		}
 		return approveUnanswered
 	}

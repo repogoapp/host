@@ -76,5 +76,7 @@
       "running": true,
       "runs": 1
     }
-  ]
+  ],
+  "mcp": true,
+  "mcp_url": "mcp_url"
 }

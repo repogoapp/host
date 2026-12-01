@@ -12,6 +12,11 @@ Signal: not replayed; a missed one is recovered by refetching.
 - `actions` [object{Action}]
 - `runs` [object{Run}]
 
+## `approvals.changed`
+
+Signal: not replayed; a missed one is recovered by refetching.
+
+
 ## `browser.request`
 
 Signal: not replayed; a missed one is recovered by refetching.
@@ -216,6 +221,18 @@ Signal: not replayed; a missed one is recovered by refetching.
 
 - `servers` [object{Server}]
 - `builtins` [object{Builtin}]
+
+## `mcp.sign_in_completed`
+
+Signal: not replayed; a missed one is recovered by refetching.
+
+- `id` string
+
+## `mcp.sign_in_started`
+
+Signal: not replayed; a missed one is recovered by refetching.
+
+- `id` string
 
 ## `pair.completed`
 

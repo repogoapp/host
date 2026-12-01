@@ -206,7 +206,7 @@ func (t *Turn) check() error {
 	if t.From == nil {
 		return nil
 	}
-	return capConfig(&t.Config, t.From.Config)
+	return CapConfig(&t.Config, t.From.Config)
 }
 
 // permissionRank orders permission modes from narrowest; the empty one is the
@@ -215,9 +215,9 @@ var permissionRank = map[agent.PermissionMode]int{
 	"": 0, agent.PermissionApprovalRequired: 0, agent.PermissionAutoAcceptEdits: 1, agent.PermissionFullAccess: 2,
 }
 
-// capConfig keeps a turn an agent sends within the caller's own: an unset
+// CapConfig keeps a turn an agent sends within the caller's own: an unset
 // permission or mode takes the caller's, and a broader one is refused.
-func capConfig(cfg *agent.TurnConfig, caller agent.TurnConfig) error {
+func CapConfig(cfg *agent.TurnConfig, caller agent.TurnConfig) error {
 	// Unset would keep the target chat's own mode, which may be full access.
 	if caller.PermissionMode == "" {
 		caller.PermissionMode = agent.PermissionApprovalRequired

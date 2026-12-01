@@ -423,3 +423,30 @@ func TestTildeExpandsToHomeForReads(t *testing.T) {
 		t.Errorf("read under a folder that doesn't exist: %v, want ErrNotFound", err)
 	}
 }
+
+// A read-only directory marked List lists and searches, as a plugin's Files
+// tab does, but still refuses writes, and its symlinks can't list elsewhere.
+func TestListableReadOnlyDirectoryListsButNeverWrites(t *testing.T) {
+	_, root, dir, secret := sent(t, files.MaxFileBytes)
+	svc := files.New(files.Config{Roots: files.StaticRoots{root}, ReadOnly: []files.ReadOnlyDir{{Path: dir, MaxBytes: files.MaxFileBytes, List: true}}})
+
+	entries, err := svc.List(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name != "batch" {
+		t.Fatalf("list: %v %v", entries, err)
+	}
+	if entries, err := svc.List(filepath.Join(dir, "batch")); err != nil || len(entries) != 1 {
+		t.Fatalf("list nested: %v %v", entries, err)
+	}
+	if _, err := svc.Write(filepath.Join(dir, "batch", "new.txt"), []byte("x")); !errors.Is(err, files.ErrOutsideRoots) {
+		t.Errorf("write: %v, want ErrOutsideRoots", err)
+	}
+	if _, err := svc.List(filepath.Join(dir, "..")); err == nil {
+		t.Error("listed the parent of the read-only directory")
+	}
+	if err := os.Symlink(filepath.Dir(secret), filepath.Join(dir, "out")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := svc.List(filepath.Join(dir, "out")); err == nil {
+		t.Error("listed a folder through a symlink out of the read-only directory")
+	}
+}

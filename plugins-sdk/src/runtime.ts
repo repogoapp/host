@@ -617,6 +617,7 @@ export class Runtime {
       title: plugin.title ?? null,
       icon: plugin.icon ?? null,
       description: plugin.description ?? null,
+      mcp: plugin.mcp ? { instructions: (typeof plugin.mcp === "object" ? plugin.mcp.instructions : null) ?? null } : null,
       methods: [...this.methods.values()]
         .filter((method) => method.plugin === name)
         .map((method) => ({

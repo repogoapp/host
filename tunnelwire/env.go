@@ -53,3 +53,53 @@ func ParsePluginPath(path string) (PluginRoute, bool) {
 	}
 	return route, true
 }
+
+// MCPPath is where RepoGo's MCP server answers on the environment's address;
+// a plugin that serves itself answers at MCPPluginPath.
+const MCPPath = "/mcp/repogo"
+
+// MCPPluginPath is where plugin's own MCP server answers.
+func MCPPluginPath(plugin string) string { return "/mcp/" + plugin }
+
+// MCPPluginOf is the plugin a path names as its MCP server; false for any
+// other path, RepoGo's own included.
+func MCPPluginOf(path string) (string, bool) {
+	plugin, ok := strings.CutPrefix(path, "/mcp/")
+	return plugin, ok && pluginName.MatchString(plugin) && !ReservedPluginName(plugin)
+}
+
+// ReservedPluginName reports a name no plugin may take: "repogo" is RepoGo's
+// own MCP server (MCPPath), and "mcp" and "oauth" begin the paths the host
+// answers before any plugin's.
+func ReservedPluginName(name string) bool {
+	return name == "repogo" || name == "mcp" || name == "oauth"
+}
+
+// The sign-in an MCP client such as Claude runs before it calls MCPPath:
+// OAuth's two discovery documents and its steps. They pass the gateway and
+// reach the host as plugin routes do; the host serves each one.
+const (
+	ResourceMetadataPath    = "/.well-known/oauth-protected-resource"
+	MCPResourceMetadataPath = ResourceMetadataPath + MCPPath
+	AuthServerMetadataPath  = "/.well-known/oauth-authorization-server"
+	OAuthRegisterPath       = "/oauth/register"
+	OAuthAuthorizePath      = "/oauth/authorize"
+	OAuthStatusPath         = "/oauth/status"
+	OAuthTokenPath          = "/oauth/token"
+)
+
+var oauthPaths = map[string]bool{
+	ResourceMetadataPath: true, MCPResourceMetadataPath: true, AuthServerMetadataPath: true,
+	OAuthRegisterPath: true, OAuthAuthorizePath: true, OAuthStatusPath: true, OAuthTokenPath: true,
+}
+
+// IsOAuthPath reports whether path, without its query, is one of them, or
+// the discovery document of a plugin's own MCP server.
+func IsOAuthPath(path string) bool {
+	if oauthPaths[path] {
+		return true
+	}
+	rest, ok := strings.CutPrefix(path, ResourceMetadataPath)
+	_, plugin := MCPPluginOf(rest)
+	return ok && plugin
+}

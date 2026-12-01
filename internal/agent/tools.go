@@ -44,6 +44,9 @@ type RunningTurn struct {
 	Config TurnConfig
 	// Parent is the chat whose agent started this one; empty for the user's.
 	Parent string
+	// OutsideApp is a call from an app outside RepoGo (Claude, Cursor), not a
+	// chat: its answers are worded for that app, which can't draw RepoGo's buttons.
+	OutsideApp bool
 	// Ask puts an approval on the turn's chat and blocks until the user answers,
 	// as TurnIO.Ask does; a tool asks before acting outside the machine.
 	Ask func(context.Context, Approval) (json.RawMessage, error)

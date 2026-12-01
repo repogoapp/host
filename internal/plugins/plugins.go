@@ -72,6 +72,9 @@ type Config struct {
 	Notify func(Notice)
 	// Keys keeps each plugin's key for its HTTP methods that take one.
 	Keys KeyStore
+	// KeyChanged pushes the phones that a plugin's key was made or deleted;
+	// nil tells no one.
+	KeyChanged func(KeyChange)
 	// HostID names the public address, h-<host id>; DevicePort is the device
 	// address's port, zero when it isn't served.
 	HostID     func() string

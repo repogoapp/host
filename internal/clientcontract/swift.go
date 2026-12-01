@@ -22,6 +22,8 @@ var methodExports = map[string]bool{
 
 	"agents.list": true,
 
+	"approvals.list": true, "approvals.answer": true,
+
 	"browser.pending": true, "browser.respond": true,
 
 	"catalog.read": true,
@@ -61,7 +63,8 @@ var methodExports = map[string]bool{
 	"limits.read": true, "limits.reset": true,
 
 	"mcp.list": true, "mcp.rename": true, "mcp.set_enabled": true, "mcp.remove": true,
-	"mcp.call": true,
+	"mcp.call": true, "mcp.tokens": true, "mcp.delete_token": true, "mcp.sign_ins": true,
+	"mcp.approve_sign_in": true, "mcp.deny_sign_in": true, "mcp.sign_in_tools": true, "mcp.sign_in_status": true, "mcp.token_tools": true, "mcp.set_token_tools": true,
 
 	"pair.invite": true,
 
@@ -502,10 +505,12 @@ var typeFamilies = map[string]string{
 	"github.com/repogoapp/host/internal/rpc/hosts":  "hosts",
 	"github.com/repogoapp/host/internal/remotehost": "hosts",
 
-	"github.com/repogoapp/host/internal/rpc/uploads":  "uploads",
-	"github.com/repogoapp/host/internal/rpc/pairing":  "pair",
-	"github.com/repogoapp/host/internal/stepactivity": "activities",
-	"github.com/repogoapp/host/internal/uploads":      "uploads",
+	"github.com/repogoapp/host/internal/rpc/uploads":   "uploads",
+	"github.com/repogoapp/host/internal/rpc/pairing":   "pair",
+	"github.com/repogoapp/host/internal/stepactivity":  "activities",
+	"github.com/repogoapp/host/internal/uploads":       "uploads",
+	"github.com/repogoapp/host/internal/rpc/approvals": "approvals",
+	"github.com/repogoapp/host/internal/approvals":     "approvals",
 }
 
 func (g *swiftGen) assignNames() {
@@ -954,6 +959,9 @@ var EventExports = map[string]string{
 	"browser.request":         "Browser.Request",
 	"connect.changed":         "Connect.Changed",
 	"mcp.changed":             "MCP.Changed",
+	"approvals.changed":       "Approvals.Changed",
+	"mcp.sign_in_completed":   "MCP.SignInCompleted",
+	"mcp.sign_in_started":     "MCP.SignInStarted",
 	"tools.accounts_changed":  "Tools.AccountsChanged",
 	"tunnels.changed":         "Tunnels.Changed",
 	"devices.changed":         "Devices.Changed",

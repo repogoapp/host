@@ -100,6 +100,7 @@ func vocabulary(root string) []check {
 		{method: "env.pending", key: "requests"},
 		{method: "env.provide", params: map[string]any{"request_id": "missing", "approved": false}, key: "ok"},
 		{method: "browser.pending", key: "requests"},
+		{method: "approvals.list", key: "approvals"},
 		{method: "browser.respond", params: map[string]any{"request_id": "missing", "result": map[string]any{"ok": true}}, key: "ok"},
 	}
 }
@@ -253,7 +254,17 @@ var unchecked = map[string]string{
 	"terminals.resize":      "same",
 	"terminals.close":       "same",
 
-	"mcp.call": "calls a connected server's tools; covered against httptest servers in internal/mcp",
+	"mcp.call":            "calls a connected server's tools; covered against httptest servers in internal/mcp",
+	"mcp.tokens":          "paired devices only, and loopback callers are denied; covered in internal/repogomcp",
+	"approvals.answer":    "paired devices only, and loopback callers are denied; covered in internal/approvals",
+	"mcp.delete_token":    "same",
+	"mcp.sign_ins":        "same",
+	"mcp.approve_sign_in": "same",
+	"mcp.deny_sign_in":    "same",
+	"mcp.sign_in_tools":   "same",
+	"mcp.sign_in_status":  "same",
+	"mcp.token_tools":     "same",
+	"mcp.set_token_tools": "same",
 
 	"tunnels.open":    "paired devices only, so it differs by transport on purpose; driven by TestPairedOnlyMethods",
 	"hosts.authorize": "paired devices only, and needs a host discovery found; denial driven by TestPairedOnlyMethods, the rest in internal/remotehost",

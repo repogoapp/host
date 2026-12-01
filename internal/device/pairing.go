@@ -122,7 +122,7 @@ type Pairer struct {
 	inviteID  string
 	reusable  reusableCode
 	tlsPin    *SignedPin
-	completed []func(inviteID string)
+	completed []func(Paired)
 }
 
 // SetTLSPin puts the host's signed TLS pin in every invite from now on.
@@ -181,9 +181,15 @@ func (p *Pairer) Cancel(code string) {
 	}
 }
 
-// OnComplete adds fn to what runs, outside the lock, once a device pairs:
-// with the one-time code's invite ID, or empty for the CLI's or the reusable.
-func (p *Pairer) OnComplete(fn func(inviteID string)) {
+// Paired is a device that just joined, and the invite ID its one-time code
+// was tagged with: empty for the CLI's code or the reusable one.
+type Paired struct {
+	Device   Peer
+	InviteID string
+}
+
+// OnComplete adds fn to what runs, outside the lock, once a device pairs.
+func (p *Pairer) OnComplete(fn func(Paired)) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.completed = append(p.completed, fn)
@@ -305,13 +311,13 @@ func Proof(code string, pub []byte) []byte {
 func (p *Pairer) Complete(joiner Peer, proof []byte) ([]byte, error) {
 	hostProof, inviteID, listeners, err := p.complete(joiner, proof)
 	for _, fn := range listeners {
-		fn(inviteID)
+		fn(Paired{Device: joiner, InviteID: inviteID})
 	}
 	return hostProof, err
 }
 
 // complete returns the listeners to tell once the lock is released.
-func (p *Pairer) complete(joiner Peer, proof []byte) ([]byte, string, []func(string), error) {
+func (p *Pairer) complete(joiner Peer, proof []byte) ([]byte, string, []func(Paired), error) {
 	// Hold through persistence so simultaneous requests cannot consume one code twice.
 	p.mu.Lock()
 	defer p.mu.Unlock()

@@ -16,6 +16,7 @@ import (
 
 	"github.com/repogoapp/host/internal/apphome"
 	"github.com/repogoapp/host/internal/filelock"
+	"github.com/repogoapp/host/tunnelwire"
 )
 
 // The starter `repogo plugins new` writes: real files with __name__ and
@@ -50,6 +51,9 @@ type Created struct {
 func Create(dir, name, title string, page bool) (Created, error) {
 	if !pluginName.MatchString(name) {
 		return Created{}, fmt.Errorf("a plugin's name is lowercase letters, digits and hyphens, starting with a letter: %q", name)
+	}
+	if tunnelwire.ReservedPluginName(name) {
+		return Created{}, fmt.Errorf("%q is RepoGo's own; choose another name", name)
 	}
 	title = strings.TrimSpace(title)
 	if title == "" {

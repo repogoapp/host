@@ -17,6 +17,9 @@ import (
 type Deps struct {
 	Plugins *pluginscore.Service
 	Uploads *uploadscore.Store
+	// MCPURL is a plugin's own MCP address, empty on a host that serves no
+	// outside apps.
+	MCPURL func(plugin string) string
 }
 
 // CallParams names a method of one of a project's plugins, as `<plugin>.<method>`.
@@ -169,7 +172,11 @@ func (d Deps) get(ctx context.Context, _ rpc.Caller, p GetParams) (pluginscore.D
 	if p.Plugin == "" {
 		return pluginscore.Detail{}, rpc.ErrInvalidParams
 	}
-	return d.Plugins.Detail(ctx, p.Project, p.Plugin)
+	detail, err := d.Plugins.Detail(ctx, p.Project, p.Plugin)
+	if detail.MCP {
+		detail.MCPURL = d.MCPURL(detail.Name)
+	}
+	return detail, err
 }
 
 func (d Deps) keys(ctx context.Context, _ rpc.Caller, p KeysParams) (KeysResult, error) {
@@ -217,18 +224,18 @@ func (d Deps) unsubscribe(ctx context.Context, c rpc.Caller, p UnsubscribeParams
 	return rpc.OK, d.Plugins.Unsubscribe(ctx, c.Device, p.Subscription)
 }
 
-func (d Deps) createKey(ctx context.Context, _ rpc.Caller, p KeyParams) (pluginscore.KeyedPlugin, error) {
+func (d Deps) createKey(ctx context.Context, c rpc.Caller, p KeyParams) (pluginscore.KeyedPlugin, error) {
 	if p.Plugin == "" {
 		return pluginscore.KeyedPlugin{}, rpc.ErrInvalidParams
 	}
-	return d.Plugins.CreateKey(ctx, p.Plugin)
+	return d.Plugins.CreateKey(ctx, p.Plugin, c.Device)
 }
 
-func (d Deps) deleteKey(_ context.Context, _ rpc.Caller, p KeyParams) (rpc.Ack, error) {
+func (d Deps) deleteKey(_ context.Context, c rpc.Caller, p KeyParams) (rpc.Ack, error) {
 	if p.Plugin == "" {
 		return rpc.Ack{}, rpc.ErrInvalidParams
 	}
-	return rpc.OK, d.Plugins.DeleteKey(p.Plugin)
+	return rpc.OK, d.Plugins.DeleteKey(p.Plugin, c.Device)
 }
 
 // create writes a plugin from the starter, as `repogo plugins new` does.

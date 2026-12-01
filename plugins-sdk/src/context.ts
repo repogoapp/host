@@ -137,6 +137,8 @@ export type Manifest = {
     title: string | null;
     icon: PluginIcon | null;
     description: string | null;
+    /** Set when the plugin serves itself as an MCP server (`mcp`). */
+    mcp: { instructions: string | null } | null;
     methods: ManifestMethod[];
     crons: ManifestCron[];
     storage: ManifestStorage;

@@ -1,0 +1,12 @@
+{
+  "all": true,
+  "tools": [
+    {
+      "name": "name",
+      "group": "group",
+      "description": "description",
+      "read_only": true,
+      "on": true
+    }
+  ]
+}

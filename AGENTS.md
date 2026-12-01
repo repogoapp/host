@@ -83,7 +83,7 @@ them; comments explain why, in one line, only where it isn't obvious.
 | `schedule` | The user's schedules: validates them, computes each next run, and on a minute ticker starts every due one as a new chat; rows in `state.db` through `store` | writing SQL itself |
 | `chatsync`, `chatlive`, `projectwatch`, `projectsync` | Triggers that call `store.Sync`; the store's one listener announces chat rows. No parsing | a caller publishing a chat row itself |
 | `git`, `github` | Git reporting and shipping, `gh` wrapper and PRs. One git runner in `git` | a second `exec.Command("git"` |
-| leaf services (`files`, `device`, `notify`, `push`, `liveactivity`, `ports`, `forward`, `terminal`, `actions`, `envsource`, `connect`, `mcp`, `repogomcp`, `plugins`, `tunnel`, `handoff`, `power`, `procscan`, `project`, `projectagent`, `reminder`, `remotehost`, `screens`, `simulators`, `stepactivity`, `uploads`) | One resource each | |
+| leaf services (`approvals`, `files`, `device`, `notify`, `push`, `liveactivity`, `ports`, `forward`, `terminal`, `actions`, `envsource`, `connect`, `mcp`, `repogomcp`, `plugins`, `tunnel`, `handoff`, `power`, `procscan`, `project`, `projectagent`, `reminder`, `remotehost`, `screens`, `simulators`, `stepactivity`, `uploads`) | One resource each | |
 | `shipping` | The usage ledger (`usage.db`, one row per API request, kept after transcripts go; not disposable, a `user_version` bump re-reads every file) and its history and yearly report; provider folders own transcript token parsing | resolving provider homes itself |
 | `emit`, `errkind`, `outcome`, `par`, `sqlitedb`, `syscmd`, `proctree`, `redact`, `idempotency`, `apphome`, `devlog` | Shared plumbing, one way each: device events, error kinds, what a plugin method or MCP tool answers, fan-out, SQLite pragmas, short system tools, a command as the head of its own process tree, masking secrets in text the host keeps or shows, running a request a caller may send again once, `~/.repogo`, dev log copies | a second way to do the same |
 | `wiredoc`, `clientcontract`, `lint`, `testwait` | Development only: the generated wire docs and the clients' contracts (Swift, Kotlin and TypeScript), the code standards as tests, polling in tests | imported by production code |
@@ -102,6 +102,19 @@ family with many keeps them in `types.go`. `rpc.Local` and `rpc.Paired` declare
 who may call; `rpc.Detached` marks a mutation that must finish if the caller
 leaves; `rpc.Tool` describes it to cards and plugins, and `rpc.Plugins` lets a
 plugin's `ctx.host` call it without that (`mcp.call` behind `ctx.mcp`). Changing a method's types means `go test ./internal/rpc/conformance -update`.
+
+Method names are `family.name`, one dot, in lowercase with `_` between words:
+
+- The family's own records take a bare verb: `projects.list`, `reminders.create`, `ports.kill`.
+- Anything else in the family is verb, then noun: `plugins.create_key`, `tools.rename_account`, `mcp.set_enabled`.
+- Reading that other thing is the bare noun: `mcp.tokens`, `plugins.keys`, `git.branches`.
+- One record is read with `get`, and a family that is one document (`limits`, `catalog`) with `read`; a change is `create`, `update` or `delete`, not `save`.
+
+Shipped apps call methods by name, so a name never changes once shipped. A few
+came before this rule and stay as they are: `github.pr_create`,
+`pair.reusable_revoke`, `chats.tools_subscribe`, `schedules.save`, `chats.info`,
+and the three-part `env.sources.*`, `screens.desktop.*` and
+`screens.recording.*`.
 
 Who may call a method is said once, on its `rpc.Add` line, and checked once,
 in `Spec.allows` on the router's path: no other package keeps a list of
