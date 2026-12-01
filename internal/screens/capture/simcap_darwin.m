@@ -216,31 +216,45 @@ static CVPixelBufferPoolRef bgraPool(size_t width, size_t height) {
   return pool;
 }
 
-// How long making an encoder may take. VTCompressionSessionCreate asks the
-// system's encoder and waits for it; now and then (one start in twenty on
-// the review VM, 11-29, and then every start for minutes) it never answers,
-// and the view would wait on a first frame forever. On
-// SIMCAP_EXIT_ENCODER_STALLED the host starts one fresh capture, then
-// tells the phone.
+// How long starting an encoder may take. Its first calls ask the system's
+// encoder and wait for it; now and then (one start in twenty on the review
+// VM, 11-29, and then every start for minutes) it never answers, and the
+// view would wait on a first frame forever. Creating the session and its
+// first frame both hang this way: the 11-23 and 11-30 hangs on the review
+// VM sat in the first VTCompressionSessionEncodeFrame, waiting on
+// VTEncoderXPCService. On SIMCAP_EXIT_ENCODER_STALLED the host starts one
+// fresh capture, then tells the phone.
 static const int64_t kEncoderStartLimitNs = 3 * NSEC_PER_SEC;
 
-// Counts encoder creations, so a watchdog left from one that finished does nothing.
-static atomic_uint_fast64_t gCreating;
+// Counts limited calls, so a watchdog left from one that returned does nothing.
+static atomic_uint_fast64_t gLimited;
 
-// VTCompressionSessionCreate with spec, on this thread as always; if it
-// hasn't returned within kEncoderStartLimitNs, this process ends: the call
-// can't be cancelled, and the thread it holds would hold every frame after.
-static OSStatus createSession(NSDictionary *spec, VTCompressionSessionRef *session) {
-  uint64_t creation = atomic_fetch_add(&gCreating, 1) + 1;
+// Whether the session has taken a frame: until then each encode is limited.
+static BOOL gSessionAnswered;
+
+// Runs call on this thread; if it hasn't returned within kEncoderStartLimitNs,
+// this process ends: the call can't be cancelled, and the thread it holds
+// would hold every frame after.
+static void withStartLimit(void (^call)(void)) {
+  uint64_t n = atomic_fetch_add(&gLimited, 1) + 1;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kEncoderStartLimitNs),
                  dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                   if (atomic_load(&gCreating) != creation) return;
+                   if (atomic_load(&gLimited) != n) return;
                    fprintf(stderr, "the video encoder didn't start\n");
                    _exit(SIMCAP_EXIT_ENCODER_STALLED);
                  });
-  OSStatus status = VTCompressionSessionCreate(NULL, (int32_t)gTargetW, (int32_t)gTargetH, kCMVideoCodecType_H264,
-                                               (__bridge CFDictionaryRef)spec, NULL, NULL, encoded, NULL, session);
-  atomic_fetch_add(&gCreating, 1);
+  call();
+  atomic_fetch_add(&gLimited, 1);
+}
+
+// VTCompressionSessionCreate with spec, within the start limit.
+static OSStatus createSession(NSDictionary *spec, VTCompressionSessionRef *session) {
+  __block OSStatus status;
+  withStartLimit(^{
+    status = VTCompressionSessionCreate(NULL, (int32_t)gTargetW, (int32_t)gTargetH, kCMVideoCodecType_H264,
+                                        (__bridge CFDictionaryRef)spec, NULL, NULL, encoded, NULL, session);
+  });
+  gSessionAnswered = NO;
   return status;
 }
 
@@ -343,11 +357,18 @@ static void encodePixelBuffer(CVPixelBufferRef source) {
     options = @{(__bridge NSString *)kVTEncodeFrameOptionKey_ForceKeyFrame: @YES};
     gForceKeyframe = NO;
   }
-  if (VTCompressionSessionEncodeFrame(gSession, frame, CMTimeMake(nowNs(), 1000000000), kCMTimeInvalid,
-                                      (__bridge CFDictionaryRef)options, NULL, NULL) == noErr &&
-      gCredit > 0) {
-    gCredit--;
+  __block OSStatus status;
+  void (^encode)(void) = ^{
+    status = VTCompressionSessionEncodeFrame(gSession, frame, CMTimeMake(nowNs(), 1000000000), kCMTimeInvalid,
+                                             (__bridge CFDictionaryRef)options, NULL, NULL);
+  };
+  if (gSessionAnswered) {
+    encode();
+  } else {
+    withStartLimit(encode);
+    gSessionAnswered = YES;
   }
+  if (status == noErr && gCredit > 0) gCredit--;
   CVPixelBufferRelease(frame);
 }
 
