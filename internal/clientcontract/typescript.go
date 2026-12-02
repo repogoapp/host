@@ -16,7 +16,7 @@ import (
 // for Swift, as interfaces keyed by the wire's own fields, the methods and events
 // as values a typed call reads, and each type's fields as data for the golden test.
 func TypeScript(specs []rpc.Spec) string {
-	g, events, _ := methodsGen(specs, func(string) bool { return true })
+	g, events, _, _ := methodsGen(specs, func(string) bool { return true })
 	ts := tsGen{names: g.names}
 	members := map[string]*strings.Builder{}
 	member := func(family string) *strings.Builder {

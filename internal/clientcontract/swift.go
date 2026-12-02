@@ -105,10 +105,41 @@ var methodExports = map[string]bool{
 	"usage.history": true, "usage.time": true, "usage.record_time": true,
 }
 
+// appOnlyExports are the methods only the full iOS app names, never the App
+// Clip. HostContract holds the rest; these and the types only they use go to
+// the app's own target (AppMethods), so the Clip, which links HostContract
+// whole, doesn't carry them. A method the Clip starts to name leaves this list.
+var appOnlyExports = map[string]bool{
+	"approvals.list": true, "approvals.answer": true,
+
+	"browser.pending": true, "browser.respond": true,
+
+	"catalog.read": true,
+
+	"fs.replace": true,
+
+	"mcp.tokens": true, "mcp.delete_token": true, "mcp.sign_ins": true, "mcp.approve_sign_in": true,
+	"mcp.deny_sign_in": true, "mcp.sign_in_tools": true, "mcp.sign_in_status": true, "mcp.token_tools": true,
+	"mcp.set_token_tools": true,
+
+	"plugins.list": true, "plugins.get": true, "plugins.keys": true, "plugins.create_key": true,
+	"plugins.delete_key": true,
+
+	"tools.accounts": true, "tools.select_account": true, "tools.rename_account": true,
+	"tools.remove_account": true,
+}
+
+// sharedExport picks HostContract's methods: the phone's, less the app's own.
+func sharedExport(name string) bool { return methodExports[name] && !appOnlyExports[name] }
+
+// memberLine is one method's constant, in its family's namespace.
+type memberLine struct{ namespace, text string }
+
 // methodsGen generates the client's method types: the bodies of types the event
-// file does not own, and each family's method constants. exported picks the
-// methods; nil takes methodExports, the phone's.
-func methodsGen(specs []rpc.Spec, exported func(string) bool) (*swiftGen, *swiftGen, map[string]string) {
+// file does not own, each family's method constants, and each method's
+// constant by wire name. exported picks the methods; nil takes
+// methodExports, the phone's.
+func methodsGen(specs []rpc.Spec, exported func(string) bool) (*swiftGen, *swiftGen, map[string]string, map[string]memberLine) {
 	if exported == nil {
 		exported = func(name string) bool { return methodExports[name] }
 	}
@@ -140,6 +171,7 @@ func methodsGen(specs []rpc.Spec, exported func(string) bool) (*swiftGen, *swift
 	}
 	found := map[string]bool{}
 	members := map[string]string{}
+	lines := map[string]memberLine{}
 	for _, s := range exports {
 		found[s.Name] = true
 		split := strings.LastIndexByte(s.Name, '.')
@@ -153,10 +185,12 @@ func methodsGen(specs []rpc.Spec, exported func(string) bool) (*swiftGen, *swift
 		p := base + "Params"
 		g.queue = append(g.queue, pending{s.Params, p})
 		r := g.typeRef(s.Result, base+"Result")
-		members[namespace] += fmt.Sprintf("  public static let %s = HostAPIMethod<%s, %s>(%q)\n", swiftIdent(method), "HostAPI."+p, r, s.Name)
+		line := fmt.Sprintf("  public static let %s = HostAPIMethod<%s, %s>(%q)\n", swiftIdent(method), "HostAPI."+p, r, s.Name)
+		members[namespace] += line
+		lines[s.Name] = memberLine{namespace, line}
 	}
 	for name := range methodExports {
-		if !found[name] {
+		if exported(name) && !found[name] {
 			panic("unknown Swift export: " + name)
 		}
 	}
@@ -167,11 +201,17 @@ func methodsGen(specs []rpc.Spec, exported func(string) bool) (*swiftGen, *swift
 	for _, name := range events.names {
 		delete(g.bodies, name)
 	}
-	return g, events, members
+	for name := range appOnlyExports {
+		if !methodExports[name] {
+			panic("app-only Swift export isn't exported: " + name)
+		}
+	}
+	return g, events, members, lines
 }
 
-func Methods(specs []rpc.Spec) string {
-	g, events, members := methodsGen(specs, nil)
+// withBodies adds each type's body to its family's members, but for the
+// event file's.
+func withBodies(g *swiftGen, members map[string]string) {
 	for _, name := range g.order {
 		body, ok := g.bodies[name]
 		if !ok {
@@ -180,8 +220,23 @@ func Methods(specs []rpc.Spec) string {
 		family, _, _ := strings.Cut(name, ".")
 		members[family] += "\n" + body
 	}
-	if strings.Contains(fmt.Sprint(members), "Shared.JSONValue") {
+}
+
+// Methods is HostContract's HostAPI.swift: every exported method but the
+// full app's own (AppMethods), with the namespaces of all of them.
+func Methods(specs []rpc.Spec) string {
+	g, events, members, _ := methodsGen(specs, sharedExport)
+	withBodies(g, members)
+	all, _, allMembers, _ := methodsGen(specs, nil)
+	withBodies(all, allMembers)
+	// The app's file extends these namespaces and may use JSONValue: both live here.
+	if strings.Contains(fmt.Sprint(allMembers), "Shared.JSONValue") {
 		members["Shared"] += "\n" + swiftJSONValue
+	}
+	for family := range allMembers {
+		if _, ok := members[family]; !ok {
+			members[family] = ""
+		}
 	}
 	for _, name := range events.names {
 		family, _, _ := strings.Cut(name, ".")
@@ -208,6 +263,59 @@ func Methods(specs []rpc.Spec) string {
 	b.WriteString(toolList(specs))
 	return b.String()
 }
+
+// AppMethods is the full app's own methods (appOnlyExports) and the types only
+// they use, as extensions of HostContract's namespaces, for the app's target.
+func AppMethods(specs []rpc.Spec) string {
+	shared, _, _, _ := methodsGen(specs, sharedExport)
+	all, _, _, lines := methodsGen(specs, nil)
+	members := map[string]string{}
+	for _, s := range specs {
+		if line, ok := lines[s.Name]; ok && appOnlyExports[s.Name] {
+			members[line.namespace] += line.text
+		}
+	}
+	for _, name := range all.order {
+		body, ok := all.bodies[name]
+		if !ok {
+			continue // the event file owns it
+		}
+		if sharedBody, ok := shared.bodies[name]; ok {
+			if sharedBody != body {
+				panic("Swift type differs between HostContract and the app's contract: " + name)
+			}
+			continue
+		}
+		family, _, _ := strings.Cut(name, ".")
+		members[family] += "\n" + body
+	}
+	families := make([]string, 0, len(members))
+	for family := range members {
+		families = append(families, family)
+	}
+	sort.Strings(families)
+	var b strings.Builder
+	b.WriteString("// Generated by `go test ./internal/rpc/conformance -update` in apps/host. Do not edit.\n")
+	b.WriteString("// The full app's own host methods (clientcontract.appOnlyExports), kept out of\n")
+	b.WriteString("// HostContract so the App Clip doesn't carry them.\n\nimport Foundation\nimport HostContract\n\n")
+	b.WriteString(swiftAppKey)
+	for _, family := range families {
+		fmt.Fprintf(&b, "\nextension HostAPI.%s {\n%s}\n", family, members[family])
+	}
+	return b.String()
+}
+
+// swiftAppKey is HostContract's HostKey for the app's file: that one is
+// internal to its module.
+const swiftAppKey = `/// HostContract's coding key, which is internal to it.
+private nonisolated struct HostKey: CodingKey, ExpressibleByStringLiteral {
+  let stringValue: String
+  var intValue: Int? { nil }
+  init(stringValue: String) { self.stringValue = stringValue }
+  init?(intValue: Int) { nil }
+  init(stringLiteral value: String) { stringValue = value }
+}
+`
 
 // toolList is the methods marked rpc.Tool, which cards call as `repogo:<method>`:
 // whether each only reads, and the events after which a read answers differently.

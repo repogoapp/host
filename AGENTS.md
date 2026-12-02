@@ -37,9 +37,11 @@ Changing an event's fields means `go test ./internal/emit -update`: it rewrites
 `docs/events`, which RemoteTransport's tests decode with the app's types. The
 same holds for methods: `go test ./internal/rpc/conformance -update` rewrites
 `docs/host-methods.md`, `docs/methods`, and RemoteTransport's
-`Generated/HostAPI.swift`: params and result as Swift types for only the methods
-the Swift code names as `HostAPI.<method>` (all of them cost the App Clip about
-0.75 MB). Name a new one, then rerun `-update`. The same run writes the Android
+`HostContract/HostAPI.swift`: params and result as Swift types for the methods in
+`clientcontract.methodExports` (all of them cost the App Clip about 1 MB). Those
+only the full app names (`appOnlyExports`) go to the app's own target instead,
+`repogo/repogo/Services/HostAPI+App.swift`, which the Clip doesn't link. Export a
+new one, list it there too if the Clip never names it, then rerun `-update`. The same run writes the Android
 client's `HostAPI.kt` (events included) and the desktop client's `HostAPI.ts` from the same types and names.
 
 ## Code standards
