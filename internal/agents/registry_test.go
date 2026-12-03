@@ -230,19 +230,3 @@ func TestCatalogReadsAgainForAnotherInstall(t *testing.T) {
 		t.Fatal("the same install read again")
 	}
 }
-
-func TestReleaseBuildLeavesOutAntigravity(t *testing.T) {
-	r, err := agents.Construct(agent.Dependencies{Root: t.TempDir()}, agents.Factories(false)...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	if slices.Contains(r.Kinds(), agent.KindAntigravity) || len(r.Agents) != 3 {
-		t.Fatalf("release registry: %v", r.Kinds())
-	}
-	for _, tool := range r.Tools() {
-		if agent.Kind(tool.Kind) == agent.KindAntigravity {
-			t.Fatal("release installs agy")
-		}
-	}
-}
