@@ -594,7 +594,7 @@ export class Runtime {
       cwd: options.project ?? ctx.root,
       agent: options.agent,
       title: options.title ?? "",
-      turn: { prompt, config: {}, attachments: [] },
+      turn: { prompt, config: options.permissionMode ? { permission_mode: options.permissionMode } : {}, attachments: [] },
     })) as StartedChat;
     const deadline = Date.now() + parseDuration(options.timeout ?? agentTimeoutMs);
     let chatId = "";

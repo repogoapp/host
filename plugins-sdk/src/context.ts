@@ -161,6 +161,8 @@ export type AgentOptions = {
   title?: string;
   /** How long to wait for the answer; 10 minutes unless said. */
   timeout?: Duration;
+  /** The chat's permission mode; the agent's default unless said. A plugin an agent called can't ask for more than that agent's own. */
+  permissionMode?: PermissionMode;
 };
 
 /** What the agent answered, and the chat it answered in, to open or message later. */
