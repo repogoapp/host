@@ -43,6 +43,13 @@ const (
 
 	maxDim = 500
 
+	// firstSizeWait is how long a new shell waits for the phone's first
+	// resize. zsh pads its first prompt to the width it starts with, and the
+	// phone can only measure the screen once the session exists, so a shell
+	// started at once draws that prompt at a guessed width and leaves a stray
+	// `%` line. A session no screen shows starts when this runs out.
+	firstSizeWait = 1500 * time.Millisecond
+
 	// watchLease is how long a client keeps being told about a project's tabs
 	// after its last renewal; the host cannot see a disconnect through the relay.
 	watchLease = 2 * time.Minute
@@ -93,10 +100,19 @@ type session struct {
 	createdAt time.Time
 
 	// pty is the shell's terminal and proc the shell on it; cmd says what
-	// to start, its path, arguments, folder and environment.
+	// to start, its path, arguments, folder and environment. pty and proc are
+	// set by launch: read them only after it.
 	pty  console
 	proc shellProcess
 	cmd  *exec.Cmd
+
+	// launchOnce starts the shell, launched closes when it has started or
+	// never will, and launchErr is why it didn't.
+	launchOnce sync.Once
+	launched   chan struct{}
+	launchErr  error
+	// cancelled is a close that came before the shell started.
+	cancelled bool
 
 	mu         sync.Mutex
 	scrollback []byte
@@ -164,7 +180,9 @@ func Environ(vars map[string]string) []string {
 	return env
 }
 
-// Create starts a shell in a project directory and attaches the caller.
+// Create opens a shell in a project directory and attaches the caller. The
+// shell starts at the first resize, or after firstSizeWait at the size given
+// here.
 func (m *Manager) Create(caller device.ID, cwd string, cols, rows int) (Info, error) {
 	if cwd == "" {
 		return Info{}, ErrNoProject
@@ -191,9 +209,9 @@ func (m *Manager) Create(caller device.ID, cwd string, cols, rows int) (Info, er
 
 	s := newSession(dir, shell, cmd, cols, rows)
 	s.watchers[caller] = struct{}{}
-	if err := m.start(s); err != nil {
-		return Info{}, err
-	}
+	m.add(s)
+	m.changed(s.cwd)
+	time.AfterFunc(firstSizeWait, func() { m.launchOrDrop(s) })
 	m.log.Info("terminal: session opened", "session", s.id, "cwd", dir, "shell", shell)
 	return s.info(), nil
 }
@@ -203,24 +221,53 @@ func newSession(cwd, shell string, cmd *exec.Cmd, cols, rows int) *session {
 		id: uuid.NewString(), cwd: cwd, shell: shell, cols: cols, rows: rows,
 		createdAt: time.Now(), cmd: cmd,
 		watchers: map[device.ID]struct{}{},
+		launched: make(chan struct{}),
 	}
 }
 
-// start runs the session's command on a new PTY and shows its tab.
-func (m *Manager) start(s *session) error {
-	con, proc, err := startConsole(s.cmd, s.cols, s.rows)
-	if err != nil {
-		return fmt.Errorf("terminal: start %s: %w", s.shell, err)
-	}
-	s.pty, s.proc = con, proc
+// add lists a session, before its shell starts, so the shell can't end
+// before it is there to be forgotten.
+func (m *Manager) add(s *session) {
 	m.mu.Lock()
 	m.sessions[s.id] = s
 	m.mu.Unlock()
+}
 
-	go m.pump(s)
-	go m.flush(s)
-	m.changed(s.cwd)
-	return nil
+var errCancelled = errkind.New(errkind.NotFound, "terminal: closed before it started")
+
+// launch starts the session's command on a new PTY at the size it has by
+// now, the first time it is called; later calls wait for that one and
+// answer the same.
+func (m *Manager) launch(s *session) error {
+	s.launchOnce.Do(func() {
+		defer close(s.launched)
+		s.mu.Lock()
+		cancelled, cols, rows := s.cancelled, s.cols, s.rows
+		s.mu.Unlock()
+		if cancelled {
+			s.launchErr = errCancelled
+			return
+		}
+		con, proc, err := startConsole(s.cmd, cols, rows)
+		if err != nil {
+			s.launchErr = fmt.Errorf("terminal: start %s: %w", s.shell, err)
+			return
+		}
+		s.pty, s.proc = con, proc
+		go m.pump(s)
+		go m.flush(s)
+	})
+	return s.launchErr
+}
+
+// launchOrDrop launches a shell and closes its tab when it can't start.
+func (m *Manager) launchOrDrop(s *session) {
+	if err := m.launch(s); err != nil {
+		if err != errCancelled {
+			m.log.Warn("terminal: shell did not start", "session", s.id, "err", err)
+		}
+		m.drop(s)
+	}
 }
 
 // List is the sessions in one project, or every session when cwd is empty.
@@ -354,6 +401,11 @@ func (m *Manager) Input(id string, data []byte) error {
 	if err != nil {
 		return err
 	}
+	// Keystrokes wait for the shell rather than starting it at a guessed size.
+	<-s.launched
+	if s.launchErr != nil {
+		return fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
 	if _, err := s.pty.Write(data); err != nil {
 		return fmt.Errorf("terminal: write: %w", err)
 	}
@@ -366,6 +418,14 @@ func (m *Manager) Resize(id string, cols, rows int) error {
 		return err
 	}
 	cols, rows = clamp(cols, 80), clamp(rows, 24)
+	s.mu.Lock()
+	s.cols, s.rows = cols, rows
+	s.mu.Unlock()
+	// The first size starts the shell at it; after that this is a resize.
+	if err := m.launch(s); err != nil {
+		m.drop(s)
+		return nil
+	}
 	if err := s.pty.Resize(cols, rows); err != nil {
 		return fmt.Errorf("terminal: resize: %w", err)
 	}
@@ -378,6 +438,18 @@ func (m *Manager) Resize(id string, cols, rows int) error {
 func (m *Manager) Close(id string) error {
 	s, err := m.lookup(id)
 	if err != nil {
+		return nil
+	}
+	return m.stop(s)
+}
+
+// stop ends a running shell, or one not started yet before it starts.
+func (m *Manager) stop(s *session) error {
+	s.mu.Lock()
+	s.cancelled = true
+	s.mu.Unlock()
+	if err := m.launch(s); err != nil {
+		m.drop(s)
 		return nil
 	}
 	s.end()
@@ -425,8 +497,7 @@ func (m *Manager) Shutdown() {
 	m.mu.Unlock()
 
 	for _, s := range all {
-		s.end()
-		_ = s.pty.Close()
+		_ = m.stop(s)
 	}
 }
 
@@ -496,7 +567,23 @@ func (m *Manager) finish(s *session) {
 
 	code := s.proc.Wait()
 	_ = s.pty.Close()
+	m.forget(s, code)
+}
 
+// drop forgets a session whose shell never started.
+func (m *Manager) drop(s *session) {
+	s.mu.Lock()
+	if s.done {
+		s.mu.Unlock()
+		return
+	}
+	s.done = true
+	s.mu.Unlock()
+	m.forget(s, -1)
+}
+
+// forget removes an ended session and tells every client its tab is gone.
+func (m *Manager) forget(s *session, code int) {
 	m.mu.Lock()
 	delete(m.sessions, s.id)
 	m.mu.Unlock()

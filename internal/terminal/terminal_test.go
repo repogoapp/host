@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -110,6 +111,60 @@ func TestSessionRunsCommandsAndReplaysScrollback(t *testing.T) {
 
 	if got := m.List(""); len(got) != 1 || got[0].SessionID != info.SessionID {
 		t.Fatalf("list did not report the open session: %+v", got)
+	}
+}
+
+// zsh pads its first prompt to the width it starts with, so the shell waits
+// for the phone's first size instead of starting at the one guessed at create.
+func TestShellStartsAtTheFirstResize(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("stty is Unix")
+	}
+	c := newCollector()
+	m := terminal.New(roots{t.TempDir()}, c.emitter(), quiet())
+	t.Cleanup(m.Shutdown)
+
+	info, err := m.Create("phone", "/anywhere", 80, 24)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	// Nothing runs yet: a started shell would have printed its prompt.
+	time.Sleep(500 * time.Millisecond)
+	if out := c.text(); out != "" {
+		t.Fatalf("the shell started before its size came: %q", out)
+	}
+	if err := m.Resize(info.SessionID, 33, 11); err != nil {
+		t.Fatalf("resize: %v", err)
+	}
+	if err := m.Input(info.SessionID, []byte("echo size=$(stty size)\n")); err != nil {
+		t.Fatalf("input: %v", err)
+	}
+	testwait.For(t, "the shell's size", func() bool { return strings.Contains(c.text(), "size=11 33") })
+}
+
+// A tab closed before its shell starts never starts one.
+func TestCloseBeforeTheShellStarts(t *testing.T) {
+	c := newCollector()
+	m := terminal.New(roots{t.TempDir()}, c.emitter(), quiet())
+	t.Cleanup(m.Shutdown)
+
+	info, err := m.Create("phone", "/anywhere", 80, 24)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := m.Close(info.SessionID); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	select {
+	case <-c.exit:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no terminals.exit push after close")
+	}
+	if got := m.List(""); len(got) != 0 {
+		t.Fatalf("the closed tab is still listed: %+v", got)
+	}
+	if err := m.Resize(info.SessionID, 40, 10); err == nil {
+		t.Fatal("a closed tab still took a resize")
 	}
 }
 

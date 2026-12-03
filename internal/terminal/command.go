@@ -38,13 +38,20 @@ func (m *Manager) StartCommand(c Command, ended func(code int, finished bool)) (
 	cmd.Dir = dir
 	cmd.Env = append(append(Environ(c.Env), "TERM=xterm-256color", "COLORTERM=truecolor"), exit.env...)
 
+	// A command's tab starts at once: what it prints isn't a prompt padded
+	// to the width.
 	s := newSession(dir, shell, cmd, 80, 24)
-	err = m.start(s)
+	m.add(s)
+	err = m.launch(s)
 	exit.started()
 	if err != nil {
+		m.mu.Lock()
+		delete(m.sessions, s.id)
+		m.mu.Unlock()
 		exit.abort()
 		return "", 0, err
 	}
+	m.changed(s.cwd)
 	go func() {
 		code, ok := exit.wait(s.open)
 		ended(code, ok)
