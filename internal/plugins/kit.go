@@ -21,12 +21,10 @@ import (
 const kitMarker = ".repogo-host"
 
 // InstallKit puts this host's own @repogo/plugins in the plugins folder's
-// node_modules, so a plugin's tests and its editor's types use the kit the
-// host runs plugins with, not whatever npm last installed. A release writes
-// the kit bundled beside the runtime; a dev host (sdk, the SDK's folder)
-// writes a package pointing at the SDK's source. It does nothing without a
-// plugins folder or a bundled kit, or when the installed one is already this
-// build's, and adds zod, the kit's one dependency, when it's missing.
+// node_modules, so plugins' tests and types use the kit the host runs: a
+// release's bundled kit, or on a dev host (sdk) a package of the SDK's source.
+// It skips a kit already this build's, does nothing without a plugins folder
+// or a bundled kit, and adds zod, the kit's one dependency, when missing.
 func InstallKit(ctx context.Context, plugins, sdk string) error {
 	if info, err := os.Stat(plugins); err != nil || !info.IsDir() {
 		return nil

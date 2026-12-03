@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -116,10 +117,17 @@ func TestSessionRunsCommandsAndReplaysScrollback(t *testing.T) {
 
 // zsh pads its first prompt to the width it starts with, so the shell waits
 // for the phone's first size instead of starting at the one guessed at create.
+// The stand-in shell prints the size it started at.
 func TestShellStartsAtTheFirstResize(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("stty is Unix")
 	}
+	shell := filepath.Join(t.TempDir(), "shell")
+	script := "#!/bin/sh\necho \"start=$(stty size)\"\nexec /bin/sh\n"
+	if err := os.WriteFile(shell, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", shell)
 	c := newCollector()
 	m := terminal.New(roots{t.TempDir()}, c.emitter(), quiet())
 	t.Cleanup(m.Shutdown)
@@ -128,18 +136,13 @@ func TestShellStartsAtTheFirstResize(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	// Nothing runs yet: a started shell would have printed its prompt.
-	time.Sleep(500 * time.Millisecond)
-	if out := c.text(); out != "" {
-		t.Fatalf("the shell started before its size came: %q", out)
-	}
 	if err := m.Resize(info.SessionID, 33, 11); err != nil {
 		t.Fatalf("resize: %v", err)
 	}
-	if err := m.Input(info.SessionID, []byte("echo size=$(stty size)\n")); err != nil {
-		t.Fatalf("input: %v", err)
+	testwait.For(t, "the shell's first size", func() bool { return strings.Contains(c.text(), "start=") })
+	if !strings.Contains(c.text(), "start=11 33") {
+		t.Fatalf("the shell started before its size came: %q", c.text())
 	}
-	testwait.For(t, "the shell's size", func() bool { return strings.Contains(c.text(), "size=11 33") })
 }
 
 // A tab closed before its shell starts never starts one.
