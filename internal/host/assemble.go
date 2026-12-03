@@ -160,6 +160,12 @@ func (h *Host) openTools() error {
 			}
 		},
 	})
+	// Tests and editors read the kit from node_modules; give them this host's.
+	go func() {
+		if err := pluginscore.InstallKit(h.ctx, h.state("plugins"), h.cfg.PluginsSDK); err != nil {
+			h.log.Warn("plugins: could not install the kit", "err", err)
+		}
+	}()
 	h.Services.Plugins = pluginscore.New(h.ctx, pluginscore.Config{
 		Runtime: h.pluginsRuntime(), Socket: h.state("plugins.sock"), DataDir: h.state("plugin-data"),
 		Global: h.state("plugins"), Crons: h.state("crons.json"), LogsPath: h.state("plugin-logs.db"), Redact: h.redact,
