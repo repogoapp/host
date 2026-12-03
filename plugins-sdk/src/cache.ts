@@ -10,6 +10,8 @@ export type CacheOptions = { fresh: number; shared: boolean; timeout: number };
 const maxBytes = 1_000_000;
 /** An answer nobody has asked for in this long is deleted. */
 const keepMs = 30 * 86_400_000;
+/** A saved answer older than this (or than `fresh`, if longer) is too old to show: the read waits for a new one. */
+const waitAfterMs = 86_400_000;
 
 type Row = { value: string; checked_at: number };
 
@@ -39,13 +41,23 @@ export class AnswerCache {
   /**
    * The saved answer at once, checked again in the background when it's
    * older than `fresh`. With none saved, the caller waits for the fetch.
+   * A saved answer older than a day (or than `fresh`, if longer) is too old to
+   * show as current, so the caller waits for the fetch too, and gets the saved
+   * answer only if that fails.
    */
   async read(key: string, options: CacheOptions, fetch: () => unknown): Promise<unknown> {
     const tag = `${this.namespace}.cached.${Bun.hash(key).toString(36)}`;
     recordRead(tag);
     const [row] = (await this.database.sql.unsafe(`select value, checked_at from cached_answers where key = $1`, [key])) as Row[];
     if (!row) return this.refresh(key, tag, options, fetch);
-    if (Date.now() - row.checked_at >= options.fresh) {
+    const age = Date.now() - row.checked_at;
+    if (age >= Math.max(options.fresh, waitAfterMs)) {
+      return this.refresh(key, tag, options, fetch).catch((error) => {
+        record("error", [error]);
+        return JSON.parse(row.value);
+      });
+    }
+    if (age >= options.fresh) {
       // The card keeps the saved answer; the failure goes to the plugin's logs.
       this.refresh(key, tag, options, fetch).catch((error) => record("error", [error]));
     }

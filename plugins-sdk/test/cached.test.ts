@@ -80,6 +80,42 @@ test("a failed check keeps the saved answer and waits before trying again", asyn
   expect(fetches).toBe(1);
 });
 
+test("an answer older than a day waits for a new one", async () => {
+  const { cache } = await open();
+  let answer = "old";
+  await cache.read("k", options, () => answer);
+  setSystemTime(Date.now() + 86_400_000);
+
+  answer = "new";
+  expect(await cache.read("k", options, () => answer)).toBe("new");
+});
+
+test("an answer older than a day comes back when the new fetch fails", async () => {
+  const { cache } = await open();
+  await cache.read("k", options, () => "saved");
+  setSystemTime(Date.now() + 86_400_000);
+
+  let fetches = 0;
+  const failing = () => { fetches++; throw new MethodError("INTERNAL", "offline"); };
+  expect(await cache.read("k", options, failing)).toBe("saved");
+  // The failure counts as a check, so the next read answers at once.
+  expect(await cache.read("k", options, failing)).toBe("saved");
+  expect(fetches).toBe(1);
+});
+
+test("a fresh period longer than a day waits only once the answer is older than it", async () => {
+  const { cache } = await open();
+  const week: CacheOptions = { ...options, fresh: 7 * 86_400_000 };
+  let answer = "old";
+  await cache.read("k", week, () => answer);
+  setSystemTime(Date.now() + 2 * 86_400_000);
+
+  answer = "new";
+  expect(await cache.read("k", week, () => answer)).toBe("old");
+  setSystemTime(Date.now() + 7 * 86_400_000);
+  expect(await cache.read("k", week, () => answer)).toBe("new");
+});
+
 test("with nothing saved, a failed fetch is the caller's error", async () => {
   const { cache } = await open();
   await expect(cache.read("k", options, () => { throw new MethodError("INTERNAL", "offline"); })).rejects.toThrow("offline");

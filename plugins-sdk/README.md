@@ -185,7 +185,10 @@ A **cached** query is for answers that are slow to get, such as a CLI's list
 or another service's API. It answers at once with what it saved last time.
 When that answer is older than `fresh`, `run` goes again in the background,
 and a card showing it redraws only if the answer changed. With nothing saved
-yet, the first call waits for `run`, and its error is the card's.
+yet, the first call waits for `run`, and its error is the card's. A saved
+answer older than a day (or than `fresh`, if that's longer) isn't shown as
+current: the call waits for `run` too, and gets the saved answer only if `run`
+fails, so a method nobody has called in weeks never answers with weeks-old data.
 
 ```ts
 projects: cached(z.object({ limit: z.number().int().min(1).max(200).default(100) }),
