@@ -263,6 +263,14 @@ func (s *Service) Send(id store.ChatID, t Turn) (agent.TurnStatus, error) {
 	return status, err
 }
 
+// MoveParent hands a child chat to whoever messages it: the agent chat
+// parent, or the user (parent "") making it a chat of their own. Called before
+// the send, so the turn runs as what the chat now is.
+func (s *Service) MoveParent(id store.ChatID, parent string) error {
+	_, err := s.d.Cache.MoveChatParent(id, store.ChatID(parent))
+	return err
+}
+
 // Steer adds t to the chat's running turn when its agent reads input
 // mid-turn, and otherwise sends it as Send does; steered says which.
 // Only a device steers: the running turn keeps its own permission, so an

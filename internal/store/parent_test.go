@@ -100,3 +100,37 @@ func TestDeletingAParentFreesItsChildren(t *testing.T) {
 		t.Fatalf("chat_marks holds %d rows, want 0 (%v)", rows, err)
 	}
 }
+
+func TestAChildMovesToWhoeverMessagesIt(t *testing.T) {
+	db := newStore(t)
+	write(t, db, "first", 1000, 1)
+	write(t, db, "second", 1500, 1)
+	write(t, db, "child", 2000, 1)
+	write(t, db, "mine", 2500, 1)
+	if err := db.SetChatParent("claude:child", "claude:first"); err != nil {
+		t.Fatal(err)
+	}
+
+	if moved, err := db.MoveChatParent("claude:child", "claude:second"); err != nil || !moved {
+		t.Fatalf("an agent's message moved=%v err=%v, want moved", moved, err)
+	}
+	if got := listIDs(t, db, ChatQuery{Parent: "claude:second"}); !slices.Equal(got, []ChatID{"claude:child"}) {
+		t.Fatalf("the new parent's children are %v", got)
+	}
+	if got := listIDs(t, db, ChatQuery{Parent: "claude:first"}); len(got) != 0 {
+		t.Fatalf("the old parent still has %v", got)
+	}
+
+	// An agent messaging the user's own chat doesn't hide it.
+	if moved, err := db.MoveChatParent("claude:mine", "claude:second"); err != nil || moved {
+		t.Fatalf("a top-level chat moved=%v err=%v, want left alone", moved, err)
+	}
+
+	// The user messaging the child makes it theirs.
+	if moved, err := db.MoveChatParent("claude:child", ""); err != nil || !moved {
+		t.Fatalf("the user's message moved=%v err=%v, want moved", moved, err)
+	}
+	if got := listIDs(t, db, ChatQuery{}); !slices.Contains(got, "claude:child") {
+		t.Fatalf("drawer lists %v, want the child in it", got)
+	}
+}

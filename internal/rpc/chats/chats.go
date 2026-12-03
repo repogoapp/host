@@ -166,6 +166,11 @@ func (d Deps) send(ctx context.Context, c rpc.Caller, a SendParams) (SendResult,
 	request := a
 	a.Turn.Device, a.Turn.From = c.Device, from(c)
 	out, replayed, err := idempotency.Do(ctx, d.Keys, keyScope(c), "chats.send", key, request, func() (SendResult, error) {
+		if parent, ok := sender(c); ok {
+			if err := d.Chats.MoveParent(a.ChatID, parent); err != nil {
+				return SendResult{}, err
+			}
+		}
 		if a.Steer {
 			status, steered, err := d.Chats.Steer(a.ChatID, a.Turn)
 			return SendResult{TurnID: status.TurnID, State: status.State, Steered: steered}, err
@@ -241,6 +246,21 @@ func (d Deps) stateNow(turnID string) agent.TurnState {
 		return status.State
 	}
 	return agent.StateDone
+}
+
+// sender is the parent a child chat moves to when c messages it: this host's
+// agent chat, or "" for the user on a device. A plugin, or an agent on another
+// host (whose chat id isn't one here), leaves the parent as it is.
+func sender(c rpc.Caller) (string, bool) {
+	switch {
+	case c.Plugin != "":
+		return "", false
+	case c.Agent == nil:
+		return "", true
+	case c.Agent.HostID == "":
+		return c.Agent.ChatID, true
+	}
+	return "", false
 }
 
 // from is the chat an agent calls from, whose settings cap what it sends;

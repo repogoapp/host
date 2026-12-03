@@ -104,6 +104,29 @@ func (s *Store) SetChatParent(id, parent ChatID) error {
 	return err
 }
 
+// MoveChatParent follows who uses a child chat: an agent chat messaging it
+// becomes its parent, and parent "" (the user messaging it) makes it a chat
+// of its own. A chat with no parent is the user's and stays so: an agent
+// messaging it doesn't hide it. Reports whether the parent changed.
+func (s *Store) MoveChatParent(id, parent ChatID) (bool, error) {
+	if parent != "" {
+		if _, _, err := parent.parts(); err != nil {
+			return false, err
+		}
+	}
+	return s.updateChatMarks(id, func(m *ChatMarks) bool {
+		if m.ParentID == nil || *m.ParentID == parent || id == parent {
+			return false
+		}
+		if parent == "" {
+			m.ParentID = nil
+		} else {
+			m.ParentID = &parent
+		}
+		return true
+	})
+}
+
 // UnresolveIfActive clears a resolve older than a prompt at `at`: nobody types
 // "unresolve" before continuing a conversation. Activity older than the mark
 // is a replay and leaves it. Reports whether a mark was cleared.
