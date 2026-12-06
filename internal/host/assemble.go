@@ -302,6 +302,9 @@ func (k mcpTokens) TouchMCPToken(id string, at int64) error { return k.h.db.Touc
 func (k mcpTokens) SetMCPTokenTools(id string, tools []string) error {
 	return k.h.db.SetMCPTokenTools(id, tools)
 }
+func (k mcpTokens) SetMCPTokenMode(id, mode string) error {
+	return k.h.db.SetMCPTokenMode(id, mode)
+}
 func (k mcpTokens) DeleteMCPToken(id string) error { return k.h.db.DeleteMCPToken(id) }
 
 // envRoutes is what the environment's public address serves: RepoGo's MCP

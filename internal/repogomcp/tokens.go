@@ -60,6 +60,7 @@ type TokenStore interface {
 	RotateMCPToken(id string, secrets store.MCPSecrets, retired []byte, at int64) error
 	TouchMCPToken(id string, at int64) error
 	SetMCPTokenTools(id string, tools []string) error
+	SetMCPTokenMode(id, mode string) error
 	DeleteMCPToken(id string) error
 }
 
@@ -354,4 +355,29 @@ func (t *Tokens) setTools(id string, tools []string) error {
 		return ErrTokensOff
 	}
 	return t.store.SetMCPTokenTools(id, tools)
+}
+
+// SetMode changes the most a chat app id starts or messages may get, as its
+// Allow picked. An app let in to one plugin starts no chats, so it keeps the
+// strictest. The next call reads the new mode.
+func (t *Tokens) SetMode(id string, mode agent.PermissionMode) (store.MCPToken, error) {
+	if !t.on {
+		return store.MCPToken{}, ErrTokensOff
+	}
+	mode, err := permissionMode(mode)
+	if err != nil {
+		return store.MCPToken{}, err
+	}
+	tok, err := t.get(id)
+	if err != nil {
+		return store.MCPToken{}, err
+	}
+	if tok.Scope != "" {
+		return store.MCPToken{}, errkind.New(errkind.Invalid, "an app let in to one plugin starts no chats")
+	}
+	if err := t.store.SetMCPTokenMode(id, string(mode)); err != nil {
+		return store.MCPToken{}, err
+	}
+	tok.PermissionMode = string(mode)
+	return tok, nil
 }

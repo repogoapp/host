@@ -458,3 +458,28 @@ func TestOAuthAllowStands(t *testing.T) {
 		t.Fatalf("its code stopped working: %s", st)
 	}
 }
+
+// The mode an app was allowed with changes later, and its next call reads it.
+func TestSetModeChangesAnAppsMode(t *testing.T) {
+	tokens := oauthTokens()
+	redirect := "https://claude.ai/api/mcp/auth_callback"
+	client := register(t, tokens, redirect)
+	verifier, id := startSignIn(t, tokens, client, redirect)
+	back, _ := url.Parse(approveWithCode(t, tokens, id, agent.PermissionFullAccess))
+	form := url.Values{"grant_type": {"authorization_code"}, "code": {back.Query().Get("code")}, "code_verifier": {verifier}, "redirect_uri": {redirect}}
+	rec := oauthDo(t, tokens, http.MethodPost, "/oauth/token", form.Encode(), "application/x-www-form-urlencoded")
+	var out struct {
+		AccessToken string `json:"access_token"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	tok, _ := tokens.Check(out.AccessToken)
+	if _, err := tokens.SetMode(tok.ID, "root"); err == nil {
+		t.Fatal("an unknown mode was saved")
+	}
+	if _, err := tokens.SetMode(tok.ID, agent.PermissionApprovalRequired); err != nil {
+		t.Fatal(err)
+	}
+	if tok, _ := tokens.Check(out.AccessToken); tok.PermissionMode != string(agent.PermissionApprovalRequired) {
+		t.Fatalf("mode %s", tok.PermissionMode)
+	}
+}

@@ -265,6 +265,7 @@ var unchecked = map[string]string{
 	"mcp.sign_in_status":  "same",
 	"mcp.token_tools":     "same",
 	"mcp.set_token_tools": "same",
+	"mcp.set_token_mode":  "same",
 
 	"tunnels.open":    "paired devices only, so it differs by transport on purpose; driven by TestPairedOnlyMethods",
 	"hosts.authorize": "paired devices only, and needs a host discovery found; denial driven by TestPairedOnlyMethods, the rest in internal/remotehost",

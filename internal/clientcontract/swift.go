@@ -64,7 +64,7 @@ var methodExports = map[string]bool{
 
 	"mcp.list": true, "mcp.rename": true, "mcp.set_enabled": true, "mcp.remove": true,
 	"mcp.call": true, "mcp.tokens": true, "mcp.delete_token": true, "mcp.sign_ins": true,
-	"mcp.approve_sign_in": true, "mcp.deny_sign_in": true, "mcp.sign_in_tools": true, "mcp.sign_in_status": true, "mcp.token_tools": true, "mcp.set_token_tools": true,
+	"mcp.approve_sign_in": true, "mcp.deny_sign_in": true, "mcp.sign_in_tools": true, "mcp.sign_in_status": true, "mcp.token_tools": true, "mcp.set_token_tools": true, "mcp.set_token_mode": true,
 
 	"pair.invite": true,
 
@@ -120,7 +120,7 @@ var appOnlyExports = map[string]bool{
 
 	"mcp.tokens": true, "mcp.delete_token": true, "mcp.sign_ins": true, "mcp.approve_sign_in": true,
 	"mcp.deny_sign_in": true, "mcp.sign_in_tools": true, "mcp.sign_in_status": true, "mcp.token_tools": true,
-	"mcp.set_token_tools": true,
+	"mcp.set_token_tools": true, "mcp.set_token_mode": true,
 
 	"plugins.list": true, "plugins.get": true, "plugins.keys": true, "plugins.create_key": true,
 	"plugins.delete_key": true,

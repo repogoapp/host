@@ -182,6 +182,12 @@ type SetTokenToolsParams struct {
 	Tools []string `json:"tools,omitempty"`
 }
 
+// SetTokenModeParams is the most a chat app ID starts or messages may get.
+type SetTokenModeParams struct {
+	ID             string `json:"id"`
+	PermissionMode string `json:"permission_mode"`
+}
+
 // AskWrites is the Ask that asks before everything that isn't a read.
 const AskWrites = "writes"
 
@@ -203,6 +209,7 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "mcp.sign_in_status", d.signInStatus, rpc.Paired)
 	rpc.Add(r, "mcp.token_tools", d.tokenTools, rpc.Paired)
 	rpc.Add(r, "mcp.set_token_tools", d.setTokenTools, rpc.Paired)
+	rpc.Add(r, "mcp.set_token_mode", d.setTokenMode, rpc.Paired)
 }
 
 func (d Deps) list(_ context.Context, _ rpc.Caller, a ListParams) (ListResult, error) {
@@ -297,6 +304,14 @@ func (d Deps) tokenTools(ctx context.Context, _ rpc.Caller, a TokenToolsParams) 
 
 func (d Deps) setTokenTools(ctx context.Context, _ rpc.Caller, a SetTokenToolsParams) (TokenToolsResult, error) {
 	return tokenTools(d.Server.SetAppTools(ctx, a.ID, a.All, a.Tools))
+}
+
+func (d Deps) setTokenMode(_ context.Context, _ rpc.Caller, a SetTokenModeParams) (Token, error) {
+	tok, err := d.Tokens.SetMode(a.ID, agent.PermissionMode(a.PermissionMode))
+	if err != nil {
+		return Token{}, err
+	}
+	return token(tok), nil
 }
 
 func tokenTools(all bool, switches []repogomcp.ToolSwitch, err error) (TokenToolsResult, error) {

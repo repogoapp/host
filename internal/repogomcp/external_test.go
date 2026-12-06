@@ -95,6 +95,13 @@ func (m *memTokens) SetMCPTokenTools(id string, tools []string) error {
 	return nil
 }
 
+func (m *memTokens) SetMCPTokenMode(id, mode string) error {
+	t := m.rows[id]
+	t.PermissionMode = mode
+	m.rows[id] = t
+	return nil
+}
+
 func (m *memTokens) DeleteMCPToken(id string) error {
 	delete(m.rows, id)
 	delete(m.secrets, id)

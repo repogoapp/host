@@ -162,6 +162,14 @@ func (s *Store) SetMCPTokenTools(id string, tools []string) error {
 	return nil
 }
 
+// SetMCPTokenMode sets the most a chat app id starts or messages may get.
+func (s *Store) SetMCPTokenMode(id, mode string) error {
+	if _, err := s.db.Exec(`UPDATE state.mcp_tokens SET permission_mode = ? WHERE id = ?`, mode, id); err != nil {
+		return fmt.Errorf("store: set mcp token mode: %w", err)
+	}
+	return nil
+}
+
 // TouchMCPToken records that id was used at (ms).
 func (s *Store) TouchMCPToken(id string, at int64) error {
 	if _, err := s.db.Exec(`UPDATE state.mcp_tokens SET last_used_at = ? WHERE id = ?`, at, id); err != nil {

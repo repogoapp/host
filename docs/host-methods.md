@@ -1442,6 +1442,24 @@ Result:
 - `all` bool
 - `tools` [object{TokenTool}]
 
+## `mcp.set_token_mode`
+
+Paired devices only: refused at the machine.
+
+Params:
+
+- `id` string
+- `permission_mode` string
+
+Result:
+
+- `id` string
+- `name` string
+- `permission_mode` string
+- `plugin` string (omitted when empty)
+- `created_at` int
+- `last_used_at` int (omitted when empty)
+
 ## `pair.begin`
 
 Local only: refused to a paired device.
