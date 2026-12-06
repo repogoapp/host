@@ -34,11 +34,12 @@ func Text(message string) string {
 
 // Split takes the recap off an agent's message: a <recap> line outside code
 // through </recap>, keeping what follows. One left open runs to the next fence
-// or the end and counts only with ui fences after it. Returns rest and recap.
+// or the end and counts only with ui fences after it. Failing that, a recap
+// closing the last prose line counts (splitInline). Returns rest and recap.
 func Split(message string) (rest, recap string, ok bool) {
 	start := recapLine(message)
 	if start < 0 {
-		return message, "", false
+		return splitInline(message)
 	}
 	body := message[start+strings.Index(message[start:], openTag)+len(openTag):]
 	after := ""
@@ -77,12 +78,101 @@ func Visible(text string, done bool) string {
 	if start := recapLine(text); start >= 0 {
 		return text[:start]
 	}
+	if start := inlineHold(text); start >= 0 {
+		return text[:start]
+	}
 	return text
 }
 
-// recapLine finds where the first <recap> line outside a code fence starts,
-// or the unfinished last line when it is still a prefix of one; -1 for none.
-func recapLine(text string) int {
+// splitInline takes off a recap some models write at the end of their last
+// line instead of on its own ("Done. <recap>Fixed it.</recap>"): the last
+// prose line outside code ends in </recap>, with only ui fences after it.
+func splitInline(message string) (rest, recap string, ok bool) {
+	last, end := -1, -1
+	eachLine(message, func(at, next int, line string, inFence bool) bool {
+		if !inFence && strings.TrimSpace(line) != "" {
+			last, end = at, at+len(line)
+		}
+		return true
+	})
+	if last < 0 {
+		return message, "", false
+	}
+	line := strings.TrimRight(message[last:end], " \t\r")
+	if !strings.HasSuffix(line, closeTag) {
+		return message, "", false
+	}
+	open := tagOutsideCode(line[:len(line)-len(closeTag)])
+	if open < 0 {
+		return message, "", false
+	}
+	after := message[end:]
+	for _, b := range parse(after) {
+		if b.kind != fence || b.info != "ui" {
+			return message, "", false
+		}
+	}
+	rest = strings.TrimRight(message[:last+open], " \t\n")
+	if after = strings.TrimSpace(after); after != "" {
+		rest = strings.TrimLeft(rest+"\n\n"+after, "\n")
+	}
+	return rest, strings.TrimSpace(line[open+len(openTag) : len(line)-len(closeTag)]), true
+}
+
+// inlineHold is where a streaming turn stops for a recap that may end a line
+// rather than start one: the first <recap> outside code, or the end of an
+// unfinished last line that may still become one; -1 for none. A tag that
+// turns out not to be the recap shows when the turn ends.
+func inlineHold(text string) int {
+	hold := -1
+	eachLine(text, func(at, next int, line string, inFence bool) bool {
+		if inFence {
+			return true
+		}
+		if i := tagOutsideCode(line); i >= 0 {
+			hold = at + i
+			return false
+		}
+		if next == len(text) && !strings.HasSuffix(text, "\n") {
+			if i := partialTag(line); i >= 0 {
+				hold = at + i
+			}
+		}
+		return true
+	})
+	return hold
+}
+
+// tagOutsideCode is the index of the first <recap> in line that isn't inside
+// inline code, or -1.
+func tagOutsideCode(line string) int {
+	for from := 0; ; {
+		i := strings.Index(line[from:], openTag)
+		if i < 0 {
+			return -1
+		}
+		if i += from; strings.Count(line[:i], "`")%2 == 0 {
+			return i
+		}
+		from = i + len(openTag)
+	}
+}
+
+// partialTag is where line ends in the start of a <recap> not yet complete
+// ("…done. <rec"), outside inline code, or -1.
+func partialTag(line string) int {
+	for n := len(openTag) - 1; n > 0; n-- {
+		if i := len(line) - n; i >= 0 && strings.HasSuffix(line, openTag[:n]) && strings.Count(line[:i], "`")%2 == 0 {
+			return i
+		}
+	}
+	return -1
+}
+
+// eachLine calls fn with each line of text, where it starts and the next
+// begins, and whether it sits in a code fence (its fence lines count as in);
+// fn returning false stops it.
+func eachLine(text string, fn func(at, next int, line string, inFence bool) bool) {
 	closing := ""
 	for at := 0; at < len(text); {
 		line := text[at:]
@@ -90,23 +180,39 @@ func recapLine(text string) int {
 		if i := strings.IndexByte(line, '\n'); i >= 0 {
 			line, next = line[:i], at+i+1
 		}
-		trimmed := strings.TrimLeft(line, " ")
+		inFence := closing != ""
 		switch {
-		case closing != "":
+		case inFence:
 			if t := strings.TrimSpace(line); strings.HasPrefix(t, closing) && strings.Trim(t, closing[:1]) == "" {
 				closing = ""
 			}
 		case fenceOpen.MatchString(line):
-			closing = fenceOpen.FindStringSubmatch(line)[1]
-		case len(line)-len(trimmed) <= 3 && strings.HasPrefix(trimmed, openTag):
-			return at
-		case next == len(text) && !strings.HasSuffix(text, "\n") && trimmed != "" &&
-			len(line)-len(trimmed) <= 3 && strings.HasPrefix(openTag, trimmed):
-			return at
+			closing, inFence = fenceOpen.FindStringSubmatch(line)[1], true
+		}
+		if !fn(at, next, line, inFence) {
+			return
 		}
 		at = next
 	}
-	return -1
+}
+
+// recapLine finds where the first <recap> line outside a code fence starts,
+// or the unfinished last line when it is still a prefix of one; -1 for none.
+func recapLine(text string) int {
+	start := -1
+	eachLine(text, func(at, next int, line string, inFence bool) bool {
+		trimmed := strings.TrimLeft(line, " ")
+		switch {
+		case inFence:
+		case len(line)-len(trimmed) <= 3 && strings.HasPrefix(trimmed, openTag):
+			start = at
+		case next == len(text) && !strings.HasSuffix(text, "\n") && trimmed != "" &&
+			len(line)-len(trimmed) <= 3 && strings.HasPrefix(openTag, trimmed):
+			start = at
+		}
+		return start < 0
+	})
+	return start
 }
 
 type blockKind int

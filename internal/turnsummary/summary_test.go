@@ -88,3 +88,57 @@ func TestTextCapsByRunes(t *testing.T) {
 		t.Fatalf("short = %q", got)
 	}
 }
+
+func TestRecapClosingTheLastLine(t *testing.T) {
+	cases := []struct{ name, message, rest, recap string }{
+		{"after prose", "Hi! What can I help with? <recap>Ready to help.</recap>", "Hi! What can I help with?", "Ready to help."},
+		{"after a paragraph", "Fixed it.\n\nTests pass. <recap>Fixed the bug; tests pass.</recap>\n", "Fixed it.\n\nTests pass.", "Fixed the bug; tests pass."},
+		{"then ui fence", "Done. <recap>Renamed it.</recap>\n\n```ui\n<Text>hi</Text>\n```", "Done.\n\n```ui\n<Text>hi</Text>\n```", "Renamed it."},
+		{"then go fence", "Done. <recap>Renamed it.</recap>\n\n```go\nx\n```", "", ""},
+		{"prose after", "Done. <recap>Renamed it.</recap>\n\nMore.", "", ""},
+		{"inline code", "Write `<recap>x</recap>`", "", ""},
+		{"quoted, then real", "Use `<recap>` tags. <recap>Explained.</recap>", "Use `<recap>` tags.", "Explained."},
+		{"in a fence", "```md\nA <recap>x</recap>\n```", "", ""},
+	}
+	for _, c := range cases {
+		rest, recap, ok := Split(c.message)
+		if c.recap == "" {
+			if ok || rest != c.message {
+				t.Errorf("%s: took %q, rest %q", c.name, recap, rest)
+			}
+			continue
+		}
+		if !ok || rest != c.rest || recap != c.recap {
+			t.Errorf("%s: Split = %q, %q, %v; want %q, %q", c.name, rest, recap, ok, c.rest, c.recap)
+		}
+	}
+}
+
+func TestVisibleHoldsAnInlineRecapBack(t *testing.T) {
+	message := "Hi! What can I help with? <recap>Ready to help.</recap>"
+	prev := ""
+	for i := 1; i <= len(message); i++ {
+		got := Visible(message[:i], false)
+		if !strings.HasPrefix(got, prev) {
+			t.Fatalf("at %d: %q does not extend %q", i, got, prev)
+		}
+		if strings.Contains(got, "<") {
+			t.Fatalf("at %d: shows part of the tag: %q", i, got)
+		}
+		prev = got
+	}
+	if got := Visible(message, true); got != "Hi! What can I help with?" {
+		t.Fatalf("done = %q", got)
+	}
+	// Quoted in inline code, or not a tag after all, it shows.
+	if got := Visible("Use `<recap>` tags", false); got != "Use `<recap>` tags" {
+		t.Fatalf("quoted = %q", got)
+	}
+	if got := Visible("a <rest", false); got != "a <rest" {
+		t.Fatalf("not a tag = %q", got)
+	}
+	// A mid-sentence tag that was not the recap shows when the turn ends.
+	if got := Visible("See <recap>x</recap> here.", true); got != "See <recap>x</recap> here." {
+		t.Fatalf("mid-sentence = %q", got)
+	}
+}

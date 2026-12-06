@@ -10,3 +10,8 @@ In one or two plain sentences, say what was done, whether it is proven
 (tested, tried on a device) or not, and anything waiting on the user. When
 the turn only answered a question, the recap is the answer. Don't restate
 the question or how you got there, and leave out file and code names.
+Start the recap on a new line, never at the end of a sentence:
+
+    The tests pass now.
+
+    <recap>Fixed the login bug; the tests pass.</recap>
