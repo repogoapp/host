@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -184,5 +185,22 @@ func TestShellEnv(t *testing.T) {
 	got, _ := json.Marshal(shellEnv([]string{"AWS_PROFILE=work", "EMPTY=", "bad"}))
 	if string(got) != `{"set":{"AWS_PROFILE":"work","EMPTY":""}}` {
 		t.Fatalf("policy %s", got)
+	}
+}
+
+func TestIsAuthError(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"workspace routing discovery unauthorized (401)":                                                             true,
+		"Your access token could not be refreshed because you have since logged out or signed in to another account": true,
+		"stream disconnected before completion":                                                                      false,
+		"":                                                                                                           false,
+	} {
+		var err error
+		if msg != "" {
+			err = errors.New(msg)
+		}
+		if got := isAuthError(err); got != want {
+			t.Errorf("isAuthError(%q) = %v, want %v", msg, got, want)
+		}
 	}
 }

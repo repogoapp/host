@@ -406,6 +406,11 @@ func parseEventMsg(l codexLine) []agent.Event {
 		return []agent.Event{{Kind: agent.EventTurnStarted, TurnID: l.Payload.TurnID}}
 
 	case "task_complete":
+		// Newer Codex ends a failed turn here too, with the error on it (a
+		// sign-in 401 writes no separate `error` line).
+		if message, failed := turnError(l.Payload.Error); failed {
+			return []agent.Event{{Kind: agent.EventTurnFailed, TurnID: l.Payload.TurnID, Error: message}}
+		}
 		return []agent.Event{{Kind: agent.EventTurnFinished, TurnID: l.Payload.TurnID}}
 
 	// Three event types end a turn: `task_complete`, `turn_aborted` (Stop) and
@@ -427,6 +432,19 @@ func parseEventMsg(l codexLine) []agent.Event {
 	}
 	// token_count and the rest are bookkeeping.
 	return nil
+}
+
+// turnError reads task_complete's error: null on success, else an object with
+// a message.
+func turnError(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", false
+	}
+	var e struct {
+		Message string `json:"message"`
+	}
+	_ = sonic.Unmarshal(raw, &e)
+	return cmp.Or(strings.TrimSpace(e.Message), "codex reported an error"), true
 }
 
 // parseResponseItem is the conversation itself: messages, tool calls and
@@ -575,7 +593,10 @@ type codexLine struct {
 		// event_msg
 		Message string `json:"message"`
 		TurnID  string `json:"turn_id"`
-		Goal    struct {
+		// task_complete's failure, {"message": …} since Codex 0.174. Raw so
+		// another line type's "error" of a different shape can't fail the line.
+		Error json.RawMessage `json:"error"`
+		Goal  struct {
 			Objective string `json:"objective"`
 			CreatedAt int64  `json:"createdAt"`
 			UpdatedAt int64  `json:"updatedAt"`

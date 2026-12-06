@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -104,6 +106,78 @@ func (b *background) start(ctx context.Context) error {
 		return fmt.Errorf("codex app-server daemon start: %w (%s)", err, lastLine(string(out)))
 	}
 	return nil
+}
+
+// repairAuth makes a running background server use the sign-in on disk. It
+// keeps the tokens it started with, so after a new sign-in every turn fails
+// until it reloads them (same account) or restarts (any other account). After
+// a turn the server's tokens failed, refused is true: that proves them stale,
+// so it restarts without trying a reload.
+func (b *background) repairAuth(ctx context.Context, refused bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	socket := codexappserver.SocketPath(b.home)
+	if _, err := os.Stat(socket); err != nil {
+		return // not running: the next start reads the new sign-in
+	}
+	if !refused && b.reload(ctx, socket) {
+		b.log.Info("Codex background server reloaded its sign-in")
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, backgroundStart)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, b.executable(), "app-server", "daemon", "restart")
+	cmd.Dir, cmd.Env = os.TempDir(), b.env()
+	cmd.WaitDelay = 5 * time.Second
+	if out, err := cmd.CombinedOutput(); err != nil {
+		b.log.Warn("Codex background server restart failed", "error", err, "output", lastLine(string(out)))
+		return
+	}
+	b.log.Info("Codex background server restarted for a new sign-in")
+}
+
+// reload asks the server to re-read the sign-in, and reports whether it now
+// holds the account auth.json names. account/read with refreshToken adopts a
+// changed auth.json for the same account; for another one it keeps answering
+// with the old account, which only the ids give away.
+func (b *background) reload(ctx context.Context, socket string) bool {
+	disk, ok := authClaims(filepath.Join(b.home, "auth.json"))
+	if !ok || disk.Auth.User == "" {
+		return false // an API key or no sign-in: nothing to compare
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	client, err := codexappserver.Dial(ctx, socket, codexappserver.Handlers{})
+	if err != nil {
+		return false
+	}
+	defer client.Close()
+	if client.Initialize(ctx) != nil {
+		return false
+	}
+	raw, err := client.Raw(ctx, "account/read", map[string]any{"refreshToken": true})
+	var answer struct {
+		UserID  string `json:"userId"`
+		Routing struct {
+			AccountID string `json:"chatgptAccountId"`
+		} `json:"workspaceRouting"`
+	}
+	if err != nil || json.Unmarshal(raw, &answer) != nil {
+		b.log.Info("Codex background server did not reload its sign-in", "error", err)
+		return false
+	}
+	return answer.UserID == disk.Auth.User && answer.Routing.AccountID == disk.Auth.Account
+}
+
+// isAuthError is a turn Codex failed because its tokens were refused, as
+// Codex 0.172–0.174 word it.
+func isAuthError(err error) bool {
+	if err == nil {
+		return false
+	}
+	m := strings.ToLower(err.Error())
+	return strings.Contains(m, "unauthorized (401)") ||
+		strings.Contains(m, "access token could not be refreshed")
 }
 
 // autoStart is whether Codex starts its background server for the terminal,

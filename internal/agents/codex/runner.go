@@ -80,6 +80,11 @@ func (r *runner) Send(ctx context.Context, req agent.TurnRequest, io agent.TurnI
 	result, err := s.send(ctx, req, io)
 	if err != nil {
 		r.pool.Retire(s.key, s)
+		// A new sign-in the shared server hasn't taken: fix it now, so the
+		// next send works.
+		if s.shared && r.background != nil && isAuthError(err) {
+			r.background.repairAuth(context.WithoutCancel(ctx), true)
+		}
 	}
 	return result, err
 }

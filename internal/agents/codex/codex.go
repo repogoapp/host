@@ -118,35 +118,44 @@ func codexPackage(ctx context.Context, goos, goarch string) (clitool.Package, er
 // auth.json, masking the email as it is read.
 // Decoded, not verified: it names the account on a screen and grants nothing.
 func codexAccount(path string) (*clitool.Account, string) {
+	claims, ok := authClaims(path)
+	if !ok || claims.Email == "" {
+		return nil, ""
+	}
+	return &clitool.Account{Email: clitool.MaskEmail(claims.Email)},
+		clitool.AccountKey(string(agent.KindCodex), claims.Auth.User, claims.Auth.Account)
+}
+
+// idClaims is what the host reads of the ChatGPT id_token.
+type idClaims struct {
+	Email string `json:"email"`
+	// The account id is the workspace on Team plans, so the user id too.
+	Auth struct {
+		User    string `json:"chatgpt_user_id"`
+		Account string `json:"chatgpt_account_id"`
+	} `json:"https://api.openai.com/auth"`
+}
+
+// authClaims decodes the id_token in auth.json at path.
+func authClaims(path string) (idClaims, bool) {
+	var claims idClaims
 	var file struct {
 		Tokens struct {
 			IDToken string `json:"id_token"`
 		} `json:"tokens"`
 	}
 	if !clitool.ReadJSON(path, &file) {
-		return nil, ""
+		return claims, false
 	}
 	parts := strings.Split(file.Tokens.IDToken, ".")
 	if len(parts) != 3 {
-		return nil, ""
+		return claims, false
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
 	if err != nil {
-		return nil, ""
+		return claims, false
 	}
-	var claims struct {
-		Email string `json:"email"`
-		// The account id is the workspace on Team plans, so the user id too.
-		Auth struct {
-			User    string `json:"chatgpt_user_id"`
-			Account string `json:"chatgpt_account_id"`
-		} `json:"https://api.openai.com/auth"`
-	}
-	if json.Unmarshal(payload, &claims) != nil || claims.Email == "" {
-		return nil, ""
-	}
-	return &clitool.Account{Email: clitool.MaskEmail(claims.Email)},
-		clitool.AccountKey(string(agent.KindCodex), claims.Auth.User, claims.Auth.Account)
+	return claims, json.Unmarshal(payload, &claims) == nil
 }
 
 // Provider owns this host's runner and provider-specific capabilities.
@@ -187,6 +196,11 @@ func (p *Provider) Definition() agent.Provider {
 	d := definition()
 	d.Tool.Home = p.home
 	d.Tool.AccountPath = p.accountPath
+	// The background server keeps the tokens it started with: hand it the
+	// new sign-in before the first chat fails on the old one.
+	if b := p.runner.background; b != nil {
+		d.Tool.Spec.AfterSignIn = func(ctx context.Context, _ string) { b.repairAuth(ctx, false) }
+	}
 	return d
 }
 
