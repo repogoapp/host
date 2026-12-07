@@ -40,7 +40,7 @@ func TestAgysToolsReadLikeClaudesAndCodexs(t *testing.T) {
 // name, are told apart by their arguments.
 func TestCallsRecordedByTitleAreToldByTheirArguments(t *testing.T) {
 	cases := []struct{ title, input, completed string }{
-		{"File .plans/LAYOUT.md", `{"Path":"/w/.plans/LAYOUT.md"}`, "Read LAYOUT.md"},
+		{"File .internal/.plans/LAYOUT.md", `{"Path":"/w/.plans/LAYOUT.md"}`, "Read LAYOUT.md"},
 		{"File hi.txt", `{"Path":"/w/hi.txt","Content":"hi"}`, "Edited hi.txt"},
 		{"File main.go", `{"Path":"/w/main.go","Target":"a","Replacement":"b"}`, "Edited main.go"},
 		{"rg -n \"x\" apps", `{"CommandLine":"rg -n \"x\" apps","toolSummary":"Search the apps"}`, "Search the apps"},
