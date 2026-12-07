@@ -36,7 +36,7 @@ Every push the host sends is sealed for the phone it goes to: alerts, Live Activ
 
 - **iOS:** `content-state` is `{"sealed": <box>}`. An agents start keeps `attributes: {"host_id"}`; a steps start sends `attributes: {"host_id", "sealed": <box>}`, and its alert is `RepoGo` / `An activity started`.
 - **Android:** the data map is `{"host_id", "v": "1", "kid", "box"}`, for Live Updates and alerts alike: an Android app at `push_seal` 1 opens both.
-- **iOS alerts,** for a phone at `push_seal` 2 (its notification service extension opens them): `aps` is `{"alert": {"title": "RepoGo", "body": "New notification"}, "sound": "default", "mutable-content": 1}`, beside it `host_id` and `sealed`, a box of purpose `alert` holding `title`, `subtitle`, `body`, `thread` and the tap `fields`. A turn's end also carries `"content-available": 1`, so iOS wakes the app to fetch the chat's new rows; the app keeps its own record of the boxes it fetched for, apart from the extension's. The collapse id is `hex(HMAC-SHA256(HKDF(secret, info "repogo-push-seal-v1 collapse"), id))`, first 16 bytes. An iPhone at 1 gets no alerts.
+- **iOS alerts,** for a phone at `push_seal` 2 (its notification service extension opens them): `aps` is `{"alert": {"title": "RepoGo", "body": "New notification"}, "sound": "default", "mutable-content": 1}`, beside it `host_id` and `sealed`, a box of purpose `alert` holding `title`, `subtitle`, `body`, `thread` and the tap `fields`. An alert that waits on the user (an approval, a question, a plugin's `priority: "high"`) also carries `"interruption-level": "time-sensitive"`, so it breaks through Focus; Android's `priority: "high"` stays inside the box. A turn's end also carries `"content-available": 1`, so iOS wakes the app to fetch the chat's new rows; the app keeps its own record of the boxes it fetched for, apart from the extension's. The collapse id is `hex(HMAC-SHA256(HKDF(secret, info "repogo-push-seal-v1 collapse"), id))`, first 16 bytes. An iPhone at 1 gets no alerts.
 
 ## What the phones refuse
 
@@ -54,4 +54,4 @@ Every push the host sends is sealed for the phone it goes to: alerts, Live Activ
 
 ## What stays visible
 
-The start alert's fixed text; that an iOS alert may wake the app (`content-available`); `event`, `timestamp`, `stale-date`, `dismissal-date`, `attributes-type`, `input-push-token`; the host id, token, grant, topic and environment; when and how often pushes go, and on Android their priority; the size to the nearest 32 bytes.
+The start alert's fixed text; that an iOS alert may wake the app (`content-available`) or is urgent (`interruption-level`); `event`, `timestamp`, `stale-date`, `dismissal-date`, `attributes-type`, `input-push-token`; the host id, token, grant, topic and environment; when and how often pushes go, and on Android their priority; the size to the nearest 32 bytes.

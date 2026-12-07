@@ -117,7 +117,8 @@ func (n *Notifier) Approval(ctx context.Context, a approvals.Approval) {
 		title: a.Asker + " asks", body: a.Title, collapse: "approval:" + a.ID,
 		fields: map[string]string{"host_id": n.hostID(), "kind": "approval", "approval_id": a.ID},
 		// So the phone has the question before the user opens it.
-		wake: true,
+		wake:   true,
+		urgent: true,
 	})
 }
 
@@ -247,6 +248,8 @@ func (n *Notifier) AppConnected(ctx context.Context, c AppConnected) {
 // PluginNotice is a plugin's alert: `plugins.Notice` as this package takes it.
 type PluginNotice struct {
 	Plugin, Root, Title, Body, Page, Collapse, URL string
+	// Priority "high" breaks through Focus, as an approval does; else normal.
+	Priority string
 }
 
 // Plugin pushes a plugin's alert to every paired phone. A tap opens the
@@ -259,6 +262,7 @@ func (n *Notifier) Plugin(ctx context.Context, notice PluginNotice) {
 	n.push(ctx, note{
 		title: notice.Title, body: notice.Body, thread: "plugin:" + notice.Plugin, collapse: collapse,
 		fields: map[string]string{"host_id": n.hostID(), "project": notice.Root, "page": notice.Page, "url": notice.URL},
+		urgent: notice.Priority == "high",
 	})
 }
 
@@ -294,6 +298,9 @@ type note struct {
 	// wake has iOS also wake the app in the background (content-available),
 	// so it can fetch what the alert is about before the user opens it.
 	wake bool
+	// urgent is an alert the user is waiting to act on: Time Sensitive on iOS,
+	// so it breaks through Focus, and the "Needs you" channel on Android.
+	urgent bool
 }
 
 // sealedAlert is what an iOS alert's box holds: everything the phone shows
@@ -324,6 +331,9 @@ func (m note) sealedAPNs(key []byte, host string, at int64) ([]byte, error) {
 	if m.wake {
 		aps["content-available"] = 1
 	}
+	if m.urgent {
+		aps["interruption-level"] = "time-sensitive"
+	}
 	return json.Marshal(map[string]any{
 		"aps":     aps,
 		"host_id": host,
@@ -339,6 +349,9 @@ func (m note) fcm(at int64) []byte {
 		"timestamp": strconv.FormatInt(at, 10)}
 	if m.subtitle != "" {
 		data["subtitle"] = m.subtitle
+	}
+	if m.urgent {
+		data["priority"] = "high"
 	}
 	for k, v := range m.fields {
 		if k == "kind" {
@@ -408,6 +421,7 @@ func (n *Notifier) NeedsYouAlert(ctx context.Context, w NeedsYou) {
 		body:     clip(cmp.Or(oneLine(w.Ask), fallback), 240),
 		thread:   w.ChatID, collapse: w.ChatID,
 		fields: map[string]string{"host_id": n.hostID(), "chat_id": w.ChatID, "kind": "needs_you", "project": w.CWD},
+		urgent: true,
 	})
 }
 

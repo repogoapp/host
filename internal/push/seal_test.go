@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/repogoapp/host/internal/approvals"
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/push/pushtest"
 	"github.com/repogoapp/host/internal/pushgate"
@@ -181,5 +182,58 @@ func TestTurnEndedIsSealedOnly(t *testing.T) {
 		alert.Body != "Fixed the token refresh; tests pass." || alert.Fields["kind"] != "turn_end" || alert.Fields["chat_id"] != "claude:s1" ||
 		alert.Fields["header"] != "Claude finished in web" || alert.Fields["project"] != "/code/web" {
 		t.Fatalf("opened %+v", alert)
+	}
+}
+
+// An alert the user must act on is Time Sensitive on iOS and "priority: high"
+// on Android; a plugin's alert is only when it asks.
+func TestUrgentAlerts(t *testing.T) {
+	key := bytes.Repeat([]byte{5}, pushseal.SecretSize)
+	for _, c := range []struct {
+		name   string
+		m      note
+		urgent bool
+	}{
+		{"plain", note{title: "Deploy failed"}, false},
+		{"urgent", note{title: "Ring Ada?", urgent: true}, true},
+	} {
+		apns, err := c.m.sealedAPNs(key, "h1", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ios struct {
+			APS map[string]any `json:"aps"`
+		}
+		var android map[string]string
+		if err := json.Unmarshal(apns, &ios); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(c.m.fcm(1), &android); err != nil {
+			t.Fatal(err)
+		}
+		if got := ios.APS["interruption-level"] == "time-sensitive"; got != c.urgent {
+			t.Errorf("%s: aps %v", c.name, ios.APS)
+		}
+		if got := android["priority"] == "high"; got != c.urgent {
+			t.Errorf("%s: fcm %v", c.name, android)
+		}
+	}
+
+	sender := &pushtest.Sender{}
+	store, _ := storeWithPhones(t)
+	n := New(store, sender, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx := context.Background()
+	n.Plugin(ctx, PluginNotice{Plugin: "watch", Title: "Site down", Priority: "high"})
+	n.NeedsYouAlert(ctx, NeedsYou{ChatID: "claude:s1", Title: "Approval needed"})
+	n.Approval(ctx, approvals.Approval{ID: "a1", Asker: "Claude", Title: "Ring Ada?"})
+	n.Plugin(ctx, PluginNotice{Plugin: "watch", Title: "Deploy done"})
+	if len(sender.Calls) != 4 {
+		t.Fatalf("calls %d", len(sender.Calls))
+	}
+	for i, call := range sender.Calls {
+		urgent := strings.Contains(string(call.Payload), `"interruption-level":"time-sensitive"`)
+		if urgent != (i < 3) {
+			t.Errorf("call %d urgent=%v: %s", i, urgent, call.Payload)
+		}
 	}
 }

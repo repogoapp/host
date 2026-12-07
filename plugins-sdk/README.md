@@ -696,7 +696,7 @@ Every method, handler and cron gets `ctx`:
 | `plugins()` | The plugins in the same folder, with their methods |
 | `host(method, params)` | Runs one of the host's methods that agents may call, and `actions.*` (`git.status`, `chats.list`, `actions.run`, …); others fail with `FORBIDDEN`, and so does a host write called from a read. One that doesn't exist fails with `INTERNAL`. It's how a host read reaches a card, which can't call the host's methods itself |
 | `mcp(server, tool, input)` | Runs a tool of an MCP server the user connected in RepoGo and switched on for the calling project; see below |
-| `notify({ title, body, page?, url?, collapse? })` | Alerts every paired phone; a tap opens `url` (an `https` or `itms-services` link) if set, else `page`, and alerts sharing `collapse` replace each other |
+| `notify({ title, body, page?, url?, collapse?, priority? })` | Alerts every paired phone; a tap opens `url` (an `https` or `itms-services` link) if set, else `page`, and alerts sharing `collapse` replace each other. `priority: "high"` is for what the user must act on soon (a site down): Time Sensitive on iOS, breaking through Focus, and the "Needs you" channel on Android |
 | `activity({ id, title, body?, page?, symbol?, tint?, label?, compactLabel?, progress?, timer?, status? })` | Shows or updates a Live Activity on every paired phone; see below |
 | `agent(prompt, { agent, project?, title?, timeout? })` | Starts a chat with `prompt` and waits for the agent's whole answer: `{ chatId, text }`; see below |
 | `emit(event, payload)` | Sends `<plugin>.<event>` to handlers |
@@ -715,7 +715,7 @@ watch: method(z.object({}), async (_, ctx) => {
   const down = await failing(ctx);
   if (!down.length) return null;
   const { text, chatId } = await ctx.agent(`Say in two sentences why ${down[0]} is down.`, { agent: "claude" });
-  await ctx.notify({ title: `${down[0]} is down`, body: text, page: `chat:${chatId}` });
+  await ctx.notify({ title: `${down[0]} is down`, body: text, page: `chat:${chatId}`, priority: "high" });
   return text;
 }),
 ```

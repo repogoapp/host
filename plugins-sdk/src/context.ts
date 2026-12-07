@@ -15,6 +15,8 @@ export type Notice = {
   url?: string;
   /** Alerts sharing a collapse id replace one another; defaults to the plugin and title. */
   collapse?: string;
+  /** `high` is for what the user must act on soon: Time Sensitive on iOS, the "Needs you" channel on Android. */
+  priority?: "normal" | "high";
 };
 
 /** A Live Activity's color: the cards' named colors, less `secondary`. */

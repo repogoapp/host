@@ -94,6 +94,8 @@ type Notice struct {
 	Page     string `json:"page"`
 	Collapse string `json:"collapse"`
 	URL      string `json:"url"`
+	// Priority "high" breaks through Focus; anything else is a normal alert.
+	Priority string `json:"priority"`
 }
 
 // server is one running plugins server and the connection to it.
