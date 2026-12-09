@@ -30,12 +30,12 @@ func TestInstallKitLoads(t *testing.T) {
 			if err := os.Symlink(filepath.Join(sdk, "node_modules", "zod"), filepath.Join(modules, "zod")); err != nil {
 				t.Fatal(err)
 			}
-			if err := InstallKit(context.Background(), plugins, tc.sdk); err != nil {
+			if err := InstallKit(context.Background(), nil, plugins, tc.sdk); err != nil {
 				t.Fatal(err)
 			}
 			stamp, _ := os.ReadFile(filepath.Join(modules, "@repogo", "plugins", kitMarker))
 			// A second start finds this build's kit and leaves it.
-			if err := InstallKit(context.Background(), plugins, tc.sdk); err != nil {
+			if err := InstallKit(context.Background(), nil, plugins, tc.sdk); err != nil {
 				t.Fatal(err)
 			}
 			again, _ := os.ReadFile(filepath.Join(modules, "@repogo", "plugins", kitMarker))
@@ -57,7 +57,7 @@ if (!sdk.definePlugin || !sdk.MethodError || !t.testRuntime) throw new Error("mi
 // Without a plugins folder there is nothing to install into.
 func TestInstallKitNoPlugins(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "plugins")
-	if err := InstallKit(context.Background(), dir, "../../plugins-sdk"); err != nil {
+	if err := InstallKit(context.Background(), nil, dir, "../../plugins-sdk"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {

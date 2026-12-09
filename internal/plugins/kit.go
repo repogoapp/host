@@ -24,8 +24,8 @@ const kitMarker = ".repogo-host"
 // node_modules, so plugins' tests and types use the kit the host runs: a
 // release's bundled kit, or on a dev host (sdk) a package of the SDK's source.
 // It skips a kit already this build's, does nothing without a plugins folder
-// or a bundled kit, and adds zod, the kit's one dependency, when missing.
-func InstallKit(ctx context.Context, plugins, sdk string) error {
+// or a bundled kit, and adds zod with bun, the kit's one dependency, when missing.
+func InstallKit(ctx context.Context, bun *Bun, plugins, sdk string) error {
 	if info, err := os.Stat(plugins); err != nil || !info.IsDir() {
 		return nil
 	}
@@ -36,7 +36,7 @@ func InstallKit(ctx context.Context, plugins, sdk string) error {
 	modules := filepath.Join(plugins, "node_modules")
 	// zod first: `bun add` reinstalls the folder's packages, npm's kit too.
 	if _, err := os.Stat(filepath.Join(modules, "zod")); errors.Is(err, fs.ErrNotExist) {
-		if err := addZod(ctx, plugins); err != nil {
+		if err := addZod(ctx, bun, plugins); err != nil {
 			return err
 		}
 	}
@@ -146,8 +146,8 @@ func writeKit(target string, files map[string][]byte) error {
 
 // addZod installs zod into the plugins folder, as `bun add` would have with
 // the kit from npm.
-func addZod(ctx context.Context, plugins string) error {
-	bun, err := bunPath()
+func addZod(ctx context.Context, bunner *Bun, plugins string) error {
+	bun, err := bunner.Path(ctx)
 	if err != nil {
 		return err
 	}

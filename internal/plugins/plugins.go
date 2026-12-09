@@ -51,6 +51,9 @@ type Config struct {
 	// Runtime is the plugins server's entry: the SDK's src/run.ts on a dev host,
 	// the unpacked bundle (Unpack) on a release; empty leaves plugins off.
 	Runtime string
+	// Bun is the host's own Bun that plugins run on; nil runs them on the
+	// user's.
+	Bun *Bun
 	// Socket is where the plugins server listens; DataDir holds the plugins'
 	// data, one folder per namespace a plugin names.
 	Socket  string
@@ -480,9 +483,9 @@ func (s *Service) running(ctx context.Context) (*server, error) {
 	if srv != nil {
 		return srv, nil
 	}
-	bun, err := bunPath()
+	bun, err := s.cfg.Bun.Path(ctx)
 	if err != nil {
-		return nil, errkind.ErrUnavailable.Errorf("plugins: install Bun (bun.sh) on this environment to run its plugins")
+		return nil, errkind.ErrUnavailable.Errorf("plugins: no Bun to run plugins on (%v); install Bun (bun.sh) on this environment", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
