@@ -136,6 +136,11 @@ func (s *Server) revoked(r device.Revoked) {
 func (s *Server) Listen() (net.Addr, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", s.handleWS)
+	if s.cfg.Stream != nil {
+		// The desktop app's live views of this machine's screens: the same
+		// hello as /ws, answered with the loopback token.
+		mux.HandleFunc("/stream", s.handleLocalStream)
+	}
 	if s.cfg.Mux != nil {
 		mux.Handle("/", s.guard(s.cfg.Mux))
 	}
@@ -247,9 +252,26 @@ func (s *Server) handleRemoteWS(w http.ResponseWriter, r *http.Request, unproven
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
+	if c := s.acceptLocal(w, r); c != nil {
+		newConn(s, c).run(r.Context())
+	}
+}
+
+// handleLocalStream is /stream on loopback: one media stream for a client on
+// this machine, after the same hello as /ws.
+func (s *Server) handleLocalStream(w http.ResponseWriter, r *http.Request) {
+	if c := s.acceptLocal(w, r); c != nil {
+		conn := newConn(s, c)
+		conn.stream = true
+		conn.run(r.Context())
+	}
+}
+
+// acceptLocal upgrades a loopback request; nil when it was refused.
+func (s *Server) acceptLocal(w http.ResponseWriter, r *http.Request) *websocket.Conn {
 	if !isLoopbackHost(r.Host) {
 		http.Error(w, "forbidden host", http.StatusForbidden)
-		return
+		return nil
 	}
 
 	// Origin only stops a browser from silently upgrading; a native client sends none.
@@ -259,11 +281,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		s.log.Warn("wsserver: accept failed", "err", err)
-		return
+		return nil
 	}
 	c.SetReadLimit(jsonrpc.MaxMessageBytes + wirecodec.Overhead)
-
-	newConn(s, c).run(r.Context())
+	return c
 }
 
 // attach makes c the device's current socket and routes its pushes here. It

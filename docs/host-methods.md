@@ -1554,8 +1554,6 @@ Result:
 
 ## `plugins.get`
 
-Paired devices only: refused at the machine.
-
 Params:
 
 - `project` string: As in plugins.list

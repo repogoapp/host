@@ -13,6 +13,7 @@ import (
 	"github.com/repogoapp/host/internal/hostclient"
 	"github.com/repogoapp/host/internal/rpc"
 	"github.com/repogoapp/host/internal/screens"
+	"github.com/repogoapp/host/internal/testhost"
 )
 
 // echoStream sends the request back as two frames, then the device's first
@@ -89,5 +90,35 @@ func TestRelayListenerServesStream(t *testing.T) {
 	r.url = streamURL(r.url)
 	if _, err := r.dial(t, id, r.pin, func(cfg *hostclient.Config) { cfg.Stream = []byte(`{}`) }); err != nil {
 		t.Fatalf("/stream on the relay's listener: %v", err)
+	}
+}
+
+// The loopback listener serves /stream to a same-machine client with the
+// token, as the desktop app views this machine's simulators.
+func TestLoopbackServesStreamWithTheToken(t *testing.T) {
+	r := newRemote(t)
+	addr, err := r.srv.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	desktop, _ := device.Generate()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	dial := func(token string) (*hostclient.Client, error) {
+		return hostclient.Dial(ctx, hostclient.Config{
+			URL: "ws://" + addr.String() + "/stream", Identity: desktop, Unsigned: true, LocalToken: token,
+			Platform: "desktop", Label: "Desktop", Stream: []byte(`{"screen":"sim"}`),
+		})
+	}
+	if _, err := dial("wrong"); err == nil {
+		t.Fatal("a wrong token opened a stream")
+	}
+	c, err := dial(testhost.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if binary, b, err := c.Next(ctx); err != nil || !binary || string(b) != `{"screen":"sim"}` {
+		t.Fatalf("frame = %v %q %v, want the request back", binary, b, err)
 	}
 }

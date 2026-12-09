@@ -96,11 +96,15 @@ func (c *conn) serveStream(ctx context.Context) {
 }
 
 // holdStream counts a stream socket among the device's open ones, so a
-// revocation closes it; false when the device was revoked during its hello.
+// revocation closes it; false when a paired device was revoked during its
+// hello. A local caller (the token) has no pairing to lose.
 func (s *Server) holdStream(c *conn) bool {
 	s.mu.Lock()
 	s.open[c] = struct{}{}
 	s.mu.Unlock()
+	if c.caller.Scope != rpc.ScopeRemote {
+		return true
+	}
 	_, err := s.cfg.Devices.Peer(c.caller.Device)
 	return err == nil
 }

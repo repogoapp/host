@@ -124,10 +124,10 @@ type KeyParams struct {
 }
 
 func Register(r *rpc.Router, d Deps) {
-	// For devices and `repogo plugins` on this machine; not a tool, so agents
+	// For devices, the desktop app and `repogo plugins` on this machine; not a tool, so agents
 	// and plugins can't call it (they have the plugins tool and ctx.plugins).
 	rpc.Add(r, "plugins.list", d.list)
-	rpc.Add(r, "plugins.get", d.get, rpc.Paired)
+	rpc.Add(r, "plugins.get", d.get)
 	rpc.Add(r, "plugins.logs", d.logs, rpc.MCP, rpc.NotRemote, rpc.Tool("The console lines plugins wrote, newest first, each with the plugin, "+
 		"the method and the call that wrote it, and errors methods threw. Read it when a plugin or a card showing one misbehaves. "+
 		"An agent reads the text of lines its own chat's calls wrote; a line from another caller (a card, a cron, another chat) "+
