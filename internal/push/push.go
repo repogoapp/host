@@ -518,11 +518,10 @@ type TurnEnd struct {
 }
 
 // Reply is a finished turn's rows for the phone to save into the chat's
-// file, so a tap or a return opens on the reply with no fetch: the rows after
-// the prompt as chats.messages answers from there (chatwire.Page), and the
-// cache and host version they join a file of. Only a phone at
-// pushseal.FeatureAlertReplies gets it, and only where the push still fits
-// (Notifier.sealed); any other is woken to fetch (`wake`).
+// file, so a tap opens on the reply with no fetch: the rows after the prompt
+// as chats.messages answers them (chatwire.Page), with the cache and host
+// version they join. Only a phone at pushseal.FeatureAlertReplies gets it,
+// where the push still fits (Notifier.sealed); any other wakes to fetch.
 type Reply struct {
 	CacheEpoch  string `json:"cache_epoch"`
 	HostVersion string `json:"host_version"`

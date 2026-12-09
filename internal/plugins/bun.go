@@ -77,7 +77,7 @@ func (b *Bun) log() *slog.Logger {
 	if b.Log != nil {
 		return b.Log
 	}
-	return slog.Default()
+	return slog.New(slog.DiscardHandler)
 }
 
 // ensure returns this version's binary, downloading it when it's missing, and

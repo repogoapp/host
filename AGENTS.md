@@ -40,7 +40,7 @@ same holds for methods: `go test ./internal/rpc/conformance -update` rewrites
 `HostContract/HostAPI.swift`: params and result as Swift types for the methods in
 `clientcontract.methodExports` (all of them cost the App Clip about 1 MB). Those
 only the full app names (`appOnlyExports`) go to the app's own target instead,
-`repogo/repogo/Services/HostAPI+App.swift`, which the Clip doesn't link. Export a
+`Packages/RepoGoApp/Sources/RepoGoApp/Services/HostAPI+App.swift`, which the Clip doesn't link. Export a
 new one, list it there too if the Clip never names it, then rerun `-update`. The same run writes the Android
 client's `HostAPI.kt` (events included) and the desktop client's `HostAPI.ts` from the same types and names.
 

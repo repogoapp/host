@@ -9,12 +9,12 @@ import (
 
 const (
 	swiftTypes = "../../../../swift/Packages/RemoteTransport/Sources/HostContract/HostAPI.swift"
-	// The full app's own methods, in its target: the App Clip doesn't link them.
-	swiftAppTypes = "../../../../swift/repogo/repogo/Services/HostAPI+App.swift"
+	// The full app's own methods, in RepoGoApp: the App Clip doesn't link them.
+	swiftAppTypes = "../../../../swift/Packages/RepoGoApp/Sources/RepoGoApp/Services/HostAPI+App.swift"
 )
 
 // Explicit exports keep unrelated feature contracts out of the Clip, and the
-// app's own methods are in the app's target, which the Clip doesn't link.
+// app's own methods are in RepoGoApp, which the Clip doesn't link.
 func TestSwiftTypesMatchRouter(t *testing.T) {
 	testhost.SkipWithoutClient(t, "../../../../swift")
 	specs := newHost(t).router.Specs()
