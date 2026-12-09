@@ -15,7 +15,7 @@ func (m *Manager) attend(a Attention) { m.onAttention(a) }
 // up from its final message the way the chat list's row is.
 func ended(chatID store.ChatID, turnID, stopReason, errMsg, final string, answerable bool) Attention {
 	a := Attention{ChatID: string(chatID), TurnID: turnID, Kind: AttentionFinished,
-		Summary: turnsummary.Text(final), Answerable: answerable}
+		Summary: turnsummary.Text(final), Answerable: answerable, Final: final}
 	switch stopReason {
 	case "stopped":
 		a.Kind = AttentionStopped

@@ -237,3 +237,86 @@ func TestUrgentAlerts(t *testing.T) {
 		}
 	}
 }
+
+// A turn's end carries its reply in the box, deflated, to an iPhone that
+// saves it; one at FeatureAlerts, or a reply too big for a push, gets the
+// alert alone.
+func TestTurnEndCarriesTheReply(t *testing.T) {
+	store, iphone := storeWithPhones(t)
+	small, _ := json.Marshal(Reply{CacheEpoch: "e1", HostVersion: "1.2.3",
+		Page: map[string]any{"chat_id": "claude:s1", "events": []map[string]any{{"index": 4, "kind": "text", "text": "Done."}}}})
+	send := func(level int, reply json.RawMessage) sealedAlert {
+		t.Helper()
+		if err := store.SetClient(iphone, device.Client{Platform: "ios", Features: map[string]int{device.FeaturePushSeal: level}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.SetPushKey(iphone, testKey); err != nil {
+			t.Fatal(err)
+		}
+		sender := &pushtest.Sender{}
+		n := New(store, sender, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		n.TurnEnded(context.Background(), TurnEnd{ChatID: "claude:s1", Agent: "claude", Sender: iphone, Summary: "Done.", Reply: reply})
+		if len(sender.Calls) != 1 {
+			t.Fatalf("%d pushes", len(sender.Calls))
+		}
+		if len(sender.Calls[0].Payload) > pushLimit {
+			t.Fatalf("push is %d bytes", len(sender.Calls[0].Payload))
+		}
+		return opened(t, store, sender.Calls[0].Payload)
+	}
+
+	if got := send(pushseal.FeatureAlertReplies, small); string(got.Reply) != string(small) || got.Title == "" {
+		t.Fatalf("level 3 opened %+v", got)
+	}
+	if got := send(pushseal.FeatureAlerts, small); got.Reply != nil || got.Title == "" {
+		t.Fatalf("level 2 got a reply: %s", got.Reply)
+	}
+	big, _ := json.Marshal(Reply{Page: map[string]any{"text": base64Like(6000)}})
+	if got := send(pushseal.FeatureAlertReplies, big); got.Reply != nil || got.Title == "" {
+		t.Fatal("a reply too big for a push was carried")
+	}
+}
+
+// base64Like is n characters that don't compress, as a long varied reply.
+func base64Like(n int) string {
+	key := bytes.Repeat([]byte{9}, pushseal.SecretSize)
+	env, _ := pushseal.Seal(key, "h", pushseal.FCM, "", strings.Repeat("x", n))
+	return env.Box[:n]
+}
+
+// An Android phone at FeatureAlertReplies gets the reply in its data map's
+// box, as `reply`, the rows' JSON; one at 1 gets the alert alone.
+func TestAndroidTurnEndCarriesTheReply(t *testing.T) {
+	store, _ := storeWithPhones(t)
+	android, _ := device.Generate()
+	if err := store.Add(device.Peer{ID: android.ID, Public: android.Public}); err != nil {
+		t.Fatal(err)
+	}
+	fcm := android.GrantPush(store.Identity().ID, device.PushTarget{Service: device.PushFCM, Token: "fJ3x:APA91b"})
+	if err := store.RegisterPush(android.ID, "", fcm); err != nil {
+		t.Fatal(err)
+	}
+	reply, _ := json.Marshal(Reply{CacheEpoch: "e1", HostVersion: "1.2.3", Page: map[string]any{"chat_id": "claude:s1"}})
+	send := func(level int) map[string]string {
+		t.Helper()
+		if err := store.SetClient(android.ID, device.Client{Platform: "android", Features: map[string]int{device.FeaturePushSeal: level}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.SetPushKey(android.ID, testKey); err != nil {
+			t.Fatal(err)
+		}
+		sender := &pushtest.Sender{}
+		n := New(store, sender, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		n.TurnEnded(context.Background(), TurnEnd{ChatID: "claude:s1", Agent: "claude", Sender: android.ID, Summary: "Done.", Reply: reply})
+		if len(sender.Calls) != 1 || len(sender.Calls[0].Payload) > pushLimit {
+			t.Fatalf("%d pushes", len(sender.Calls))
+		}
+		return openedData(t, store, sender.Calls[0].Payload)
+	}
+	if got := send(pushseal.FeatureAlertReplies); got["reply"] != string(reply) || got["alert_kind"] != "turn_end" {
+		t.Fatalf("level 3 opened %v", got)
+	}
+	if got := send(pushseal.FeatureLiveActivities); got["reply"] != "" || got["alert_kind"] != "turn_end" {
+		t.Fatalf("level 1 got a reply: %v", got)
+	}
+}

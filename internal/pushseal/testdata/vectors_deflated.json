@@ -1,0 +1,16 @@
+[
+  {
+    "secret": "5555555555555555555555555555555555555555555555555555555555555555",
+    "kid": "ff668f3d",
+    "nonce": "060606060606060606060606",
+    "host": "Hk3vA9",
+    "purpose": "alert",
+    "bind": "",
+    "body": "{\"title\":\"Fix the login bug\",\"body\":\"Fixed it.\",\"fields\":{\"chat_id\":\"claude:s1\",\"kind\":\"turn_end\"},\"reply\":{\"cache_epoch\":\"e1\",\"host_version\":\"1.2.3\",\"page\":{\"chat_id\":\"claude:s1\",\"events\":[{\"index\":4,\"kind\":\"text\",\"text\":\"Fixed the token refresh; tests pass. Fixed the token refresh; tests pass.\"}]}}}",
+    "sealed": {
+      "v": 1,
+      "kid": "ff668f3d",
+      "box": "BgYGBgYGBgYGBgYG5J2oU6LokzGcTrUXSqjGoXhTHc2pn3mL7JZvpAHl_gW5hAGDGJBEyunXCwJ6cQ_4cSw_jyHqy5-7EXwXMQLyfSCnlvC2uEZwi2wpqVPF9ntVtRMH92uB_9hcfABo3h-xA2s1bpifyaJxIOjjL0V_0p7U95AxFcJhn9YF6WnCv3i9wYjRS1V4OUJ7z9qYjf3ryVAhtlnX6XCqg1cD670K3mKmssQzr1Ryqh5frI71DBsmHt9zMh1rjwUfJFG15CB8Rmx7qpTAo8riwo7eM7OECw"
+    }
+  }
+]

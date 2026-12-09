@@ -354,7 +354,7 @@ func TestPushKeyRoundTrip(t *testing.T) {
 	if err := call(t, c, "devices.hello", devices.HelloParams{Client: sealing}, &hello); err != nil {
 		t.Fatalf("devices.hello: %v", err)
 	}
-	if hello.PushSeal != pushseal.FeatureAlerts || hello.PushKeyID != "" {
+	if hello.PushSeal != pushseal.FeatureAlertReplies || hello.PushKeyID != "" {
 		t.Fatalf("hello before a key = %+v", hello)
 	}
 	if err := call(t, c, "devices.push_key", devices.PushKeyParams{Secret: make([]byte, 16)}, nil); err == nil {

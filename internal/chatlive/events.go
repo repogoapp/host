@@ -179,6 +179,9 @@ type Attention struct {
 	// False for a turn in the user's terminal: turns.respond cannot reach it.
 	// An ended turn that is answerable gets the chat's composer in the phone's alert.
 	Answerable bool `json:"answerable"`
+	// Final is an ended turn's last message as the agent wrote it, for the
+	// host's own alert; phones get Summary.
+	Final string `json:"-"`
 }
 
 func (Attention) Method() string { return "chats.attention" }

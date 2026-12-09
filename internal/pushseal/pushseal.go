@@ -5,6 +5,8 @@
 package pushseal
 
 import (
+	"bytes"
+	"compress/flate"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
@@ -17,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 )
 
 // Version is the box version this host seals.
@@ -24,10 +27,13 @@ const Version = 1
 
 // The levels of a phone's push_seal feature: at FeatureLiveActivities it opens
 // Live Activity boxes (and, on Android, alerts); at FeatureAlerts an iPhone's
-// notification service extension opens alerts too.
+// notification service extension opens alerts too; at FeatureAlertReplies it
+// also opens deflated boxes (SealDeflated), and saves the reply a turn's end
+// alert carries.
 const (
 	FeatureLiveActivities = 1
 	FeatureAlerts         = 2
+	FeatureAlertReplies   = 3
 )
 
 // SecretSize is the length of the secret a phone sends.
@@ -39,8 +45,13 @@ const (
 	// The frame pads its body to a multiple of this, so small changes in
 	// counts or text don't show in the length.
 	padTo = 32
-	// formatJSON is the frame's only format.
-	formatJSON = 1
+	// formatJSON is a frame holding JSON; formatDeflated one holding JSON
+	// deflated (raw DEFLATE, RFC 1951), opened only by a phone at
+	// FeatureAlertReplies.
+	formatJSON     = 1
+	formatDeflated = 2
+	// maxInflated is the most a deflated frame may open to.
+	maxInflated = 1 << 20
 )
 
 // The purposes a box is sealed for; with the bind, they are its associated
@@ -77,10 +88,25 @@ func Seal(secret []byte, host, purpose, bind string, body any) (Envelope, error)
 	if err != nil {
 		return Envelope{}, err
 	}
-	return sealBytes(secret, host, purpose, bind, plain, rand.Read)
+	return sealBytes(secret, host, purpose, bind, formatJSON, plain, rand.Read)
 }
 
-func sealBytes(secret []byte, host, purpose, bind string, plain []byte, random func([]byte) (int, error)) (Envelope, error) {
+// SealDeflated is Seal with the JSON deflated before it is sealed (a sealed
+// box doesn't compress), for a phone at FeatureAlertReplies: about half the
+// size for a chat's rows.
+func SealDeflated(secret []byte, host, purpose, bind string, body any) (Envelope, error) {
+	plain, err := json.Marshal(body)
+	if err != nil {
+		return Envelope{}, err
+	}
+	deflated, err := deflate(plain)
+	if err != nil {
+		return Envelope{}, err
+	}
+	return sealBytes(secret, host, purpose, bind, formatDeflated, deflated, rand.Read)
+}
+
+func sealBytes(secret []byte, host, purpose, bind string, format byte, plain []byte, random func([]byte) (int, error)) (Envelope, error) {
 	aead, err := newAEAD(secret)
 	if err != nil {
 		return Envelope{}, err
@@ -92,7 +118,7 @@ func sealBytes(secret []byte, host, purpose, bind string, plain []byte, random f
 	if _, err := random(nonce); err != nil {
 		return Envelope{}, err
 	}
-	box := aead.Seal(nonce, nonce, frame(plain), associated(host, purpose, bind))
+	box := aead.Seal(nonce, nonce, frame(format, plain), associated(host, purpose, bind))
 	return Envelope{V: Version, KID: KeyID(secret), Box: base64.RawURLEncoding.EncodeToString(box)}, nil
 }
 
@@ -110,14 +136,18 @@ func Open(secret []byte, host, purpose, bind string, e Envelope) ([]byte, error)
 		return nil, errOpen
 	}
 	framed, err := aead.Open(nil, box[:nonceSize], box[nonceSize:], associated(host, purpose, bind))
-	if err != nil || len(framed) < 3 || framed[0] != formatJSON {
+	if err != nil || len(framed) < 3 || (framed[0] != formatJSON && framed[0] != formatDeflated) {
 		return nil, errOpen
 	}
 	n := int(binary.BigEndian.Uint16(framed[1:3]))
 	if 3+n > len(framed) {
 		return nil, errOpen
 	}
-	return framed[3 : 3+n], nil
+	body := framed[3 : 3+n]
+	if framed[0] == formatDeflated {
+		return inflate(body)
+	}
+	return body, nil
 }
 
 // newAEAD is AES-256-GCM under the key HKDF derives from secret.
@@ -152,12 +182,37 @@ func CollapseID(secret []byte, id string) string {
 	return hex.EncodeToString(mac.Sum(nil)[:16])
 }
 
+// deflate is plain as a formatDeflated frame holds it.
+func deflate(plain []byte) ([]byte, error) {
+	var out bytes.Buffer
+	w, err := flate.NewWriter(&out, flate.BestCompression)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := w.Write(plain); err != nil {
+		return nil, err
+	}
+	if err := w.Close(); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// inflate undoes deflate, refusing a body that opens past maxInflated.
+func inflate(body []byte) ([]byte, error) {
+	plain, err := io.ReadAll(io.LimitReader(flate.NewReader(bytes.NewReader(body)), maxInflated+1))
+	if err != nil || len(plain) > maxInflated {
+		return nil, errOpen
+	}
+	return plain, nil
+}
+
 // frame is the plaintext: format, body length, body, zeros to a multiple of padTo.
-func frame(body []byte) []byte {
+func frame(format byte, body []byte) []byte {
 	n := 3 + len(body)
 	padded := (n + padTo - 1) / padTo * padTo
 	out := make([]byte, 3, padded)
-	out[0] = formatJSON
+	out[0] = format
 	binary.BigEndian.PutUint16(out[1:], uint16(len(body)))
 	out = append(out, body...)
 	return append(out, make([]byte, padded-n)...)

@@ -64,7 +64,7 @@ func TestOpenRefuses(t *testing.T) {
 func TestPadding(t *testing.T) {
 	key := secret(1)
 	size := func(body string) int {
-		env, _ := sealBytes(key, "h", FCM, "", []byte(body), zeroRandom)
+		env, _ := sealBytes(key, "h", FCM, "", formatJSON, []byte(body), zeroRandom)
 		return len(env.Box)
 	}
 	if size(`{"working":1}`) != size(`{"working":10}`) {
@@ -72,7 +72,7 @@ func TestPadding(t *testing.T) {
 	}
 	for n := range 100 {
 		box, _ := base64.RawURLEncoding.DecodeString(func() string {
-			env, _ := sealBytes(key, "h", FCM, "", bytes.Repeat([]byte("a"), n), zeroRandom)
+			env, _ := sealBytes(key, "h", FCM, "", formatJSON, bytes.Repeat([]byte("a"), n), zeroRandom)
 			return env.Box
 		}())
 		const tagSize = 16 // GCM's
@@ -122,7 +122,7 @@ func TestVectors(t *testing.T) {
 	}
 	var got []vector
 	for _, c := range cases {
-		env, err := sealBytes(c.secret, c.host, c.purpose, c.bind, []byte(c.body), fixedRandom(c.nonce))
+		env, err := sealBytes(c.secret, c.host, c.purpose, c.bind, formatJSON, []byte(c.body), fixedRandom(c.nonce))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -153,5 +153,68 @@ func TestVectors(t *testing.T) {
 	}
 	if !bytes.Equal(want, data) {
 		t.Fatal("vectors changed; run: go test ./internal/pushseal -update, and update the phones if the format moved")
+	}
+}
+
+// A deflated box opens to the JSON sealed, and is smaller than the same
+// JSON sealed plain once it's big enough to compress.
+func TestSealDeflatedOpens(t *testing.T) {
+	key := secret(7)
+	body := map[string]string{"text": string(bytes.Repeat([]byte("the same words again "), 100))}
+	env, err := SealDeflated(key, "host1", Alert, "", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := Open(key, "host1", Alert, "", env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := json.Marshal(body)
+	if !bytes.Equal(opened, want) {
+		t.Fatalf("opened %q", opened)
+	}
+	plain, _ := Seal(key, "host1", Alert, "", body)
+	if len(env.Box) >= len(plain.Box) {
+		t.Fatalf("deflated box %d not smaller than plain %d", len(env.Box), len(plain.Box))
+	}
+	// One that would open past maxInflated is refused, not cut short.
+	big, _ := deflate(make([]byte, maxInflated+1))
+	env, _ = sealBytes(key, "host1", Alert, "", formatDeflated, big, zeroRandom)
+	if _, err := Open(key, "host1", Alert, "", env); err == nil {
+		t.Fatal("opened a box past maxInflated")
+	}
+}
+
+// TestDeflatedVectors pins a deflated box (SealDeflated), in its own file so
+// a phone not yet at FeatureAlertReplies isn't asked to open it. Body is the
+// JSON the box opens to.
+func TestDeflatedVectors(t *testing.T) {
+	body := `{"title":"Fix the login bug","body":"Fixed it.","fields":{"chat_id":"claude:s1","kind":"turn_end"},"reply":{"cache_epoch":"e1","host_version":"1.2.3","page":{"chat_id":"claude:s1","events":[{"index":4,"kind":"text","text":"Fixed the token refresh; tests pass. Fixed the token refresh; tests pass."}]}}}`
+	deflated, err := deflate([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, nonce := secret(0x55), bytes.Repeat([]byte{0x06}, nonceSize)
+	env, err := sealBytes(key, "Hk3vA9", Alert, "", formatDeflated, deflated, fixedRandom(nonce))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened, err := Open(key, "Hk3vA9", Alert, "", env); err != nil || string(opened) != body {
+		t.Fatalf("does not open: %v", err)
+	}
+	data, _ := json.MarshalIndent([]vector{{
+		Secret: hex.EncodeToString(key), KID: KeyID(key), Nonce: hex.EncodeToString(nonce),
+		Host: "Hk3vA9", Purpose: Alert, Body: body, Sealed: env,
+	}}, "", "  ")
+	data = append(data, '\n')
+	path := filepath.Join("testdata", "vectors_deflated.json")
+	if *update {
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if want, err := os.ReadFile(path); err != nil || !bytes.Equal(want, data) {
+		t.Fatalf("deflated vector changed or missing (%v); run: go test ./internal/pushseal -update", err)
 	}
 }

@@ -39,7 +39,7 @@ type HelloParams struct {
 type HelloResult struct {
 	Push []device.HeldPush `json:"push" wire:"array"`
 	// PushSeal is the highest push_seal level this host seals for
-	// (pushseal.FeatureAlerts); a phone that opens boxes sends a key with
+	// (pushseal.FeatureAlertReplies); a phone that opens boxes sends a key with
 	// devices.push_key.
 	PushSeal int `json:"push_seal,omitempty"`
 	// PushKeyID names the key the host holds for this phone (pushseal.KeyID),
@@ -121,7 +121,7 @@ func (d Deps) hello(_ context.Context, c rpc.Caller, a HelloParams) (HelloResult
 	if err := d.Store.SetClient(c.Device, a.Client); err != nil {
 		return HelloResult{}, err
 	}
-	result := HelloResult{Push: d.Store.HeldPush(c.Device), PushSeal: pushseal.FeatureAlerts}
+	result := HelloResult{Push: d.Store.HeldPush(c.Device), PushSeal: pushseal.FeatureAlertReplies}
 	if peer, err := d.Store.Peer(c.Device); err == nil && len(peer.PushKey) > 0 {
 		result.PushKeyID = pushseal.KeyID(peer.PushKey)
 	}

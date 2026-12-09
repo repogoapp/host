@@ -758,10 +758,15 @@ func (h *Host) attention(at chatlive.Attention) {
 		})
 		return
 	}
-	go h.alerts.TurnEnded(h.ctx, push.TurnEnd{
+	end := push.TurnEnd{
 		ChatID: at.ChatID, Agent: row.Agent, Project: project, CWD: row.CWD, Sender: sender, Kind: at.Kind,
 		Prompt: row.LastUserMessagePreview, Title: row.Title, Summary: at.Summary, Error: at.Error,
-	})
+	}
+	// The alert waits for the turn's rows to be saved (turnReply).
+	go func() {
+		end.Reply = h.turnReply(at)
+		h.alerts.TurnEnded(h.ctx, end)
+	}()
 }
 
 // pushChanged has the Live Activities push again when a phone's card token

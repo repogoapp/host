@@ -12,7 +12,7 @@ Every push the host sends is sealed for the phone it goes to: alerts, Live Activ
 
 ## Negotiation
 
-- The phone sends feature `push_seal` in `devices.hello`: 1 opens Live Activity and Android boxes, 2 also has an iPhone's notification service extension open alerts. The host answers the level it seals for, now 2; an older host answers nothing, and the phone sends no key.
+- The phone sends feature `push_seal` in `devices.hello`: 1 opens Live Activity and Android boxes, 2 also has an iPhone's notification service extension open alerts, 3 also opens deflated boxes and saves the reply a turn's end alert carries. The host answers the level it seals for, now 3; an older host answers nothing, and the phone sends no key.
 - **Nothing goes out in the clear.** A phone gets Live Activity or Live Update pushes only when the host holds its key and its `push_seal` is at least 1, and alerts only at 2 on iOS (its notification service extension) or 1 on Android. Any other phone, an app from before sealing included, gets no pushes from this host.
 - A hello without the feature drops the key.
 
@@ -21,7 +21,7 @@ Every push the host sends is sealed for the phone it goes to: alerts, Live Activ
 `{"v": 1, "kid": "<8 hex>", "box": "<base64url, no padding>"}`
 
 - `box` = `nonce(12) ‖ ciphertext ‖ tag(16)`, AES-256-GCM under `enc`, a random nonce each time.
-- Plaintext: `0x01 ‖ length(2, big-endian) ‖ JSON ‖ zeros to a multiple of 32 bytes`.
+- Plaintext: `format(1) ‖ length(2, big-endian) ‖ body ‖ zeros to a multiple of 32 bytes`. Format `0x01`'s body is JSON; format `0x02`'s is the JSON deflated (raw DEFLATE, RFC 1951), sealed only for a phone at `push_seal` 3, which opens it to at most 1 MB.
 - Associated data: `"repogo-push-seal-v1"`, then host id, purpose and bind, each prefixed with its 2-byte big-endian length.
 
 | Purpose | Bind | JSON |
@@ -30,12 +30,12 @@ Every push the host sends is sealed for the phone it goes to: alerts, Live Activ
 | `steps.attrs` | empty | `key`, `project` |
 | `steps.state` | the activity's key | the step state, plus `at` |
 | `fcm` | empty | the data map the Android app reads: a Live Update's or an alert's fields |
-| `alert` | empty | an iOS alert's `title`, `subtitle`, `body`, `thread`, `fields` |
+| `alert` | empty | an iOS alert's `title`, `subtitle`, `body`, `thread`, `fields`, and a turn's end `reply` (below) |
 
 ## On the wire
 
 - **iOS:** `content-state` is `{"sealed": <box>}`. An agents start keeps `attributes: {"host_id"}`; a steps start sends `attributes: {"host_id", "sealed": <box>}`, and its alert is `RepoGo` / `An activity started`.
-- **Android:** the data map is `{"host_id", "v": "1", "kid", "box"}`, for Live Updates and alerts alike: an Android app at `push_seal` 1 opens both.
+- **Android:** the data map is `{"host_id", "v": "1", "kid", "box"}`, for Live Updates and alerts alike: an Android app at `push_seal` 1 opens both. Android skips level 2 (the iPhone's extension): its app advertises 1, or 3 once it opens deflated boxes and saves a turn's reply.
 - **iOS alerts,** for a phone at `push_seal` 2 (its notification service extension opens them): `aps` is `{"alert": {"title": "RepoGo", "body": "New notification"}, "sound": "default", "mutable-content": 1}`, beside it `host_id` and `sealed`, a box of purpose `alert` holding `title`, `subtitle`, `body`, `thread` and the tap `fields`. An alert that waits on the user (an approval, a question, a plugin's `priority: "high"`) also carries `"interruption-level": "time-sensitive"`, so it breaks through Focus; Android's `priority: "high"` stays inside the box. A turn's end also carries `"content-available": 1`, so iOS wakes the app to fetch the chat's new rows; the app keeps its own record of the boxes it fetched for, apart from the extension's. The collapse id is `hex(HMAC-SHA256(HKDF(secret, info "repogo-push-seal-v1 collapse"), id))`, first 16 bytes. An iPhone at 1 gets no alerts.
 
 ## What the phones refuse
@@ -55,3 +55,7 @@ Every push the host sends is sealed for the phone it goes to: alerts, Live Activ
 ## What stays visible
 
 The start alert's fixed text; that an iOS alert may wake the app (`content-available`) or is urgent (`interruption-level`); `event`, `timestamp`, `stale-date`, `dismissal-date`, `attributes-type`, `input-push-token`; the host id, token, grant, topic and environment; when and how often pushes go, and on Android their priority; the size to the nearest 32 bytes.
+
+## A turn's reply in its alert
+
+A turn's end alert to an iPhone at `push_seal` 3 carries the turn's rows, so the phone saves them without waking to fetch. The host waits up to 4 s for the turn's final message to be saved, then seals the alert deflated (format `0x02`) with `reply`: `{"cache_epoch", "host_version", "page"}`, `page` being `chats.messages` from the first row after the prompt (from the `agent_turn` row for a turn the agent began). It sends the alert alone, plain format `0x01`, when the rows weren't saved in time, the turn failed or was stopped, or the alert with them is over 4 KB. An Android phone at `push_seal` 3 gets the same in its data map's box, deflated: `reply`, the JSON above as a string, which the app saves as the push arrives. An iPhone's notification service extension leaves the reply in the App Group for the app, which adds the rows to the chat's saved file only where they join it: same cache epoch, generation and host version, starting at or before its end. Anything else is dropped, and the app fetches as before.

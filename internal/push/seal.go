@@ -30,7 +30,17 @@ type Sealed struct {
 // SealData seals an FCM data map (Data's output) whole, for an Android phone
 // with a push key: the data FCM sees is the host and the box.
 func SealData(key []byte, host string, data []byte) ([]byte, error) {
-	env, err := pushseal.Seal(key, host, pushseal.FCM, "", json.RawMessage(data))
+	return sealData(pushseal.Seal, key, host, data)
+}
+
+// SealDataDeflated is SealData with the map deflated in the box, for an
+// Android phone at pushseal.FeatureAlertReplies.
+func SealDataDeflated(key []byte, host string, data []byte) ([]byte, error) {
+	return sealData(pushseal.SealDeflated, key, host, data)
+}
+
+func sealData(seal func(secret []byte, host, purpose, bind string, body any) (pushseal.Envelope, error), key []byte, host string, data []byte) ([]byte, error) {
+	env, err := seal(key, host, pushseal.FCM, "", json.RawMessage(data))
 	if err != nil {
 		return nil, err
 	}

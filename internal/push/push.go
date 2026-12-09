@@ -23,6 +23,7 @@ import (
 	"github.com/repogoapp/host/internal/power"
 	"github.com/repogoapp/host/internal/pushgate"
 	"github.com/repogoapp/host/internal/pushseal"
+	"github.com/repogoapp/host/internal/release"
 	"github.com/repogoapp/host/internal/reminder"
 )
 
@@ -301,6 +302,9 @@ type note struct {
 	// urgent is an alert the user is waiting to act on: Time Sensitive on iOS,
 	// so it breaks through Focus, and the "Needs you" channel on Android.
 	urgent bool
+	// reply is a turn end's rows (Reply's JSON), sealed in the box for a
+	// phone that saves them, when the push still fits (Notifier.sealed).
+	reply json.RawMessage
 }
 
 // sealedAlert is what an iOS alert's box holds: everything the phone shows
@@ -314,13 +318,28 @@ type sealedAlert struct {
 	// At is when the host sent it (Unix ms), inside the box so the relay can't
 	// change it: a phone refuses an alert too old, or one it already opened.
 	At int64 `json:"at"`
+	// Reply is a turn end's rows (Reply's JSON), for a phone that saves them.
+	Reply json.RawMessage `json:"reply,omitempty"`
 }
 
 // sealedAPNs is the alert for a phone whose notification service extension
 // opens boxes: fixed text that shows if it can't, mutable-content so iOS runs
 // it, and the box beside `aps` with the host that sealed it.
 func (m note) sealedAPNs(key []byte, host string, at int64) ([]byte, error) {
-	env, err := pushseal.Seal(key, host, pushseal.Alert, "", sealedAlert{m.title, m.subtitle, m.body, m.thread, m.fields, at})
+	return m.apns(key, host, at, false)
+}
+
+// sealedAPNsWithReply is sealedAPNs with the turn's rows in the box, deflated.
+func (m note) sealedAPNsWithReply(key []byte, host string, at int64) ([]byte, error) {
+	return m.apns(key, host, at, true)
+}
+
+func (m note) apns(key []byte, host string, at int64, withReply bool) ([]byte, error) {
+	alert, seal := sealedAlert{m.title, m.subtitle, m.body, m.thread, m.fields, at, nil}, pushseal.Seal
+	if withReply {
+		alert.Reply, seal = m.reply, pushseal.SealDeflated
+	}
+	env, err := seal(key, host, pushseal.Alert, "", alert)
 	if err != nil {
 		return nil, err
 	}
@@ -344,7 +363,9 @@ func (m note) sealedAPNs(key []byte, host string, at int64) ([]byte, error) {
 // fcm is the alert as an FCM data message, which the Android app draws:
 // kind alert, so it tells alerts from Live Updates, the alert's own kind (a
 // browser request) as alert_kind, and when it was sent, as sealedAlert.At.
-func (m note) fcm(at int64) []byte {
+func (m note) fcm(at int64) []byte { return Data(m.fcmFields(at)) }
+
+func (m note) fcmFields(at int64) map[string]any {
 	data := map[string]any{"kind": "alert", "title": m.title, "body": m.body, "thread": m.thread, "collapse": m.collapse,
 		"timestamp": strconv.FormatInt(at, 10)}
 	if m.subtitle != "" {
@@ -359,7 +380,20 @@ func (m note) fcm(at int64) []byte {
 		}
 		data[k] = v
 	}
-	return Data(data)
+	return data
+}
+
+// sealedFCM is the alert's data map sealed for an Android phone.
+func (m note) sealedFCM(key []byte, host string, at int64) ([]byte, error) {
+	return SealData(key, host, m.fcm(at))
+}
+
+// sealedFCMWithReply is sealedFCM with the turn's rows in the map as
+// `reply`, their JSON as a string, and the box deflated.
+func (m note) sealedFCMWithReply(key []byte, host string, at int64) ([]byte, error) {
+	fields := m.fcmFields(at)
+	fields["reply"] = string(m.reply)
+	return SealDataDeflated(key, host, Data(fields))
 }
 
 // push sends one alert to every paired phone with a token.
@@ -478,6 +512,21 @@ type TurnEnd struct {
 	// with none (a scheduled one).
 	Prompt, Title  string
 	Summary, Error string
+	// Reply is the turn's rows as the phone saves them (Reply's JSON), or nil
+	// for a turn whose rows weren't saved in time, or that ended otherwise.
+	Reply json.RawMessage
+}
+
+// Reply is a finished turn's rows for the phone to save into the chat's
+// file, so a tap or a return opens on the reply with no fetch: the rows after
+// the prompt as chats.messages answers from there (chatwire.Page), and the
+// cache and host version they join a file of. Only a phone at
+// pushseal.FeatureAlertReplies gets it, and only where the push still fits
+// (Notifier.sealed); any other is woken to fetch (`wake`).
+type Reply struct {
+	CacheEpoch  string `json:"cache_epoch"`
+	HostVersion string `json:"host_version"`
+	Page        any    `json:"page"`
 }
 
 // TurnEnded alerts the phone that sent the turn (pushSender), sealed as every
@@ -508,7 +557,8 @@ func (t TurnEnd) note(hostID string) note {
 		// header is who ended where, for Android's line beside the app's name.
 		fields: map[string]string{"host_id": hostID, "chat_id": t.ChatID, "kind": "turn_end", "header": ended, "project": t.CWD},
 		// The app fetches the chat's new rows, so a tap opens on the reply.
-		wake: true,
+		wake:  true,
+		reply: t.Reply,
 	}
 }
 
@@ -542,17 +592,12 @@ func (n *Notifier) pushPeer(ctx context.Context, peer device.Peer, m note) {
 		return
 	}
 	req := Request(peer, *peer.Push)
-	host := n.hostID()
-	at := time.Now().UnixMilli()
-	var payload []byte
-	var err error
 	if IsFCM(peer.Push) {
-		payload, err = SealData(key, host, m.fcm(at))
 		req.Priority = 10
 	} else {
-		payload, err = m.sealedAPNs(key, host, at)
 		req.CollapseID = pushseal.CollapseID(key, m.collapse)
 	}
+	payload, err := n.sealed(peer, key, m)
 	if err != nil {
 		n.log.Error("push: could not seal", "device", peer.ID, "err", err)
 		return
@@ -565,6 +610,31 @@ func (n *Notifier) pushPeer(ctx context.Context, peer device.Peer, m note) {
 			n.log.Warn("push: could not forget token", "device", peer.ID, "err", err)
 		}
 	}
+}
+
+// pushLimit is what APNs takes in one push.
+const pushLimit = 4096
+
+// sealed is m sealed for peer, in its service's shape. A turn's end carries
+// its reply to a phone that saves replies (pushseal.FeatureAlertReplies),
+// when the push still fits in pushLimit; the alert goes alone otherwise.
+func (n *Notifier) sealed(peer device.Peer, key []byte, m note) ([]byte, error) {
+	host, at := n.hostID(), time.Now().UnixMilli()
+	seal, sealWithReply := m.sealedAPNs, m.sealedAPNsWithReply
+	if IsFCM(peer.Push) {
+		seal, sealWithReply = m.sealedFCM, m.sealedFCMWithReply
+	}
+	if m.reply != nil && peer.SealKey(pushseal.FeatureAlertReplies) != nil {
+		payload, err := sealWithReply(key, host, at)
+		carried := err == nil && len(payload) <= pushLimit
+		if release.IsDev() {
+			n.log.Info("push: reply", "chat", m.thread, "carried", carried, "bytes", len(payload), "err", err)
+		}
+		if carried {
+			return payload, nil
+		}
+	}
+	return seal(key, host, at)
 }
 
 // Backoff is how long a push waits after failures rounds in a row failed:
