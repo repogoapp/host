@@ -709,7 +709,10 @@ func (h *Host) openTransports() error {
 		Identity:  h.devices.Identity(),
 		// The relay pings every 25 s; three missed is a dead link.
 		IdleTimeout: 75 * time.Second,
-		Log:         h.log,
+		// Two held streams cover a phone opening its socket and a stream
+		// at once; the next is dialed as each is used.
+		Spares: 2,
+		Log:    h.log,
 	}
 	pushes := push.Logged(h.relay, h.log)
 	h.alerts = push.New(h.devices, pushes, h.log)

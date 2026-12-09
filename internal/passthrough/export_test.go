@@ -28,3 +28,13 @@ func (r *Relay) waitingOn(id device.ID) int {
 	defer r.mu.Unlock()
 	return r.waiting[id]
 }
+
+// sparesOf is how many spare streams the relay holds for a host.
+func (r *Relay) sparesOf(id device.ID) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if l := r.links[id]; l != nil {
+		return len(l.spares)
+	}
+	return 0
+}

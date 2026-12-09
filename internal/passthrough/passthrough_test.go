@@ -54,6 +54,7 @@ type options struct {
 	relay           func(*Relay)
 	phoneIP, hostIP string
 	idleTimeout     time.Duration
+	spares          int
 }
 
 func startWith(t *testing.T, o options) *stack {
@@ -87,7 +88,7 @@ func startWith(t *testing.T, o options) *stack {
 	}
 	hostCert, _ := selfSigned(t, "repogo host")
 	l := Listen(ctx, &Listener{
-		RelayAddr: hostPath, Identity: host, Log: log, IdleTimeout: o.idleTimeout,
+		RelayAddr: hostPath, Identity: host, Log: log, IdleTimeout: o.idleTimeout, Spares: o.spares,
 		LinkTLS: &tls.Config{RootCAs: relayPool, ServerName: linkName, MinVersion: tls.VersionTLS13},
 	})
 	t.Cleanup(func() { l.Close() })

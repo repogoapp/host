@@ -28,6 +28,10 @@ type Listener struct {
 	// IdleTimeout drops a link that has sent nothing, not even a ping, for this
 	// long, and dials again. Set it above the relay's ping interval.
 	IdleTimeout time.Duration
+	// Spares is how many streams the host keeps open at the relay ahead of
+	// phones, so a phone is spliced at once rather than after a dial-back.
+	// Zero keeps none; a relay that offers no spare key gets none either.
+	Spares int
 
 	conns  chan net.Conn
 	cancel context.CancelFunc
@@ -186,7 +190,14 @@ func (l *Listener) hold(ctx context.Context) error {
 		return errors.New("passthrough: relay refused the link: " + answer.Error)
 	}
 	l.setLinked(out)
-	l.Log.Info("passthrough: linked to the relay", "relay", l.RelayAddr)
+	l.Log.Info("passthrough: linked to the relay", "relay", l.RelayAddr, "spares", answer.SpareKey != "")
+	if answer.SpareKey != "" && l.Spares > 0 {
+		spares, stop := context.WithCancel(ctx)
+		defer stop()
+		for range l.Spares {
+			go l.keepSpare(spares, answer.SpareKey)
+		}
+	}
 	for {
 		if l.IdleTimeout > 0 {
 			conn.SetReadDeadline(time.Now().Add(l.IdleTimeout))
@@ -220,6 +231,54 @@ func (l *Listener) accept(ctx context.Context, token string) {
 	case l.conns <- stream:
 	case <-ctx.Done():
 		conn.Close()
+	}
+}
+
+// keepSpare holds one spare stream at the relay until the link drops,
+// opening the next as each is claimed by a phone.
+func (l *Listener) keepSpare(ctx context.Context, key string) {
+	backoff := time.Second
+	for ctx.Err() == nil {
+		if l.spare(ctx, key) {
+			backoff = time.Second
+			continue
+		}
+		// Refused or dropped before a phone came: wait, so a relay that
+		// won't hold it isn't dialed in a loop.
+		select {
+		case <-time.After(backoff):
+		case <-ctx.Done():
+			return
+		}
+		backoff = min(backoff*2, 30*time.Second)
+	}
+}
+
+// spare opens one spare stream and waits for the relay's "ok", then answers
+// "ready" and hands the stream on; true when a phone took it.
+func (l *Listener) spare(ctx context.Context, key string) bool {
+	conn, reader, err := l.dial(ctx, hostLine{Op: "spare", DeviceID: string(l.Identity.ID), Token: key})
+	if err != nil {
+		return false
+	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	var claimed relayLine
+	err = readLine(reader, &claimed)
+	// Claimed, it is a phone's stream, which outlives the link that made it.
+	stop()
+	if err == nil && claimed.OK {
+		err = json.NewEncoder(conn).Encode(hostLine{Op: "ready"})
+	}
+	if err != nil || !claimed.OK {
+		conn.Close()
+		return false
+	}
+	select {
+	case l.conns <- &replayConn{Conn: conn, r: reader}:
+		return true
+	case <-ctx.Done():
+		conn.Close()
+		return false
 	}
 }
 

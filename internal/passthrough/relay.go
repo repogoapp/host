@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/subtle"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -63,8 +65,11 @@ type Relay struct {
 	links   map[device.ID]*link
 	pending map[string]chan *replayConn
 	perIP   map[string]int
-	waiting map[device.ID]int
-	meters  map[device.ID]*meter
+	// sparesPerIP counts the spare streams held from each address, which
+	// perIP leaves out.
+	sparesPerIP map[string]int
+	waiting     map[device.ID]int
+	meters      map[device.ID]*meter
 
 	// clock and sleep stand in for time.Now and time.Sleep in tests.
 	clock func() time.Time
@@ -76,6 +81,27 @@ type link struct {
 	conn  net.Conn
 	enc   *json.Encoder
 	pings int
+
+	// spareKey is the secret the relay handed this link, which the host's
+	// spare streams present; spares are those streams, guarded by Relay.mu.
+	// gone closes when the link drops, taking its spares with it.
+	spareKey string
+	spares   []*spare
+	gone     chan struct{}
+}
+
+// spare is a stream the host opened ahead of a phone, so a phone that
+// arrives is spliced to it at once instead of waiting on a dial-back.
+type spare struct {
+	// claim takes the channel the spare answers on.
+	claim chan chan claimed
+}
+
+// claimed is a spare's answer: the stream, or none, and whether it went
+// unanswered rather than closed.
+type claimed struct {
+	stream *replayConn
+	silent bool
 }
 
 // linkWriteTimeout bounds one write to a host, so a host that stops reading
@@ -114,6 +140,9 @@ type relayLine struct {
 	Dial     string `json:"dial,omitempty"`
 	OK       bool   `json:"ok,omitempty"`
 	Ping     bool   `json:"ping,omitempty"`
+	// SpareKey, on the link's OK, lets the host hold spare streams here.
+	// A relay without spares sends none, and its hosts only dial back.
+	SpareKey string `json:"spare_key,omitempty"`
 	Error    string `json:"error,omitempty"`
 	// ID answers the push request with that ID; Code is its JSON-RPC error code.
 	ID   uint64 `json:"id,omitempty"`
@@ -121,6 +150,12 @@ type relayLine struct {
 }
 
 const (
+	// maxSpares bounds the spare streams one host holds here.
+	maxSpares = 4
+	// spareReadyTimeout bounds the wait for a claimed spare's ready line. A
+	// spare that misses it means the host is likely asleep or gone, so the
+	// phone skips the rest and dials back rather than waiting on each.
+	spareReadyTimeout = time.Second
 	// maxPushes bounds one link's push requests in flight.
 	maxPushes = 16
 	// pushTimeout bounds one push request, APNs included.
@@ -200,6 +235,12 @@ func (r *Relay) servePhone(ctx context.Context, phone *replayConn, id device.ID)
 		// Logged once when it passed the cap; refused quietly until midnight UTC.
 		return
 	}
+	if host := r.takeSpare(l); host != nil {
+		defer host.Close()
+		phone.SetReadDeadline(time.Time{})
+		r.splice(id, phone, host)
+		return
+	}
 	token := newToken()
 	ready := make(chan *replayConn, 1)
 	r.mu.Lock()
@@ -240,7 +281,7 @@ func (r *Relay) servePhone(ctx context.Context, phone *replayConn, id device.ID)
 }
 
 // serveLink ends the relay's own TLS and reads one control line: a host
-// opening its link, or answering a dial notice.
+// opening its link, answering a dial notice, or offering a spare stream.
 func (r *Relay) serveLink(ctx context.Context, raw net.Conn, addr string) {
 	conn := tls.Server(raw, r.LinkTLS)
 	if err := conn.HandshakeContext(ctx); err != nil {
@@ -271,7 +312,111 @@ func (r *Relay) serveLink(ctx context.Context, raw net.Conn, addr string) {
 		done := make(chan struct{})
 		ready <- &replayConn{Conn: conn, r: reader, closed: done}
 		<-done
+	case "spare":
+		if !r.admitSpare(addr) {
+			return
+		}
+		defer r.releaseSpare(addr)
+		r.holdSpare(ctx, conn, reader, first)
 	}
+}
+
+// holdSpare keeps a host's spare stream until a phone claims it, the host
+// closes it, or the host's link drops. A claimed spare is sent "ok" and
+// handed over once the host answers "ready", which also proves it is alive.
+func (r *Relay) holdSpare(ctx context.Context, conn *tls.Conn, reader *bufio.Reader, first hostLine) {
+	s := &spare{claim: make(chan chan claimed, 1)}
+	r.mu.Lock()
+	l := r.links[device.ID(first.DeviceID)]
+	if l == nil || subtle.ConstantTimeCompare([]byte(first.Token), []byte(l.spareKey)) != 1 || len(l.spares) >= maxSpares {
+		r.mu.Unlock()
+		return
+	}
+	l.spares = append(l.spares, s)
+	r.mu.Unlock()
+
+	conn.SetReadDeadline(time.Time{})
+	// The host says nothing until claimed, so a read that returns is the
+	// host closing it, or its ready line once claimed.
+	heard := make(chan error, 1)
+	go func() {
+		_, err := reader.Peek(1)
+		heard <- err
+	}()
+	select {
+	case answer := <-s.claim:
+		got := r.handOver(conn, reader, heard)
+		answer <- got
+		if got.stream != nil {
+			<-got.stream.closed
+		}
+		return
+	case <-heard:
+	case <-l.gone:
+	case <-ctx.Done():
+	}
+	if !r.dropSpare(l, s) {
+		// A phone took it as it went: tell that phone to try another.
+		(<-s.claim) <- claimed{}
+	}
+}
+
+// handOver tells a claimed spare a phone is here and waits for it to answer.
+// One deadline covers the whole exchange, the write and the read of a full
+// ready line, so a host that answers with half a line can't hold the phone.
+func (r *Relay) handOver(conn *tls.Conn, reader *bufio.Reader, heard <-chan error) claimed {
+	conn.SetDeadline(time.Now().Add(spareReadyTimeout))
+	if err := json.NewEncoder(conn).Encode(relayLine{OK: true}); err != nil {
+		return claimed{silent: errors.Is(err, os.ErrDeadlineExceeded)}
+	}
+	// The Peek running since the spare arrived returns with the host's
+	// answer, or at the deadline.
+	err := <-heard
+	var ready hostLine
+	if err == nil {
+		err = readLine(reader, &ready)
+	}
+	if err != nil || ready.Op != "ready" {
+		return claimed{silent: errors.Is(err, os.ErrDeadlineExceeded)}
+	}
+	conn.SetDeadline(time.Time{})
+	return claimed{stream: &replayConn{Conn: conn, r: reader, closed: make(chan struct{})}}
+}
+
+// takeSpare claims one of the host's spares, trying the next while one turns
+// out closed; nil when none is left, or one went unanswered.
+func (r *Relay) takeSpare(l *link) *replayConn {
+	for {
+		r.mu.Lock()
+		if len(l.spares) == 0 {
+			r.mu.Unlock()
+			return nil
+		}
+		s := l.spares[0]
+		l.spares = l.spares[1:]
+		r.mu.Unlock()
+		answer := make(chan claimed, 1)
+		s.claim <- answer
+		switch got := <-answer; {
+		case got.stream != nil:
+			return got.stream
+		case got.silent:
+			return nil
+		}
+	}
+}
+
+// dropSpare removes s from l's spares; false when a phone already took it.
+func (r *Relay) dropSpare(l *link, s *spare) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i, held := range l.spares {
+		if held == s {
+			l.spares = append(l.spares[:i], l.spares[i+1:]...)
+			return true
+		}
+	}
+	return false
 }
 
 // holdLink proves the host holds its identity key, then keeps the link for
@@ -292,7 +437,7 @@ func (r *Relay) holdLink(ctx context.Context, conn *tls.Conn, reader *bufio.Read
 		enc.Encode(relayLine{Error: err.Error()})
 		return
 	}
-	l := &link{conn: conn, enc: enc}
+	l := &link{conn: conn, enc: enc, spareKey: newToken(), gone: make(chan struct{})}
 	r.mu.Lock()
 	r.links[id] = l
 	r.mu.Unlock()
@@ -302,8 +447,9 @@ func (r *Relay) holdLink(ctx context.Context, conn *tls.Conn, reader *bufio.Read
 			delete(r.links, id)
 		}
 		r.mu.Unlock()
+		close(l.gone)
 	}()
-	if err := l.send(relayLine{OK: true}); err != nil {
+	if err := l.send(relayLine{OK: true, SpareKey: l.spareKey}); err != nil {
 		return
 	}
 	conn.SetReadDeadline(time.Time{})
@@ -407,6 +553,7 @@ func (r *Relay) admit(ip string) bool {
 		r.links = map[device.ID]*link{}
 		r.pending = map[string]chan *replayConn{}
 		r.perIP = map[string]int{}
+		r.sparesPerIP = map[string]int{}
 		r.waiting = map[device.ID]int{}
 	}
 	if r.MaxPerIP > 0 && r.perIP[ip] >= r.MaxPerIP {
@@ -414,6 +561,34 @@ func (r *Relay) admit(ip string) bool {
 	}
 	r.perIP[ip]++
 	return true
+}
+
+// admitSpare moves a connection from its address's count to the address's
+// spare budget, as large as MaxPerIP: a home with several hosts would fill
+// MaxPerIP with spares alone, and uncounted they'd have no cap, identities
+// being free to make.
+func (r *Relay) admitSpare(ip string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.MaxPerIP > 0 && r.sparesPerIP[ip] >= r.MaxPerIP {
+		return false
+	}
+	r.sparesPerIP[ip]++
+	if r.perIP[ip]--; r.perIP[ip] <= 0 {
+		delete(r.perIP, ip)
+	}
+	return true
+}
+
+// releaseSpare moves the connection back, past any cap, for the release in
+// handle to end.
+func (r *Relay) releaseSpare(ip string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.sparesPerIP[ip]--; r.sparesPerIP[ip] <= 0 {
+		delete(r.sparesPerIP, ip)
+	}
+	r.perIP[ip]++
 }
 
 func (r *Relay) release(ip string) {
