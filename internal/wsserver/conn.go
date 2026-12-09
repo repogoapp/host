@@ -48,6 +48,9 @@ type conn struct {
 	// helloDone frees the place held before the hello, once it passed or
 	// failed, or a stranger's pairing ended; nil on loopback.
 	helloDone func()
+	// upgraded is a hello that came in the upgrade request (plan 533): it is
+	// answered at once, with no challenge. Nil for every other client.
+	upgraded *handshake.Hello
 }
 
 func newConn(srv *Server, ws *websocket.Conn) *conn {
@@ -57,28 +60,13 @@ func newConn(srv *Server, ws *websocket.Conn) *conn {
 func (c *conn) run(ctx context.Context) {
 	defer c.ws.CloseNow()
 
-	// Both auth paths share one challenge: a same-machine client answers with
-	// the loopback token, a paired device signs the nonce.
+	// A same-machine client answers the challenge with the loopback token, a
+	// paired device signs it, or signed its hello into the upgrade.
 	helloCtx, cancelHello := ctx, context.CancelFunc(func() {})
 	if c.bind != nil {
 		helloCtx, cancelHello = context.WithTimeout(ctx, remoteHelloTimeout)
 	}
-	h, err := c.ws.Accept(helloCtx, c.srv.cfg.ServerID, release.Version, c.srv.cfg.Name, func(h handshake.Hello, signed []byte) (bool, error) {
-		if c.bind != nil {
-			if len(h.ChallengeSig) == 0 || h.LocalToken != "" {
-				return false, errors.New("a remote connection authenticates by a bound signature only")
-			}
-			signed = device.BindTLS(signed, c.bind)
-			if !c.stream && c.srv.admitsStranger(h, signed) {
-				c.stranger = true
-				c.caller = rpc.Caller{Device: device.ID(h.DeviceID), Scope: rpc.ScopeRemote}
-				return true, nil
-			}
-		}
-		scope, err := c.srv.authenticate(&h, signed)
-		c.caller = rpc.Caller{Device: device.ID(h.DeviceID), Scope: scope}
-		return false, err
-	})
+	h, err := c.hello(helloCtx)
 	cancelHello()
 	// A stranger holds its place through pairing, or one could hold many
 	// sockets for pairTimeout each while counting for none.
@@ -86,7 +74,10 @@ func (c *conn) run(ctx context.Context) {
 		c.helloDone()
 	}
 	if err != nil {
-		c.srv.log.Warn("wsserver: handshake failed", "err", err)
+		// Over passthrough, once per device id a minute: a run of them is noise.
+		if c.bind == nil || c.srv.failures.failed(h.DeviceID) {
+			c.srv.log.Warn("wsserver: handshake failed", "err", err)
+		}
 		return
 	}
 	if c.stranger {
@@ -131,6 +122,48 @@ func (c *conn) run(ctx context.Context) {
 			c.reply(ctx, rpc.Busy(msg))
 		}
 	}
+}
+
+// hello authenticates the peer: a hello that came with the upgrade is answered
+// at once, every other client is sent the challenge first.
+func (c *conn) hello(ctx context.Context) (handshake.Hello, error) {
+	if c.upgraded == nil {
+		return c.ws.Accept(ctx, c.srv.cfg.ServerID, release.Version, c.srv.cfg.Name, c.check)
+	}
+	h := *c.upgraded
+	signed, err := device.UpgradeHelloMessage(c.srv.cfg.Devices.Identity().ID, h.DeviceID, c.endpoint())
+	if err != nil {
+		return h, err
+	}
+	return h, c.ws.AcceptUpgraded(ctx, h, signed, release.Version, c.srv.cfg.Name, c.check)
+}
+
+// check authenticates a hello over the message its signature covers: over
+// passthrough, only a signature bound to this TLS session; a stranger only
+// while a pairing code is live, and never on /stream.
+func (c *conn) check(h handshake.Hello, signed []byte) (bool, error) {
+	if c.bind != nil {
+		if len(h.ChallengeSig) == 0 || h.LocalToken != "" {
+			return false, errors.New("a remote connection authenticates by a bound signature only")
+		}
+		signed = device.BindTLS(signed, c.bind)
+		if !c.stream && c.srv.admitsStranger(h, signed) {
+			c.stranger = true
+			c.caller = rpc.Caller{Device: device.ID(h.DeviceID), Scope: rpc.ScopeRemote}
+			return true, nil
+		}
+	}
+	scope, err := c.srv.authenticate(&h, signed)
+	c.caller = rpc.Caller{Device: device.ID(h.DeviceID), Scope: scope}
+	return false, err
+}
+
+// endpoint is the path the connection came in on, which an upgrade hello signs.
+func (c *conn) endpoint() string {
+	if c.stream {
+		return "/stream"
+	}
+	return "/ws"
 }
 
 // pairOnce serves an unpaired device's one call, which must be an Unpaired

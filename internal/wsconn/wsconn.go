@@ -136,11 +136,15 @@ func (c *Conn) Ping(ctx context.Context) error { return c.ws.Ping(ctx) }
 func (c *Conn) Close() error { return c.ws.Close(websocket.StatusNormalClosure, "") }
 func (c *Conn) CloseNow()    { c.ws.CloseNow() }
 
-// Accept runs the server side of the handshake. check vets the hello given the
-// bytes its ChallengeSig must cover; any failure is sent to the peer as a
-// refusal. name is the host's name and the machine's own, sent on acceptance.
+// Check vets a hello given the bytes its ChallengeSig must cover. unpaired
+// reports a device let in only to pair.
+type Check func(h handshake.Hello, signed []byte) (unpaired bool, err error)
+
+// Accept runs the server side of the handshake; any failure is sent to the
+// peer as a refusal. name is the host's name and the machine's own, sent on
+// acceptance.
 func (c *Conn) Accept(ctx context.Context, serverID, version string, name func() (string, string),
-	check func(h handshake.Hello, signed []byte) (unpaired bool, err error)) (handshake.Hello, error) {
+	check Check) (handshake.Hello, error) {
 	var helloID json.RawMessage
 	h, err := func() (handshake.Hello, error) {
 		ctx, cancel := context.WithTimeout(ctx, HandshakeTimeout)
@@ -178,34 +182,65 @@ func (c *Conn) Accept(ctx context.Context, serverID, version string, name func()
 		if err != nil {
 			return h, err
 		}
-		unpaired, err := check(h, signed)
-		if err != nil {
-			return h, err
-		}
-		// A device let in only to pair hasn't proven the code yet: it learns
-		// the name from pair.complete, once it has.
-		var hostName, defaultName string
-		if !unpaired {
-			hostName, defaultName = name()
-		}
-		accepted, err := jsonrpc.Result(msg.ID, handshake.Accepted{
-			DeviceID: h.DeviceID, ServerVersion: version, Deflate: h.Deflate, Unpaired: unpaired,
-			HostName: hostName, DefaultName: defaultName,
-		})
-		if err != nil {
-			return h, err
-		}
-		if err := c.SendJSON(ctx, accepted); err != nil {
-			return h, err
-		}
-		// After the reply, which the client reads before it knows the answer.
-		c.deflate.Store(h.Deflate)
-		return h, nil
+		return h, c.answer(ctx, msg.ID, h, signed, version, name, check)
 	}()
 	if err != nil {
 		c.refuse(ctx, helloID, err)
 	}
 	return h, err
+}
+
+// upgradeHelloID is the id a hello sent in the upgrade request is answered
+// under, as a phone's hello request is today.
+var upgradeHelloID = json.RawMessage(`"hello"`)
+
+// AcceptUpgraded answers a hello that came in the upgrade request (plan 533):
+// no challenge is sent, and the first message is the answer. signed is what
+// the hello's signature covers, before check binds it to the TLS session.
+// Every refusal sends one fixed message per code; the cause stays in err.
+func (c *Conn) AcceptUpgraded(ctx context.Context, h handshake.Hello, signed []byte, version string,
+	name func() (string, string), check Check) error {
+	ctx, cancel := context.WithTimeout(ctx, HandshakeTimeout)
+	defer cancel()
+	err := errors.New("missing device id or role")
+	if h.DeviceID != "" && h.Role != "" {
+		err = c.answer(ctx, upgradeHelloID, h, signed, version, name, check)
+	}
+	if err != nil {
+		coded := &jsonrpc.Error{Code: jsonrpc.CodeDenied, Message: "the hello was refused"}
+		errors.As(err, &coded)
+		_ = c.SendJSON(ctx, jsonrpc.Fail(upgradeHelloID, coded.Code, coded.Message))
+		_ = c.Close()
+	}
+	return err
+}
+
+// answer checks a hello and sends its acceptance under id.
+func (c *Conn) answer(ctx context.Context, id json.RawMessage, h handshake.Hello, signed []byte, version string,
+	name func() (string, string), check Check) error {
+	unpaired, err := check(h, signed)
+	if err != nil {
+		return err
+	}
+	// A device let in only to pair hasn't proven the code yet: it learns
+	// the name from pair.complete, once it has.
+	var hostName, defaultName string
+	if !unpaired {
+		hostName, defaultName = name()
+	}
+	accepted, err := jsonrpc.Result(id, handshake.Accepted{
+		DeviceID: h.DeviceID, ServerVersion: version, Deflate: h.Deflate, Unpaired: unpaired,
+		HostName: hostName, DefaultName: defaultName,
+	})
+	if err != nil {
+		return err
+	}
+	if err := c.SendJSON(ctx, accepted); err != nil {
+		return err
+	}
+	// After the reply, which the client reads before it knows the answer.
+	c.deflate.Store(h.Deflate)
+	return nil
 }
 
 // Hello runs the client side of the handshake, signing the challenge with sign

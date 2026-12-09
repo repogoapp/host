@@ -3,17 +3,22 @@
 package wsserver
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"crypto/tls"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -83,6 +88,8 @@ type Server struct {
 	conns  map[device.ID]*conn
 	// open is every socket past its hello, a device's superseded ones included.
 	open map[*conn]struct{}
+	// failures counts each device id's failed passthrough hellos, for the log.
+	failures failures
 }
 
 // maxUnproven caps one listener's connections before their hello, so streams
@@ -103,7 +110,8 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Router == nil || cfg.Devices == nil || cfg.Pushes == nil || cfg.OnDisconnect == nil || cfg.Name == nil {
 		return nil, errors.New("wsserver: router, devices, pushes, on-disconnect and name are required")
 	}
-	s := &Server{cfg: cfg, log: cfg.Log, conns: map[device.ID]*conn{}, open: map[*conn]struct{}{}, remote: map[*http.Server]struct{}{}}
+	s := &Server{cfg: cfg, log: cfg.Log, conns: map[device.ID]*conn{}, open: map[*conn]struct{}{}, remote: map[*http.Server]struct{}{},
+		failures: failures{now: time.Now}}
 	cfg.Devices.OnRevoke(s.revoked)
 	return s, nil
 }
@@ -183,9 +191,10 @@ func (s *Server) ServeRemote(lis net.Listener, keys *tls.Config) error {
 	if s.cfg.Stream != nil {
 		mux.HandleFunc("/stream", func(w http.ResponseWriter, r *http.Request) { s.handleRemoteWS(w, r, &unproven, true) })
 	}
-	lis = tls.NewListener(&capped{Listener: lis, open: make(chan struct{}, maxOpen)}, keys)
+	lis = tls.NewListener(&capped{Listener: freezable(lis), open: make(chan struct{}, maxOpen)}, keys)
 	// Short, as the TLS handshake shares it: a phone sends its request at once.
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: remoteHelloTimeout, ErrorLog: slog.NewLogLogger(s.log.Handler(), slog.LevelDebug)}
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: remoteHelloTimeout, MaxHeaderBytes: maxRemoteHeaderBytes,
+		ErrorLog: slog.NewLogLogger(s.log.Handler(), slog.LevelDebug)}
 	s.mu.Lock()
 	s.remote[srv] = struct{}{}
 	s.mu.Unlock()
@@ -230,6 +239,15 @@ func (s *Server) handleRemoteWS(w http.ResponseWriter, r *http.Request, unproven
 		http.Error(w, "no TLS exporter", http.StatusForbidden)
 		return
 	}
+	upgraded, err := upgradeHello(r)
+	if err != nil {
+		// Malformed, never "unknown device": the cause stays here. The
+		// connection closes, so a client can't retry on it.
+		s.log.Debug("wsserver: bad upgrade hello", "err", err)
+		w.Header().Set("Connection", "close")
+		http.Error(w, "bad hello", http.StatusBadRequest)
+		return
+	}
 	if unproven.Add(1) > maxUnproven {
 		unproven.Add(-1)
 		http.Error(w, "too many connections waiting", http.StatusServiceUnavailable)
@@ -248,7 +266,85 @@ func (s *Server) handleRemoteWS(w http.ResponseWriter, r *http.Request, unproven
 	conn.bind = exporter
 	conn.stream = stream
 	conn.helloDone = done
+	conn.upgraded = upgraded
 	conn.run(r.Context())
+}
+
+// UpgradeHelloHeader carries a phone's hello in its upgrade request (plan 533):
+// the hello's JSON in unpadded base64url, its signature over
+// device.UpgradeHelloMessage bound to this TLS session.
+const UpgradeHelloHeader = "RepoGo-Hello"
+
+const (
+	// maxRemoteHeaderBytes bounds a passthrough request's headers; a phone's,
+	// with its hello, is well under 2 KB.
+	maxRemoteHeaderBytes = 16 << 10
+	// maxUpgradeHello bounds the encoded hello, checked before decoding.
+	maxUpgradeHello = 4 << 10
+)
+
+// upgradeHello reads the hello a phone sent with its upgrade; nil when it
+// sent none. Anything but one well-formed, bounded hello is an error.
+func upgradeHello(r *http.Request) (*handshake.Hello, error) {
+	values := r.Header.Values(UpgradeHelloHeader)
+	switch {
+	case len(values) == 0:
+		return nil, nil
+	case len(values) > 1:
+		return nil, errors.New("more than one hello")
+	case len(values[0]) > maxUpgradeHello:
+		return nil, errors.New("hello too long")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(values[0])
+	if err != nil {
+		return nil, fmt.Errorf("hello encoding: %w", err)
+	}
+	if err := uniqueKeys(raw); err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var h handshake.Hello
+	if err := dec.Decode(&h); err != nil {
+		return nil, fmt.Errorf("hello: %w", err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("data after the hello")
+	}
+	switch {
+	case h.LocalToken != "", len(h.ChallengeSig) == 0:
+		return nil, errors.New("an upgrade hello is signed, never a token")
+	case len(h.DeviceID) > 128, len(h.PublicKey) > 128, len(h.ChallengeSig) > 128,
+		len(h.Role) > 32, len(h.Platform) > 32, len(h.Label) > 256:
+		return nil, errors.New("hello field too long")
+	}
+	return &h, nil
+}
+
+// uniqueKeys refuses a JSON object that names a field twice: Go keeps the
+// last, another reader might keep the first.
+func uniqueKeys(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return errors.New("hello is not an object")
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		key, _ := t.(string)
+		if seen[key] {
+			return errors.New("hello names a field twice")
+		}
+		seen[key] = true
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {

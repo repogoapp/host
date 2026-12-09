@@ -35,3 +35,18 @@ func TestPairMessageVector(t *testing.T) {
 		t.Fatalf("PairMessage = %x", got)
 	}
 }
+
+// The phones build the same bytes (WebSocketWireTests.swift and .kt check this vector).
+func TestUpgradeHelloMessageVector(t *testing.T) {
+	got, err := UpgradeHelloMessage("abc", "phone1", "/ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "7265706f676f2d757067726164652d68656c6c6f2d76310003616263000670686f6e653100032f7773"
+	if hex.EncodeToString(got) != want {
+		t.Fatalf("got %x", got)
+	}
+	if string(got[:len(challengeTag)]) == challengeTag {
+		t.Fatal("an upgrade hello reads as a challenge")
+	}
+}

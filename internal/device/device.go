@@ -209,6 +209,29 @@ func ChallengeMessage(nonce []byte, serverID string, wallMS uint64) ([]byte, err
 	return msg, nil
 }
 
+// upgradeHelloTag opens the hello a phone sends inside the WebSocket upgrade
+// (plan 533). It differs from challengeTag, so neither message reads as the other.
+const upgradeHelloTag = "repogo-upgrade-hello-v1"
+
+var errUpgradeHelloField = errkind.New(errkind.Invalid, "device: upgrade hello field too long")
+
+// UpgradeHelloMessage is what a phone signs, before BindTLS, to log in with
+// its upgrade request: no nonce, since the TLS exporter it is bound to is
+// already this connection's alone. It names the host the phone pinned, the
+// phone itself and the endpoint, each length-framed.
+func UpgradeHelloMessage(host ID, deviceID, endpoint string) ([]byte, error) {
+	if len(host) > math.MaxUint16 || len(deviceID) > math.MaxUint16 || len(endpoint) > math.MaxUint16 {
+		return nil, errUpgradeHelloField
+	}
+	msg := make([]byte, 0, len(upgradeHelloTag)+6+len(host)+len(deviceID)+len(endpoint))
+	msg = append(msg, upgradeHelloTag...)
+	for _, field := range []string{string(host), deviceID, endpoint} {
+		msg = binary.BigEndian.AppendUint16(msg, uint16(len(field)))
+		msg = append(msg, field...)
+	}
+	return msg, nil
+}
+
 // PushGrantMessage is what a phone signs to let one host push to one of its
 // tokens: tag first, every field length-framed, so no other signature the
 // identity key makes can read as a grant.
