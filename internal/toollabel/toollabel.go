@@ -124,10 +124,23 @@ func Delete(args map[string]any) Label {
 func Shell(args map[string]any) Label {
 	line := String(args, "description")
 	if line == "" {
-		line = ShellCommand(args)
+		line = withoutLeadingCd(ShellCommand(args))
 	}
 	line = Preview(line, 40, "command")
 	return New(KindShell, line, line, "Command attempted")
+}
+
+// leadingCd is the `cd <folder> &&` (or `;`) agents put before most commands.
+var leadingCd = regexp.MustCompile(`^\s*cd\s+("[^"]*"|'[^']*'|\S+)\s*(&&|;)\s*`)
+
+// withoutLeadingCd drops that prefix, which made every command in a run read
+// the same once the label was cut to 40 characters; the folder is on the
+// call's page. A command that is only a cd keeps it.
+func withoutLeadingCd(command string) string {
+	if rest := leadingCd.ReplaceAllString(command, ""); strings.TrimSpace(rest) != "" {
+		return rest
+	}
+	return command
 }
 
 // ShellCommand is the command a shell call runs: `command` or `cmd` as text,

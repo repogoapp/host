@@ -190,3 +190,16 @@ func TestToolSearch(t *testing.T) {
 		}
 	}
 }
+
+func TestShellDropsLeadingCd(t *testing.T) {
+	for command, want := range map[string]string{
+		"cd /Users/me/Desktop/apps/repogo/codev2 && git status --short": "git status --short",
+		`cd "/a b" ; bun test`:  "bun test",
+		"cd apps/desktop":       "cd apps/desktop",
+		"git log -1":            "git log -1",
+	} {
+		if got := Shell(map[string]any{"command": command}).Labels.Completed; got != want {
+			t.Errorf("Shell(%q) = %q, want %q", command, got, want)
+		}
+	}
+}
