@@ -61,9 +61,10 @@ func TestModelLabel(t *testing.T) {
 
 	s.One(t.Context(), agent.KindClaude, Install{}, false)
 	for id, want := range map[string]string{
-		"model-5":     "Opus",
-		"model-5[1m]": "Opus (1M context)",
-		"default":     "Default (recommended)",
+		"model-5": "Opus",
+		// Listed beside "Opus", the window is what tells it apart.
+		"model-5[1m]": "Opus 1M context",
+		"default":     "Default",
 		"model-3":     "Model 3",
 		"o4-mini":     "o4-mini",
 		"":            "",

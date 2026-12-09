@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/repogoapp/host/internal/agent"
+	"github.com/repogoapp/host/internal/modelname"
 	"github.com/repogoapp/host/internal/par"
 )
 
@@ -145,7 +146,8 @@ func (s *Service) One(ctx context.Context, kind agent.Kind, install Install, ref
 }
 
 // identify labels a catalog with the agent it came from and names its
-// models; the provider fills in only what its CLI said.
+// models by modelname's rule, so every agent's read alike; the provider
+// fills in only what its CLI said.
 func identify(p Provider, c Catalog) Catalog {
 	c.Agent = string(p.Kind())
 	if d, ok := p.(agent.InstallProvider); ok {
@@ -153,8 +155,12 @@ func identify(p Provider, c Catalog) Catalog {
 		c.Name, c.Company = def.Tool.Name, def.Company
 	}
 	namer, _ := p.(Namer)
-	for i := range c.Models {
-		c.Models[i].Name = label(namer, c.Models[i])
+	named := make([]modelname.Model, len(c.Models))
+	for i, m := range c.Models {
+		named[i] = modelname.Model{ID: m.ID, Name: label(namer, m), Hidden: m.Hidden}
+	}
+	for i, name := range modelname.Unique(named) {
+		c.Models[i].Name = name
 	}
 	return c
 }

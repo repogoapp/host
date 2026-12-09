@@ -9,6 +9,7 @@ import (
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/agentcatalog"
 	"github.com/repogoapp/host/internal/files"
+	"github.com/repogoapp/host/internal/modelname"
 	"github.com/repogoapp/host/internal/projectagent"
 	"github.com/repogoapp/host/internal/rpc"
 )
@@ -118,10 +119,17 @@ func catalogModels(models []agentcatalog.Model) []AgentModel {
 	return out
 }
 
+// projectModels is a project agent's models, named like an environment
+// agent's: its manifest and a list saved off an earlier session carry the
+// names as written.
 func projectModels(models []projectagent.ProjectAgentModel) []AgentModel {
+	named := make([]modelname.Model, len(models))
+	for i, m := range models {
+		named[i] = modelname.Model{ID: m.ID, Name: m.Name}
+	}
 	var out []AgentModel
-	for _, m := range models {
-		out = append(out, AgentModel{ID: m.ID, Name: m.Name, Icon: m.Icon})
+	for i, name := range modelname.Unique(named) {
+		out = append(out, AgentModel{ID: models[i].ID, Name: name, Icon: models[i].Icon})
 	}
 	return out
 }

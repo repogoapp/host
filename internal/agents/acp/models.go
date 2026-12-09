@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/repogoapp/host/internal/modelname"
 	"github.com/repogoapp/host/internal/projectagent"
 )
 
@@ -38,11 +39,19 @@ func modelOption(options []configOption) (agentModels, bool) {
 	return agentModels{}, false
 }
 
-// selectModels is a select option read as models; false for any other kind.
+// selectModels is a select option read as models, named as a phone shows
+// them so a chat's label matches the picker's row; false for any other kind.
 func selectModels(o configOption) (agentModels, bool) {
 	models := choices(o.Options)
 	if o.Type != "select" || len(models) == 0 {
 		return agentModels{}, false
+	}
+	named := make([]modelname.Model, len(models))
+	for i, m := range models {
+		named[i] = modelname.Model{ID: m.ID, Name: m.Name}
+	}
+	for i, name := range modelname.Unique(named) {
+		models[i].Name = name
 	}
 	return agentModels{ConfigID: o.ID, Current: o.CurrentValue, Models: models}, true
 }

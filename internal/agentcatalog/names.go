@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/repogoapp/host/internal/agent"
+	"github.com/repogoapp/host/internal/modelname"
 )
 
 // Namer is a Provider that can read a name off its own model ids
@@ -26,7 +27,7 @@ func (s *Service) ModelLabel(kind agent.Kind, id string) string {
 			return m.Name
 		}
 	}
-	return nameFromID(namer, id, id)
+	return modelname.Display(nameFromID(namer, id, id))
 }
 
 // label is a catalog model's name: read off its id when the agent knows the

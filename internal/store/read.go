@@ -10,6 +10,7 @@ import (
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/errkind"
+	"github.com/repogoapp/host/internal/modelname"
 )
 
 var (
@@ -147,7 +148,9 @@ type Chat struct {
 // name it, and a project agent's icon, read now so an edit shows at once.
 func (c *Chat) Stamp(host string, modelLabel func(agent.Kind, string) string, agentIcon func(cwd, projectAgent string) string) {
 	c.HostID = host
-	c.ModelLabel = cmp.Or(c.ModelLabel, modelLabel(agent.Kind(c.Agent), c.Model))
+	// A label saved as the CLI wrote it (an Antigravity chat's "Orchestrator
+	// (Neon)") reads as the picker's row does.
+	c.ModelLabel = modelname.Display(cmp.Or(c.ModelLabel, modelLabel(agent.Kind(c.Agent), c.Model)))
 	if c.ProjectAgent != "" {
 		c.ProjectAgentIcon = agentIcon(c.CWD, c.ProjectAgent)
 	}

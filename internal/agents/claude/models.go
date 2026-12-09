@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"strings"
 	"unicode"
 
@@ -95,8 +94,10 @@ func catalogFrom(res map[string]json.RawMessage) (agentcatalog.Catalog, error) {
 	}
 	for _, m := range models.Models {
 		isDefault := m.Value == defaultModel || (m.Value != "default" && m.Resolved == defaultModel)
+		// Name stays as the CLI wrote it: the catalog names every agent's
+		// models, and needs the window to tell `opus` from `opus[1m]`.
 		model := agentcatalog.Model{
-			ID: m.Value, Name: withoutContext(m.DisplayName),
+			ID: m.Value, Name: m.DisplayName,
 			Resolved: m.Resolved, Default: isDefault, Hidden: m.Value == "default",
 			Efforts:          []string{},
 			FastMode:         m.FastMode,
@@ -114,17 +115,6 @@ func catalogFrom(res map[string]json.RawMessage) (agentcatalog.Catalog, error) {
 		catalog.Models = append(catalog.Models, model)
 	}
 	return catalog, nil
-}
-
-// contextNote is the window size Claude writes into labels: "Opus (1M
-// context)", "Opus 5.5 with 1M context · …".
-var contextNote = regexp.MustCompile(`(?i)\s*(\([^)]*\bcontext\)|\bwith [\d.]+[km] context\b)`)
-
-// withoutContext drops the window size from a label, so Claude's list reads
-// like Codex's: one name per model. The id keeps its `[1m]`, because that is
-// what the CLI runs.
-func withoutContext(label string) string {
-	return strings.TrimSpace(contextNote.ReplaceAllString(label, ""))
 }
 
 // ModelName reads a Claude model id as a name, family then version:

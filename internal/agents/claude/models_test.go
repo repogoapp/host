@@ -55,17 +55,16 @@ func TestCatalogMarksDefaultWithContext(t *testing.T) {
 	}
 }
 
-func TestWithoutContext(t *testing.T) {
-	for in, want := range map[string]string{
-		"Opus (1M context)": "Opus",
-		"Opus 5.5 with 1M context · Best for everyday, complex tasks": "Opus 5.5 · Best for everyday, complex tasks",
-		"Sonnet (200k context)":                 "Sonnet",
-		"Fable":                                 "Fable",
-		"Haiku 4.5 · Fastest for quick answers": "Haiku 4.5 · Fastest for quick answers",
-	} {
-		if got := withoutContext(in); got != want {
-			t.Errorf("withoutContext(%q) = %q, want %q", in, got, want)
-		}
+// The catalog names the models, and tells two apart by the window the CLI wrote.
+func TestCatalogKeepsTheCLIsNames(t *testing.T) {
+	got, err := catalogFrom(map[string]json.RawMessage{"models": json.RawMessage(`{"models":[
+		{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus"},
+		{"value":"opus[1m]","resolvedModel":"claude-opus-5-5[1m]","displayName":"Opus (1M context)"}]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Models[0].Name != "Opus" || got.Models[1].Name != "Opus (1M context)" {
+		t.Errorf("names = %q, %q", got.Models[0].Name, got.Models[1].Name)
 	}
 }
 
