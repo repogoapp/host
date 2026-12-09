@@ -215,14 +215,23 @@ func (r *runner) environment() []string {
 }
 
 func (s *liveSession) applyConfig(ctx context.Context, cfg agent.TurnConfig) error {
-	if cfg.Model != "" {
-		if err := s.client.SetModel(ctx, cfg.Model); err != nil {
+	// An unset model is Claude's default. A live session keeps the last model
+	// it was set to, so one moved off the default is moved back: the app sends
+	// no model when the user picks the default.
+	s.mu.Lock()
+	want, pinned := cfg.Model, s.modelPinned
+	s.mu.Unlock()
+	if want == "" && pinned {
+		want = "default"
+	}
+	if want != "" {
+		if err := s.client.SetModel(ctx, want); err != nil {
 			if !rejectedConfig(err) {
 				return err
 			}
 		} else {
 			s.mu.Lock()
-			s.lastModel = cfg.Model
+			s.lastModel, s.modelPinned = cfg.Model, cfg.Model != ""
 			s.mu.Unlock()
 		}
 	}

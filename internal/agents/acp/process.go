@@ -77,6 +77,9 @@ type chatSession struct {
 	// options all of its options.
 	models  agentModels
 	options []configOption
+	// started is the model the session ran before RepoGo first switched it,
+	// the agent's default: a turn that names no model goes back to it.
+	started string
 }
 
 // start runs the agent and agrees on the protocol; sessions open per chat.
@@ -210,9 +213,16 @@ func (proc *agentProcess) setOptions(cs *chatSession, options []configOption) {
 // offers it per session; a manifest model was set when the process started.
 func (proc *agentProcess) useModel(ctx context.Context, cs *chatSession, model string) error {
 	proc.mu.Lock()
-	current := cs.models
+	current, started := cs.models, cs.started
 	proc.mu.Unlock()
-	if model == "" || proc.model != "" || current.ConfigID == "" || model == current.Current {
+	if proc.model != "" || current.ConfigID == "" {
+		return nil
+	}
+	// The app names no model when the user picks the default.
+	if model == "" {
+		model = started
+	}
+	if model == "" || model == current.Current {
 		return nil
 	}
 	if !slices.ContainsFunc(current.Models, func(m projectagent.ProjectAgentModel) bool { return m.ID == model }) {
@@ -223,6 +233,11 @@ func (proc *agentProcess) useModel(ctx context.Context, cs *chatSession, model s
 	if err != nil {
 		return failure{name: proc.name, step: "couldn't switch to " + model, err: err}
 	}
+	proc.mu.Lock()
+	if cs.started == "" {
+		cs.started = current.Current
+	}
+	proc.mu.Unlock()
 	proc.setOptions(cs, set.ConfigOptions)
 	return nil
 }

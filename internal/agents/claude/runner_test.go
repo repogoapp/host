@@ -50,6 +50,7 @@ func fakeRunner() {
 			UUID      string `json:"uuid"`
 			Request   struct {
 				Subtype string `json:"subtype"`
+				Model   string `json:"model"`
 			} `json:"request"`
 			Message claudecode.Assistant `json:"message"`
 		}
@@ -58,6 +59,12 @@ func fakeRunner() {
 		}
 		switch frame.Type {
 		case "control_request":
+			if file := os.Getenv("REPOGO_FAKE_CLAUDE_MODELS"); file != "" && frame.Request.Subtype == "set_model" {
+				if f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+					_, _ = f.WriteString(frame.Request.Model + "\n")
+					f.Close()
+				}
+			}
 			_ = encoder.Encode(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": frame.RequestID, "response": map[string]any{}}})
 			if frame.Request.Subtype == "interrupt" && pending != "" {
 				_ = encoder.Encode(map[string]any{"type": "result", "subtype": "success", "session_id": session, "user_message_uuid": pending})
@@ -161,6 +168,30 @@ func TestDirectRunnerReuseAndResume(t *testing.T) {
 	third, err := r.Send(ctx, req, turnIO)
 	if err != nil || third.SessionID != first.SessionID {
 		t.Fatalf("resume %#v: %v", third, err)
+	}
+}
+
+// Picking the default model after another sends no model, so a live session
+// set off the default is moved back, once.
+func TestUnsetModelMovesLiveSessionBackToDefault(t *testing.T) {
+	r := directTestRunner(t)
+	models := filepath.Join(t.TempDir(), "models")
+	r.deps.Env = append(r.deps.Env, "REPOGO_FAKE_CLAUDE_MODELS="+models)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req := agent.TurnRequest{ChatID: "new", Cwd: t.TempDir(), Prompt: "hello", Config: agent.TurnConfig{Model: "sonnet"}}
+	turnIO := agent.TurnIO{TurnID: "turn", Emit: func(agent.Event) {}, Session: func(id, _ string) { req.SessionID = id }}
+	for _, model := range []string{"sonnet", "", ""} {
+		req.Config.Model = model
+		result, err := r.Send(ctx, req, turnIO)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.ChatID = agent.ChatID(agent.KindClaude, result.SessionID)
+	}
+	got, _ := os.ReadFile(models)
+	if string(got) != "sonnet\ndefault\n" {
+		t.Fatalf("set_model calls %q, want sonnet then default once", got)
 	}
 }
 

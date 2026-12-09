@@ -600,6 +600,11 @@ func TestACPModelsAreSetPerChatAndListed(t *testing.T) {
 	if smart.err != nil || smart.text != "smart" {
 		t.Fatalf("picked model: %v %q", smart.err, smart.text)
 	}
+	// No model is the default the app picked: the chat goes back to it.
+	back := send(t, p, agent.TurnRequest{Cwd: dir, SessionID: first.chat, Prompt: "model"}, allowAll)
+	if back.err != nil || back.text != "fast" {
+		t.Fatalf("back to the default: %v %q", back.err, back.text)
+	}
 	// Another chat on the same process keeps its own.
 	other := send(t, p, agent.TurnRequest{Cwd: dir, ProjectAgent: "fake", Prompt: "model"}, allowAll)
 	if other.err != nil || other.text != "fast" {

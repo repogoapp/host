@@ -71,6 +71,7 @@ func fakeAppServer() {
 			TurnID              string `json:"turnId"`
 			ExpectedTurnID      string `json:"expectedTurnId"`
 			ClientUserMessageID string `json:"clientUserMessageId"`
+			Model               string `json:"model"`
 			CollaborationMode   *struct {
 				Mode string `json:"mode"`
 			} `json:"collaborationMode"`
@@ -83,6 +84,10 @@ func fakeAppServer() {
 		switch f.Method {
 		case "initialize":
 			reply(map[string]any{})
+		case "model/list":
+			reply(map[string]any{"data": []any{map[string]any{"model": "gpt-5", "isDefault": true}, map[string]any{"model": "gpt-6"}}})
+		case "config/read":
+			reply(map[string]any{"config": map[string]any{}})
 		case "thread/start":
 			thread = "thread-new"
 			reply(map[string]any{"thread": map[string]any{"id": thread}, "model": "gpt-5", "reasoningEffort": "medium"})
@@ -135,6 +140,8 @@ func fakeAppServer() {
 			}
 			reply(map[string]any{"turn": map[string]any{"id": turn, "status": "inProgress"}})
 			switch text {
+			case "model":
+				delta(thread, "["+p.Model+"]")
 			case "die":
 				os.Exit(17)
 			case "stop":
@@ -240,6 +247,25 @@ func TestRunnerStreamsReusesAndResumes(t *testing.T) {
 	resumed, _, _, err := turnOf(t, r, req, nil)
 	if err != nil || resumed.SessionID != first.SessionID {
 		t.Fatalf("resume %#v: %v", resumed, err)
+	}
+}
+
+// Picking the default sends no model; a thread set off it goes back, once.
+func TestUnsetModelMovesThreadBackToDefault(t *testing.T) {
+	r := testRunner(t)
+	req := agent.TurnRequest{ChatID: "new", Cwd: t.TempDir(), Prompt: "model"}
+	var said []string
+	for _, model := range []string{"gpt-6", "", ""} {
+		req.Config.Model = model
+		result, text, _, err := turnOf(t, r, req, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.ChatID, req.SessionID = agent.ChatID(agent.KindCodex, result.SessionID), result.SessionID
+		said = append(said, text)
+	}
+	if want := []string{"[gpt-6]", "[gpt-5]", "[]"}; !slices.Equal(said, want) {
+		t.Fatalf("turns ran %q, want %q", said, want)
 	}
 }
 

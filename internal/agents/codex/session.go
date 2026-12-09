@@ -44,8 +44,10 @@ type liveSession struct {
 	closed bool
 	// What the thread runs with, which plan mode must repeat.
 	model, effort string
-	pending       int
-	lastActivity  time.Time
+	// defaultModel is the model Codex runs when none is picked, read once.
+	defaultModel string
+	pending      int
+	lastActivity time.Time
 
 	io         *agent.TurnIO
 	turnCtx    context.Context
@@ -72,6 +74,18 @@ func newLiveSession(cwd string, log *slog.Logger) *liveSession {
 // send runs one turn: turn/start, then the turn ends with turn/completed,
 // the process exiting, or a stop.
 func (s *liveSession) send(ctx context.Context, req agent.TurnRequest, io agent.TurnIO) (agent.Result, error) {
+	// The app names no model when the user picks the default, and the thread
+	// keeps the last one it ran: move one set off the default back to it.
+	if req.Config.Model == "" {
+		s.mu.Lock()
+		current := s.model
+		s.mu.Unlock()
+		if current != "" {
+			if model := s.defaultModelFor(ctx); model != "" && model != current {
+				req.Config.Model = model
+			}
+		}
+	}
 	s.mu.Lock()
 	if s.closed || s.io != nil {
 		s.mu.Unlock()
@@ -166,6 +180,38 @@ func (s *liveSession) stop(ctx context.Context, turnID string, outcome <-chan tu
 		s.close()
 	}
 	return agent.Result{SessionID: s.id, StopReason: "cancelled"}, ctx.Err()
+}
+
+// defaultModelFor is the model Codex runs for this folder when none is
+// picked, as its catalog marks it; empty when Codex doesn't say.
+func (s *liveSession) defaultModelFor(ctx context.Context) string {
+	s.mu.Lock()
+	known := s.defaultModel
+	s.mu.Unlock()
+	if known != "" {
+		return known
+	}
+	ask, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	models, err := s.client.Raw(ask, "model/list", map[string]any{})
+	if err != nil {
+		return ""
+	}
+	config, _ := s.client.Raw(ask, "config/read", map[string]any{"cwd": s.cwd})
+	catalog, err := catalogFrom(map[string]json.RawMessage{"models": models, "config": config})
+	if err != nil {
+		return ""
+	}
+	model := catalog.DefaultModel
+	for _, m := range catalog.Models {
+		if model == "" && m.Default {
+			model = m.ID
+		}
+	}
+	s.mu.Lock()
+	s.defaultModel = model
+	s.mu.Unlock()
+	return model
 }
 
 // turnParams maps the turn's settings onto turn/start. They stick for the

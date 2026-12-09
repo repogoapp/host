@@ -44,6 +44,9 @@ type liveSession struct {
 	deferred     *turnOutcome
 	usage        agent.Usage
 	lastModel    string
+	// modelPinned is set while the host has moved the session off Claude's
+	// default model, so a turn with no model moves it back.
+	modelPinned bool
 	// limits keeps the rate_limit_events this session's turns carry.
 	limits            *rateLimits
 	promptID          string
