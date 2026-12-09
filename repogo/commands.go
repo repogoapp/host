@@ -170,15 +170,6 @@ func setFlags(fs *flag.FlagSet) map[string]bool {
 	return set
 }
 
-func simple(name string, fn func(context.Context) error) func(context.Context, *flag.FlagSet, []string) error {
-	return func(ctx context.Context, _ *flag.FlagSet, args []string) error {
-		if err := noArgs(name, args); err != nil {
-			return err
-		}
-		return fn(ctx)
-	}
-}
-
 func runHelp(_ context.Context, _ *flag.FlagSet, args []string) error {
 	if len(args) == 0 {
 		printHelp(os.Stdout)
