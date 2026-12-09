@@ -211,15 +211,16 @@ func (proc *agentProcess) setOptions(cs *chatSession, options []configOption) {
 
 // useModel switches a session to the model a turn asks for, when the agent
 // offers it per session; a manifest model was set when the process started.
-func (proc *agentProcess) useModel(ctx context.Context, cs *chatSession, model string) error {
+func (proc *agentProcess) useModel(ctx context.Context, cs *chatSession, model string, keep bool) error {
 	proc.mu.Lock()
 	current, started := cs.models, cs.started
 	proc.mu.Unlock()
 	if proc.model != "" || current.ConfigID == "" {
 		return nil
 	}
-	// The app names no model when the user picks the default.
-	if model == "" {
+	// The app names no model when the user picks the default; an agent's
+	// send that names none keeps the current one.
+	if model == "" && !keep {
 		model = started
 	}
 	if model == "" || model == current.Current {

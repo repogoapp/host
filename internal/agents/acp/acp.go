@@ -218,7 +218,7 @@ func (p *Provider) turn(ctx context.Context, proc *agentProcess, c chat, req age
 	if err != nil {
 		return agent.Result{}, err
 	}
-	if err := proc.useModel(ctx, cs, req.Config.Model); err != nil {
+	if err := proc.useModel(ctx, cs, req.Config.Model, req.Config.KeepModel); err != nil {
 		return agent.Result{}, err
 	}
 	if p.cfg.Settings != nil {

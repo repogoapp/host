@@ -191,7 +191,7 @@ func (s *Server) ServeRemote(lis net.Listener, keys *tls.Config) error {
 	if s.cfg.Stream != nil {
 		mux.HandleFunc("/stream", func(w http.ResponseWriter, r *http.Request) { s.handleRemoteWS(w, r, &unproven, true) })
 	}
-	lis = tls.NewListener(&capped{Listener: freezable(lis), open: make(chan struct{}, maxOpen)}, keys)
+	lis = tls.NewListener(&capped{Listener: freezable(lis, s.log), open: make(chan struct{}, maxOpen)}, keys)
 	// Short, as the TLS handshake shares it: a phone sends its request at once.
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: remoteHelloTimeout, MaxHeaderBytes: maxRemoteHeaderBytes,
 		ErrorLog: slog.NewLogLogger(s.log.Handler(), slog.LevelDebug)}

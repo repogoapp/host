@@ -80,6 +80,11 @@ type TurnConfig struct {
 	// Faster output for more quota, on the models that offer it. Both bridges
 	// expose it as an on/off option; a model without it ignores it.
 	FastMode bool `json:"fast_mode,omitempty"`
+
+	// KeepModel is set by the host for an agent's send that names no model:
+	// it keeps the model the chat last ran. Without it, no model is the
+	// agent's default, which the app sends when the user picks it.
+	KeepModel bool `json:"-"`
 }
 
 type TurnRequest struct {

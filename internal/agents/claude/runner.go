@@ -221,7 +221,7 @@ func (s *liveSession) applyConfig(ctx context.Context, cfg agent.TurnConfig) err
 	s.mu.Lock()
 	want, pinned := cfg.Model, s.modelPinned
 	s.mu.Unlock()
-	if want == "" && pinned {
+	if want == "" && pinned && !cfg.KeepModel {
 		want = "default"
 	}
 	if want != "" {

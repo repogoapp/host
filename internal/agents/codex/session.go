@@ -76,7 +76,7 @@ func newLiveSession(cwd string, log *slog.Logger) *liveSession {
 func (s *liveSession) send(ctx context.Context, req agent.TurnRequest, io agent.TurnIO) (agent.Result, error) {
 	// The app names no model when the user picks the default, and the thread
 	// keeps the last one it ran: move one set off the default back to it.
-	if req.Config.Model == "" {
+	if req.Config.Model == "" && !req.Config.KeepModel {
 		s.mu.Lock()
 		current := s.model
 		s.mu.Unlock()

@@ -17,7 +17,9 @@ import (
 
 // sleeps lets a test call time.Sleep, keyed "path:Func" relative to the module root;
 // every entry says why no hook or testwait.For can replace it.
-var sleeps = map[string]string{}
+var sleeps = map[string]string{
+	"internal/passthrough/spare_test.go:TestSparesHaveABudgetOfTheirOwn": "proves a third spare never lands: a refused spare leaves no state to wait on",
+}
 
 // backgrounds lets non-main code start a context that no caller owns, keyed
 // "path:Func"; every entry says why the work outlives the request.

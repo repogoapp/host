@@ -308,11 +308,9 @@ func (s *Service) send(id store.ChatID, t Turn, steer bool) (agent.TurnStatus, b
 		return agent.TurnStatus{}, false, err
 	}
 	// An agent's send with no model keeps the chat's own. A device's means
-	// the agent's default: the app sends none when the user picks it. Only
-	// Claude and Codex record a model id their CLI takes back.
-	kind := agent.Kind(info.Agent)
-	if t.From != nil && t.Config.Model == "" && (kind == agent.KindClaude || kind == agent.KindCodex) {
-		t.Config.Model = info.Model
+	// the agent's default: the app sends none when the user picks it.
+	if t.From != nil && t.Config.Model == "" {
+		t.Config.KeepModel = true
 	}
 	status, steered, err := s.enqueue(t, agent.TurnRequest{
 		ChatID: string(id),

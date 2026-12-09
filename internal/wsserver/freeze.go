@@ -20,8 +20,9 @@ var freeze struct {
 	conns map[*freezableConn]struct{}
 }
 
-// freezable wraps lis when the hook is on, and starts its signal handler once.
-func freezable(lis net.Listener) net.Listener {
+// freezable wraps lis when the hook is on, and starts its signal handler once,
+// which reports each freeze to log.
+func freezable(lis net.Listener, log *slog.Logger) net.Listener {
 	if os.Getenv("REPOGO_TEST_FREEZE") != "1" || freezeSignal == nil {
 		return lis
 	}
@@ -38,7 +39,7 @@ func freezable(lis net.Listener) net.Listener {
 				n := len(freeze.conns)
 				freeze.conns = map[*freezableConn]struct{}{}
 				freeze.mu.Unlock()
-				slog.Warn("wsserver: test hook froze sockets", "count", n)
+				log.Warn("wsserver: test hook froze sockets", "count", n)
 			}
 		}()
 	})
