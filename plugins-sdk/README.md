@@ -286,6 +286,20 @@ It reads the list when the plugin loads, so it fails to load while the Mac
 can't be reached. A page's button for a method the Mac doesn't serve there
 fails, as it would for any missing method.
 
+**Never block.** Every plugin runs on one shared thread, so a method that
+blocks holds up every other plugin's cards, calls and crons until it
+returns, and one stuck in a loop holds them up for good. Run commands with
+`Bun.spawn` and `await` them, handing on `ctx.signal`; never `Bun.spawnSync`,
+`execSync` or `execFileSync`. Read large files with `await Bun.file(path).text()`
+rather than `readFileSync`, and split long CPU work into awaited chunks or a
+separate process. Waiting is fine: an `await` that takes minutes holds up
+nothing.
+
+```ts
+const proc = Bun.spawn(["xcode-select", "-p"], { stdout: "pipe", signal: ctx.signal });
+const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+```
+
 ## Data
 
 A plugin declares its data in four kinds, each with a schema, and gets typed

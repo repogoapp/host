@@ -623,6 +623,9 @@ For a service the user connected in RepoGo as an MCP server, ctx.mcp(server,
 tool, input) runs its tools with the user's own sign-in: no key or CLI. A
 read may run only read-only tools; a destructive one only from a method
 with an approve.
+Plugins share one thread, so a method never blocks it: run commands with
+await Bun.spawn(…).exited (never spawnSync or execSync), use async file
+reads for large files, and never loop without awaiting.
 For what keeps coming (log tails, build output, progress), write
 stream(input, async function* (input, ctx) { … yield item }): it runs
 while a card shows it, sends each yield as it happens, and ctx.signal
