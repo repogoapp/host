@@ -764,17 +764,24 @@ func endsWithInput(cmd *exec.Cmd) {
 
 // streamChild runs this binary again as args (simcap, screencap,
 // androidcap), passing first and then the input to it as lines, and its
-// framed output on as frames. A child whose encoder never started
-// (capture.ExitEncoderStalled) is started once more, then the view ends
-// with why.
+// framed output on as frames. A child whose encoder stopped answering
+// (capture.ExitEncoderStalled) is started again; after encoderRestarts
+// in a row that each stalled within encoderSettled, the view ends with why.
 func streamChild(ctx context.Context, c *controller, send func([]byte) error, pace *pacer, input *inputQueue,
 	args []string, first []byte) error {
 	for restarts := 0; ; restarts++ {
+		started := time.Now()
 		err := runChild(ctx, c, send, pace, input, args, first)
-		if !errors.Is(err, errEncoderStalled) || restarts == encoderRestarts {
+		if !errors.Is(err, errEncoderStalled) || ctx.Err() != nil {
 			return err
 		}
-		fmt.Fprintln(os.Stderr, "screens:", args[0], "had no video encoder; starting it again")
+		if time.Since(started) >= encoderSettled {
+			restarts = 0 // a stall mid-view, after the encoder had been working
+		}
+		if restarts == encoderRestarts {
+			return err
+		}
+		fmt.Fprintln(os.Stderr, "screens:", args[0], "video encoder stopped answering; starting it again")
 	}
 }
 
@@ -782,9 +789,13 @@ func streamChild(ctx context.Context, c *controller, send func([]byte) error, pa
 // encoder never answered it.
 var errEncoderStalled = errors.New("This environment's video encoder isn't responding. Try again in a minute.")
 
-// encoderRestarts is how many fresh children a stream starts after one
-// whose encoder stalled.
+// encoderRestarts is how many fresh children in a row a stream starts after
+// one whose encoder stalled, when each stalls within encoderSettled.
 const encoderRestarts = 1
+
+// encoderSettled is how long a child runs before a stall counts as mid-view,
+// so the next one starts afresh.
+const encoderSettled = 10 * time.Second
 
 // runChild is one child of streamChild, until the view or the child ends.
 func runChild(ctx context.Context, c *controller, send func([]byte) error, pace *pacer, input *inputQueue,

@@ -216,45 +216,49 @@ static CVPixelBufferPoolRef bgraPool(size_t width, size_t height) {
   return pool;
 }
 
-// How long starting an encoder may take. Its first calls ask the system's
-// encoder and wait for it; now and then (one start in twenty on the review
-// VM, 11-29, and then every start for minutes) it never answers, and the
-// view would wait on a first frame forever. Creating the session and its
-// first frame both hang this way: the 11-23 and 11-30 hangs on the review
-// VM sat in the first VTCompressionSessionEncodeFrame, waiting on
-// VTEncoderXPCService. On SIMCAP_EXIT_ENCODER_STALLED the host starts one
-// fresh capture, then tells the phone.
-static const int64_t kEncoderStartLimitNs = 3 * NSEC_PER_SEC;
+// How long one call into the video encoder may take. Its calls ask the
+// system's encoder (VTEncoderXPCService) and wait for it, and now and then it
+// never answers: on the review VM, where encoding is the software
+// VCPRealtimeEncoder, the service and this process end up each waiting on
+// the other. It happened in the first encode (11-23, 11-30) and mid-view,
+// on a sharpening re-encode (12-10), and the phone waited on a frame
+// forever. On SIMCAP_EXIT_ENCODER_STALLED the host starts a fresh capture.
+static const int64_t kEncoderCallLimitNs = 3 * NSEC_PER_SEC;
 
-// Counts limited calls, so a watchdog left from one that returned does nothing.
-static atomic_uint_fast64_t gLimited;
+// When the encoder call in progress began, 0 when none is.
+static _Atomic int64_t gEncoderCallSince;
 
-// Whether the session has taken a frame: until then each encode is limited.
-static BOOL gSessionAnswered;
-
-// Runs call on this thread; if it hasn't returned within kEncoderStartLimitNs,
-// this process ends: the call can't be cancelled, and the thread it holds
-// would hold every frame after.
-static void withStartLimit(void (^call)(void)) {
-  uint64_t n = atomic_fetch_add(&gLimited, 1) + 1;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kEncoderStartLimitNs),
-                 dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                   if (atomic_load(&gLimited) != n) return;
-                   fprintf(stderr, "the video encoder didn't start\n");
-                   _exit(SIMCAP_EXIT_ENCODER_STALLED);
-                 });
+// Runs call, one call into the encoder, on this thread. If it hasn't returned
+// within kEncoderCallLimitNs this process ends: the call can't be cancelled,
+// and the thread it holds would hold every frame after.
+static void withEncoder(void (^call)(void)) {
+  static dispatch_source_t watchdog;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    watchdog = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                                      dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+    dispatch_source_set_timer(watchdog, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), NSEC_PER_SEC / 2,
+                              NSEC_PER_SEC / 10);
+    dispatch_source_set_event_handler(watchdog, ^{
+      int64_t since = atomic_load(&gEncoderCallSince);
+      if (since == 0 || nowNs() - since < kEncoderCallLimitNs) return;
+      fprintf(stderr, "the video encoder stopped answering\n");
+      _exit(SIMCAP_EXIT_ENCODER_STALLED);
+    });
+    dispatch_resume(watchdog);
+  });
+  atomic_store(&gEncoderCallSince, nowNs());
   call();
-  atomic_fetch_add(&gLimited, 1);
+  atomic_store(&gEncoderCallSince, 0);
 }
 
-// VTCompressionSessionCreate with spec, within the start limit.
+// VTCompressionSessionCreate with spec, within the call limit.
 static OSStatus createSession(NSDictionary *spec, VTCompressionSessionRef *session) {
   __block OSStatus status;
-  withStartLimit(^{
+  withEncoder(^{
     status = VTCompressionSessionCreate(NULL, (int32_t)gTargetW, (int32_t)gTargetH, kCMVideoCodecType_H264,
                                         (__bridge CFDictionaryRef)spec, NULL, NULL, encoded, NULL, session);
   });
-  gSessionAnswered = NO;
   return status;
 }
 
@@ -298,17 +302,19 @@ static BOOL ensureSession(size_t width, size_t height) {
       return NO;
     }
   }
-  VTSessionSetProperty(gSession, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
-  // Reordering would hold each frame for the next: latency a live screen doesn't need.
-  VTSessionSetProperty(gSession, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
-  // Low-latency rate control takes the constrained profiles.
-  VTSessionSetProperty(gSession, kVTCompressionPropertyKey_ProfileLevel,
-                       isLowLatency ? kVTProfileLevel_H264_ConstrainedHigh_AutoLevel : kVTProfileLevel_H264_Main_AutoLevel);
-  VTSessionSetProperty(gSession, kVTCompressionPropertyKey_AverageBitRate, (__bridge CFNumberRef)@(gBitRate));
-  VTSessionSetProperty(gSession, kVTCompressionPropertyKey_ExpectedFrameRate, (__bridge CFNumberRef)@60);
-  VTSessionSetProperty(gSession, kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, (__bridge CFNumberRef)@10);
-  VTSessionSetProperty(gSession, kVTCompressionPropertyKey_MinAllowedFrameQP, (__bridge CFNumberRef)@(gMinQP));
-  VTCompressionSessionPrepareToEncodeFrames(gSession);
+  withEncoder(^{
+    VTSessionSetProperty(gSession, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
+    // Reordering would hold each frame for the next: latency a live screen doesn't need.
+    VTSessionSetProperty(gSession, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
+    // Low-latency rate control takes the constrained profiles.
+    VTSessionSetProperty(gSession, kVTCompressionPropertyKey_ProfileLevel,
+                         isLowLatency ? kVTProfileLevel_H264_ConstrainedHigh_AutoLevel : kVTProfileLevel_H264_Main_AutoLevel);
+    VTSessionSetProperty(gSession, kVTCompressionPropertyKey_AverageBitRate, (__bridge CFNumberRef)@(gBitRate));
+    VTSessionSetProperty(gSession, kVTCompressionPropertyKey_ExpectedFrameRate, (__bridge CFNumberRef)@60);
+    VTSessionSetProperty(gSession, kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, (__bridge CFNumberRef)@10);
+    VTSessionSetProperty(gSession, kVTCompressionPropertyKey_MinAllowedFrameQP, (__bridge CFNumberRef)@(gMinQP));
+    VTCompressionSessionPrepareToEncodeFrames(gSession);
+  });
   return YES;
 }
 
@@ -358,16 +364,10 @@ static void encodePixelBuffer(CVPixelBufferRef source) {
     gForceKeyframe = NO;
   }
   __block OSStatus status;
-  void (^encode)(void) = ^{
+  withEncoder(^{
     status = VTCompressionSessionEncodeFrame(gSession, frame, CMTimeMake(nowNs(), 1000000000), kCMTimeInvalid,
                                              (__bridge CFDictionaryRef)options, NULL, NULL);
-  };
-  if (gSessionAnswered) {
-    encode();
-  } else {
-    withStartLimit(encode);
-    gSessionAnswered = YES;
-  }
+  });
   if (status == noErr && gCredit > 0) gCredit--;
   CVPixelBufferRelease(frame);
 }
@@ -400,7 +400,11 @@ static void encodeSurface(IOSurfaceRef surface) {
 static void setMinQP(int qp) {
   if (qp == gMinQP) return;
   gMinQP = qp;
-  if (gSession) VTSessionSetProperty(gSession, kVTCompressionPropertyKey_MinAllowedFrameQP, (__bridge CFNumberRef)@(qp));
+  if (gSession) {
+    withEncoder(^{
+      VTSessionSetProperty(gSession, kVTCompressionPropertyKey_MinAllowedFrameQP, (__bridge CFNumberRef)@(qp));
+    });
+  }
 }
 
 // The newest picture again, as a delta on what the phone has: a simulator's
@@ -441,7 +445,9 @@ void simcap_bitrate(int bitsPerSecond) {
   dispatch_async(gQueue, ^{
     gBitRate = bitsPerSecond;
     if (gSession) {
-      VTSessionSetProperty(gSession, kVTCompressionPropertyKey_AverageBitRate, (__bridge CFNumberRef)@(gBitRate));
+      withEncoder(^{
+        VTSessionSetProperty(gSession, kVTCompressionPropertyKey_AverageBitRate, (__bridge CFNumberRef)@(gBitRate));
+      });
     }
   });
 }

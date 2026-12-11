@@ -1,7 +1,7 @@
 #include <stdint.h>
 
-// The exit status of a capture whose video encoder never started: the host
-// starts one fresh capture, then gives up (capture.ExitEncoderStalled matches).
+// The exit status of a capture whose video encoder stopped answering: the
+// host starts a fresh capture (capture.ExitEncoderStalled matches).
 #define SIMCAP_EXIT_ENCODER_STALLED 75
 
 // Starts capturing the booted simulator udid, writing H.264 frames to fd out,
