@@ -386,7 +386,8 @@ func (c chat) hasHistory() bool {
 // waits for the agent to confirm; one that doesn't is ended. A prompt steered
 // into the turn takes it over: the turn ends when the newest one answers.
 func (proc *agentProcess) prompt(ctx context.Context, cs *chatSession, req agent.TurnRequest, io agent.TurnIO, allows func(string) bool,
-	label func(string, json.RawMessage) (toollabel.Label, map[string]any, bool)) (agent.Result, error) {
+	label func(string, json.RawMessage) (toollabel.Label, map[string]any, bool),
+	output func(session, tool string, input json.RawMessage, sent string) (string, bool)) (agent.Result, error) {
 	proc.mu.Lock()
 	replay := cs.replay
 	proc.mu.Unlock()
@@ -395,6 +396,12 @@ func (proc *agentProcess) prompt(ctx context.Context, cs *chatSession, req agent
 		return agent.Result{}, err
 	}
 	t := &turnState{ctx: ctx, io: io, file: cs.file, workdir: proc.workdir, allows: allows, label: label, tools: map[string]*toolState{}}
+	if output != nil {
+		session := cs.id
+		t.output = func(tool string, input json.RawMessage, sent string) (string, bool) {
+			return output(session, tool, input, sent)
+		}
+	}
 	proc.mu.Lock()
 	if cs.turn != nil {
 		proc.mu.Unlock()

@@ -61,6 +61,12 @@ type Config struct {
 	// it (path, command, url). Set, calls are recorded under the tool's name
 	// and labelled by it; unset, by the title the agent gave each call.
 	Label func(tool string, input json.RawMessage) (toollabel.Label, map[string]any, bool)
+	// Output completes a finished call's result from the agent's own record
+	// of the session, for an agent whose ACP results leave some out: given
+	// the call by its tool's name and input and the text ACP sent, it answers
+	// the text to keep, and false while the record hasn't the result yet
+	// (asked again for a moment, then the text ACP sent is kept).
+	Output func(session, tool string, input json.RawMessage, sent string) (string, bool)
 	// Adopt finds a chat the agent started outside RepoGo (in a terminal), by
 	// the agent's own session id: the folder it ran in. A turn sent to one
 	// makes it RepoGo's, reopening the agent's session.
@@ -234,7 +240,7 @@ func (p *Provider) turn(ctx context.Context, proc *agentProcess, c chat, req age
 	}
 	return proc.prompt(ctx, cs, req, io, func(tool string) bool {
 		return p.cfg.Allows != nil && p.cfg.Allows(req.Config, tool)
-	}, p.cfg.Label)
+	}, p.cfg.Label, p.cfg.Output)
 }
 
 // Steer sends req into its chat's running turn, for an agent that takes one.

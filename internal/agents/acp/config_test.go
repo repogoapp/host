@@ -200,3 +200,32 @@ func TestARefusedTrustRecordsTheReason(t *testing.T) {
 		t.Fatalf("history %v, last %+v", kinds, last)
 	}
 }
+
+// A result the agent's record hasn't yet waits for it, and reaches the
+// transcript before the turn ends.
+func TestOutputCompletesResultsFromTheAgentsRecord(t *testing.T) {
+	var mu sync.Mutex
+	asked := 0
+	p, dir := shipped(t, Config{Output: func(session, tool string, input json.RawMessage, sent string) (string, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		asked++
+		if session == "" || sent != "4" || string(input) != `{"count":2}` {
+			return "", false
+		}
+		return "four, from the record", asked > 2
+	}})
+	got := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "tool"}, allowAll)
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	var result *agent.ToolCall
+	for _, e := range history(t, p, got.chat) {
+		if e.Kind == agent.EventToolResult {
+			result = e.Tool
+		}
+	}
+	if result == nil || result.Output != "four, from the record" {
+		t.Fatalf("result %+v", result)
+	}
+}

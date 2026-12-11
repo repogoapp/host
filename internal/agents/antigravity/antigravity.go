@@ -68,6 +68,8 @@ type Provider struct {
 	// is the Antigravity desktop app's, which keeps its own; configDir is
 	// where both read hooks.json.
 	home, appHome, configDir string
+	// logs is agy's logs read for the results ACP leaves out.
+	logs logCalls
 }
 
 // New builds this host's Antigravity provider. A Root in deps (tests, the
@@ -96,6 +98,7 @@ func New(deps agent.Dependencies) *Provider {
 		Adopt:       p.adoptable,
 		Process:     p.process,
 		Label:       label,
+		Output:      p.output,
 		Trust:       p.trust.check,
 	})
 	return p

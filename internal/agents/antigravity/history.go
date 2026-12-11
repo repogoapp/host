@@ -102,13 +102,18 @@ func (h *history) Normalize(events []agent.Event) []agent.Event {
 			kept = append(kept, e)
 		}
 	}
-	return (&matcher{}).apply(kept)
+	return h.matcher().apply(kept)
 }
 
 // NewStreamNormalizer does the same for a watched chat as agy writes it: a
 // step's second reading updates the call its first was matched to.
 func (h *history) NewStreamNormalizer() func([]agent.Event) []agent.Event {
-	return (&matcher{}).apply
+	return h.matcher().apply
+}
+
+// matcher is a read's matcher, completing results from agy's log.
+func (h *history) matcher() *matcher {
+	return &matcher{fill: &filler{p: h.p, links: h.host.Links}}
 }
 
 // logTurn and logResult mark agy's rows until Normalize settles them: a
@@ -196,6 +201,7 @@ type matcher struct {
 	waiting []*agent.ToolCall
 	// byStep is the call each result step was matched to.
 	byStep map[string]*agent.ToolCall
+	fill   *filler
 }
 
 func (m *matcher) apply(events []agent.Event) []agent.Event {
@@ -212,6 +218,10 @@ func (m *matcher) apply(events []agent.Event) []agent.Event {
 		switch {
 		case e.Kind == agent.EventToolCall && e.Tool != nil && strings.HasPrefix(e.Tool.CallID, logTurn):
 			m.waiting = append(m.waiting, e.Tool)
+		case e.Kind == agent.EventToolCall && e.Tool != nil:
+			m.fill.call(e)
+		case e.Kind == agent.EventToolResult && e.Tool != nil && !isLogResult(e):
+			e = m.fill.result(e)
 		case isLogResult(e):
 			call := m.byStep[e.Tool.CallID]
 			if call == nil {
@@ -223,6 +233,7 @@ func (m *matcher) apply(events []agent.Event) []agent.Event {
 			}
 			result := *e.Tool
 			result.CallID, result.Name = call.CallID, call.Name
+			result.Output = m.fill.p.resultText(result.Output)
 			e.Tool = &result
 		}
 		out = append(out, e)

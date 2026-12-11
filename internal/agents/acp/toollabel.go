@@ -11,7 +11,10 @@ import (
 // only the kind is read from what the input names. An agent whose Config
 // labels its own tools is labelled by them.
 func (p *Provider) ToolRow(call agent.ToolCall) chatwire.Tool {
-	if call.Name == "" {
+	// A result row doesn't repeat its call's input, so labelled again it
+	// would lose what the call named ("Searched web" for a search); it keeps
+	// the call row's label instead.
+	if call.Name == "" || (len(call.Input) == 0 && (call.Output != "" || call.IsError)) {
 		return chatwire.Tool{}
 	}
 	if p.cfg.Label != nil {

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/toollabel"
@@ -28,6 +29,10 @@ type turnState struct {
 	// label is the Config's, when the agent's tools are named by their own
 	// names rather than each call's title.
 	label func(tool string, input json.RawMessage) (toollabel.Label, map[string]any, bool)
+	// output is the Config's for this chat's session; fills is the results
+	// still waiting on it, which the turn lets finish before it ends.
+	output func(tool string, input json.RawMessage, sent string) (string, bool)
+	fills  sync.WaitGroup
 
 	mu        sync.Mutex
 	text      strings.Builder
@@ -142,10 +147,44 @@ func (t *turnState) tool(u update) {
 	}
 	if finished && !st.done {
 		st.done = true
-		t.record(agent.Event{Kind: agent.EventToolResult, Tool: &agent.ToolCall{
-			CallID: st.call.CallID, Name: st.call.Name, Output: toolOutput(u), IsError: st.status == statusFailed,
-		}})
+		result := agent.ToolCall{CallID: st.call.CallID, Name: st.call.Name, Output: toolOutput(u), IsError: st.status == statusFailed}
+		if t.output == nil {
+			t.record(agent.Event{Kind: agent.EventToolResult, Tool: &result})
+			return
+		}
+		t.complete(st.name, st.call.Input, result)
 	}
+}
+
+// How long a result waits for the agent's record of it, and how often it
+// looks: agy writes its log about when it reports the call done.
+const (
+	outputWait = 2 * time.Second
+	outputPoll = 100 * time.Millisecond
+)
+
+// complete records a result once the Config's output has it, under the lock
+// when it has it already, else from a goroutine that asks again for a moment.
+func (t *turnState) complete(tool string, input json.RawMessage, result agent.ToolCall) {
+	if out, ok := t.output(tool, input, result.Output); ok {
+		result.Output = capOutput(out)
+		t.record(agent.Event{Kind: agent.EventToolResult, Tool: &result})
+		return
+	}
+	t.fills.Add(1)
+	go func() {
+		defer t.fills.Done()
+		for deadline := time.Now().Add(outputWait); time.Now().Before(deadline); {
+			time.Sleep(outputPoll)
+			if out, ok := t.output(tool, input, result.Output); ok {
+				result.Output = capOutput(out)
+				break
+			}
+		}
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.record(agent.Event{Kind: agent.EventToolResult, Tool: &result})
+	}()
 }
 
 // set takes a field an update changed; absent or empty leaves it.
@@ -258,8 +297,10 @@ func (t *turnState) flushReasoning() {
 	}
 }
 
-// finish writes what is still buffered once the prompt has its answer.
+// finish writes what is still buffered once the prompt has its answer, after
+// the results still waiting on the agent's record.
 func (t *turnState) finish() {
+	t.fills.Wait()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.flushReasoning()
@@ -331,6 +372,11 @@ func toolOutput(u update) string {
 			out = string(u.RawOutput)
 		}
 	}
+	return capOutput(out)
+}
+
+// capOutput is a result cut to what the transcript keeps.
+func capOutput(out string) string {
 	if len(out) > toolOutputLimit {
 		out = out[:toolOutputLimit]
 	}
