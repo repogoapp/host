@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -170,15 +171,31 @@ func LoginShell() string {
 	return "/bin/sh"
 }
 
-// Environ is the host's environment with vars over it. exec keeps the last
-// value of a repeated key, so appending is enough.
+// Environ is the environment of a shell the host starts: the host's, without
+// the variables of the terminal app the host itself was started from, with
+// vars over it. A host started from Apple's Terminal would otherwise hand every
+// shell that window's TERM_SESSION_ID, and macOS's zshrc would print "Restored
+// session" and share one saved history across them all. exec keeps the last
+// value of a repeated key, so appending vars is enough.
 func Environ(vars map[string]string) []string {
-	env := os.Environ()
+	var env []string
+	for _, kv := range os.Environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		if key == "TERM_PROGRAM" || key == "TERM_PROGRAM_VERSION" || key == "TERM_SESSION_ID" ||
+			strings.HasPrefix(key, "SHELL_SESSION_") {
+			continue
+		}
+		env = append(env, kv)
+	}
 	for key, value := range vars {
 		env = append(env, key+"="+value)
 	}
 	return env
 }
+
+// ptyEnv is added for a shell on a RepoGo console. TERM_PROGRAM lets a
+// user's ~/.zshrc tell RepoGo's terminal apart from their own.
+var ptyEnv = []string{"TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=RepoGo"}
 
 // Create opens a shell in a project directory and attaches the caller. The
 // shell starts at the first resize, or after firstSizeWait at the size given
@@ -202,7 +219,7 @@ func (m *Manager) Create(caller device.ID, cwd string, cols, rows int) (Info, er
 	shell := LoginShell()
 	cmd := exec.Command(shell, loginArgs(shell)...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor")
+	cmd.Env = append(Environ(nil), ptyEnv...)
 	if m.ProjectEnv != nil {
 		cmd.Env = append(cmd.Env, m.ProjectEnv(dir)...)
 	}

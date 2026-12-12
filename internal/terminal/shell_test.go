@@ -43,3 +43,20 @@ func decoded(t *testing.T, s string) string {
 	}
 	return string(utf16.Decode(units))
 }
+
+func TestEnvironDropsTheHostsTerminalSession(t *testing.T) {
+	t.Setenv("TERM_PROGRAM", "Apple_Terminal")
+	t.Setenv("TERM_SESSION_ID", "abc")
+	t.Setenv("SHELL_SESSION_FILE", "/tmp/x")
+	env := strings.Join(append(Environ(map[string]string{"FOO": "1"}), ptyEnv...), "\n")
+	for _, gone := range []string{"Apple_Terminal", "TERM_SESSION_ID=", "SHELL_SESSION_FILE="} {
+		if strings.Contains(env, gone) {
+			t.Errorf("environment still has %s", gone)
+		}
+	}
+	for _, kept := range []string{"FOO=1", "TERM_PROGRAM=RepoGo", "PATH="} {
+		if !strings.Contains(env, kept) {
+			t.Errorf("environment lacks %s", kept)
+		}
+	}
+}

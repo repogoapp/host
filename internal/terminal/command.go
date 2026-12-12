@@ -36,7 +36,7 @@ func (m *Manager) StartCommand(c Command, ended func(code int, finished bool)) (
 		return "", 0, err
 	}
 	cmd.Dir = dir
-	cmd.Env = append(append(Environ(c.Env), "TERM=xterm-256color", "COLORTERM=truecolor"), exit.env...)
+	cmd.Env = append(append(Environ(c.Env), ptyEnv...), exit.env...)
 
 	// A command's tab starts at once: what it prints isn't a prompt padded
 	// to the width.
