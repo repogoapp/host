@@ -403,7 +403,14 @@ func (c *Sessions) ParseLine(line []byte) ([]agent.Event, string) {
 func parseEventMsg(l codexLine) []agent.Event {
 	switch l.Payload.Type {
 	case "task_started":
-		return []agent.Event{{Kind: agent.EventTurnStarted, TurnID: l.Payload.TurnID}}
+		started := agent.Event{Kind: agent.EventTurnStarted, TurnID: l.Payload.TurnID}
+		// A turn Codex began itself to keep working toward the thread's goal:
+		// its prompt is internal context, never drawn, so this marks where its
+		// reply begins. Without it, hours of goal turns fold into one reply.
+		if trigger := l.Payload.TurnAttribution.TurnTrigger; trigger == "goal" {
+			return []agent.Event{started, {Kind: agent.EventAgentTurn, Text: trigger, TurnID: l.Payload.TurnID}}
+		}
+		return []agent.Event{started}
 
 	case "task_complete":
 		// Newer Codex ends a failed turn here too, with the error on it (a
@@ -596,7 +603,12 @@ type codexLine struct {
 		// task_complete's failure, {"message": …} since Codex 0.174. Raw so
 		// another line type's "error" of a different shape can't fail the line.
 		Error json.RawMessage `json:"error"`
-		Goal  struct {
+		// task_started: what began the turn, "goal" for a turn Codex
+		// started itself; null for a prompt.
+		TurnAttribution struct {
+			TurnTrigger string `json:"turn_trigger"`
+		} `json:"turn_attribution"`
+		Goal struct {
 			Objective string `json:"objective"`
 			CreatedAt int64  `json:"createdAt"`
 			UpdatedAt int64  `json:"updatedAt"`
