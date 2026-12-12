@@ -171,12 +171,11 @@ func LoginShell() string {
 	return "/bin/sh"
 }
 
-// Environ is the environment of a shell the host starts: the host's, without
-// the variables of the terminal app the host itself was started from, with
-// vars over it. A host started from Apple's Terminal would otherwise hand every
-// shell that window's TERM_SESSION_ID, and macOS's zshrc would print "Restored
-// session" and share one saved history across them all. exec keeps the last
-// value of a repeated key, so appending vars is enough.
+// Environ is the host's environment, without the terminal app's it was started
+// from, with vars over it (exec keeps a repeated key's last value). A host
+// started from Apple's Terminal would otherwise hand every shell its window's
+// TERM_SESSION_ID, and macOS's zshrc would print "Restored session" and share
+// one saved history across them all.
 func Environ(vars map[string]string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
