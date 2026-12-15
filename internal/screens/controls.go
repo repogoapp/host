@@ -265,7 +265,9 @@ func (c *controller) controls() []Control {
 	}
 	out := []Control{ControlAppearance, ControlContentSize, ControlContrast, ControlStatusBar,
 		ControlSlowAnimations, ControlRotate, ControlOpenURL, ControlLocation, ControlScreenshot, ControlRecord}
-	if c.foldable {
+	// The capture reports a foldable's two panels once it streams; the
+	// name says so before that, and when the report misses it.
+	if c.foldable || c.d.Form == FormFoldable {
 		out = append(out, ControlPose)
 	}
 	if c.d.Platform == PlatformAndroid {
