@@ -26,6 +26,12 @@ const childrenActive = 48 * time.Hour
 // a transcript line before it reads as interrupted.
 const staleTurn = 10 * time.Minute
 
+// batchBytes caps a write batch by its session files' size as well as its
+// count: parsed events run several times their file's size. The first sweep
+// of a 1.7 GB history peaked at 1.8 GB holding 64 sessions; at 32 MiB it
+// peaks near 340 MB for 0.1 s more. Smaller caps saved nothing more.
+const batchBytes = 32 << 20
+
 type Syncer struct {
 	sessions *session.Store
 	db       *store.Store
@@ -134,6 +140,7 @@ func (s *Syncer) once(ctx context.Context, batchSize int) (stats syncStats) {
 	}
 
 	pending := make([]store.Entry, 0, batchSize)
+	var pendingBytes int64
 
 	flush := func() {
 		if len(pending) == 0 {
@@ -150,7 +157,8 @@ func (s *Syncer) once(ctx context.Context, batchSize int) (stats syncStats) {
 		} else {
 			stats.synced += len(pending)
 		}
-		pending = pending[:0]
+		clear(pending) // drop the written events so the next batch can reuse their memory
+		pending, pendingBytes = pending[:0], 0
 	}
 
 	changed := map[string]bool{}
@@ -174,7 +182,8 @@ func (s *Syncer) once(ctx context.Context, batchSize int) (stats syncStats) {
 		}
 		stats.events += len(events)
 		pending = append(pending, store.Entry{Meta: m, Events: events})
-		if len(pending) >= batchSize {
+		pendingBytes += m.SizeBytes
+		if len(pending) >= batchSize || pendingBytes >= batchBytes {
 			flush()
 		}
 	}
