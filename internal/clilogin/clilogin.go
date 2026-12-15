@@ -137,7 +137,7 @@ type login struct {
 	// cancelling ends a cancelled sign-in after the grace; while it runs
 	// the sign-in is not reported as pending.
 	cancelling *time.Timer
-	// superseded is a cancelled sign-in stopped early for another account's:
+	// superseded is a sign-in stopped early for another account's:
 	// its end is not reported, so it can't end the flow that replaced it.
 	superseded bool
 
@@ -147,11 +147,11 @@ type login struct {
 	last string
 }
 
-// Start runs the CLI and returns once it has printed its code. A second call
-// for the same owner while one is starting, waiting, or cancelling returns
-// the same code. Another owner's waiting sign-in refuses it (ErrBusy); one
-// cancelled and in its grace is stopped first. The lock is not held while
-// the CLI starts, so Pending answers meanwhile.
+// Start runs the CLI and returns once it has printed its code; the same
+// owner calling again gets the same code. Another owner's sign-in, waiting
+// or cancelled, is stopped for it: the newest is the one on screen, and one
+// left open must not lock the CLI until it times out. Only one still
+// starting refuses it (ErrBusy). Pending answers while the CLI starts.
 func (l *Logins) Start(key string, s Spec) (Code, error) {
 	l.mu.Lock()
 	if lg := l.pending[key]; lg != nil {
@@ -164,11 +164,13 @@ func (l *Logins) Start(key string, s Spec) (Code, error) {
 			l.mu.Unlock()
 			<-lg.ready
 			return lg.code, lg.startErr
-		case lg.cancelling == nil:
+		case !lg.started:
 			l.mu.Unlock()
 			return Code{}, ErrBusy
 		}
-		lg.cancelling.Stop()
+		if lg.cancelling != nil {
+			lg.cancelling.Stop()
+		}
 		lg.superseded = true
 		lg.stop()
 		l.mu.Unlock()

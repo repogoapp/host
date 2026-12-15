@@ -319,9 +319,9 @@ func TestReadsALinkWithNoNewline(t *testing.T) {
 	}
 }
 
-// A sign-in belongs to its account: another account's waits its turn, and
-// one cancelled is stopped for it at once, its end unreported so it can't
-// end the flow that replaced it.
+// A sign-in belongs to its account: another account's replaces it at once,
+// cancelled or not, its end unreported so it can't end the flow that
+// replaced it.
 func TestASignInBelongsToItsAccount(t *testing.T) {
 	l := Logins{Log: quiet(), Grace: time.Minute}
 	endedA, endedB := make(chan bool, 1), make(chan bool, 1)
@@ -332,12 +332,9 @@ func TestASignInBelongsToItsAccount(t *testing.T) {
 	if _, err := l.Start("aws", a); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.Start("aws", b); !errors.Is(err, ErrBusy) {
-		t.Fatalf("another account's start while one waits = %v", err)
-	}
-	l.Cancel("aws")
+	// Never cancelled: a sheet closed without telling the host.
 	if _, err := l.Start("aws", b); err != nil {
-		t.Fatalf("after the cancel: %v", err)
+		t.Fatalf("another account's start while one waits: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(dirB, "approve"), nil, 0o644); err != nil {
 		t.Fatal(err)
