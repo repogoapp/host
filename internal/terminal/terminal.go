@@ -80,6 +80,12 @@ type Manager struct {
 	// starts, so one already open keeps what it had; nil adds none.
 	ProjectEnv func(dir string) []string
 
+	// ShellDir is where the host writes the shell startup files that
+	// shorten a zsh prompt (zsh.go); "" starts shells on their own files.
+	ShellDir string
+	zshOnce  sync.Once
+	zshErr   error
+
 	// emit is how a session reports output and exit to its watchers.
 	emit *emit.Emitter
 
@@ -218,7 +224,7 @@ func (m *Manager) Create(caller device.ID, cwd string, cols, rows int) (Info, er
 	shell := LoginShell()
 	cmd := exec.Command(shell, loginArgs(shell)...)
 	cmd.Dir = dir
-	cmd.Env = append(Environ(nil), ptyEnv...)
+	cmd.Env = append(append(Environ(nil), ptyEnv...), m.shellEnv(shell)...)
 	if m.ProjectEnv != nil {
 		cmd.Env = append(cmd.Env, m.ProjectEnv(dir)...)
 	}

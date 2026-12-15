@@ -573,6 +573,7 @@ func (h *Host) openProjects() error {
 	terminals := terminal.New(projectFiles, h.emitter, h.log)
 	// The same CLI accounts the project's agents get; the inventory opens below.
 	terminals.ProjectEnv = h.projectEnv
+	terminals.ShellDir = h.state("shell")
 	h.onClose(terminals.Shutdown)
 	envSources, err := envsource.Open(h.state("env-sources.json"), h.cfg.Home)
 	if err != nil {
