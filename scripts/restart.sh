@@ -45,7 +45,9 @@ PPROF_PORT="${REPOGO_PPROF##*:}"
 
 # A stopping host closes the runtime port before the pprof one, so wait for
 # whatever holds either port to exit, or the new host can't bind pprof.
-listeners() { lsof -t -iTCP:"$PORT" -iTCP:"$PPROF_PORT" -sTCP:LISTEN 2>/dev/null | sort -u; }
+# lsof exits 1 when either port is free; with pipefail that hid a host
+# holding only the runtime port (one started without pprof).
+listeners() { { lsof -t -iTCP:"$PORT" -iTCP:"$PPROF_PORT" -sTCP:LISTEN 2>/dev/null || true; } | sort -u; }
 
 say "Stopping the old host"
 "$BIN" stop
