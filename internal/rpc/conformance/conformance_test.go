@@ -118,6 +118,12 @@ var unchecked = map[string]string{
 	"host.tls_rotate": "replaces the host's TLS key and drops passthrough sockets; covered in internal/hosttls and internal/wsserver remote_test",
 	"catalog.read":    "probes every agent CLI as host.setup does; covered with fakes in the catalog family suite",
 
+	"assistants.list":  "reads the user's assistant apps through Accessibility; covered with a fake driver in internal/assistants",
+	"assistants.get":   "same",
+	"assistants.start": "drives the user's assistant apps; covered with a fake driver in internal/assistants",
+	"assistants.stop":  "same",
+	"assistants.mute":  "same",
+
 	"devices.register_push": "paired-device token storage; loopback callers are denied",
 	"devices.push_key":      "paired-device push key; loopback callers are denied; covered in internal/rpc/devices",
 	"activities.set":        "plugins only, keyed by the calling plugin; covered in internal/stepactivity and its rpc family",

@@ -23,6 +23,7 @@ import (
 	"github.com/repogoapp/host/internal/agentusage"
 	"github.com/repogoapp/host/internal/api"
 	"github.com/repogoapp/host/internal/approvals"
+	"github.com/repogoapp/host/internal/assistants"
 	"github.com/repogoapp/host/internal/chat"
 	"github.com/repogoapp/host/internal/chatlive"
 	"github.com/repogoapp/host/internal/chatsync"
@@ -449,6 +450,7 @@ func (h *Host) openDevices() error {
 	s.Fetcher = forward.NewFetcher(h.log)
 	s.Pipes = forward.NewPipes(h.emitter, h.log)
 	s.Screens = screens.NewManager(h.emitter, h.log)
+	s.Assistants = assistants.New(h.emitter, h.log)
 	// A mic child killed with its host leaves its device, and RepoGo Mic as
 	// the default input; nothing else removes them.
 	go func() {

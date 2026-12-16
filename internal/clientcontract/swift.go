@@ -24,6 +24,9 @@ var methodExports = map[string]bool{
 
 	"approvals.list": true, "approvals.answer": true,
 
+	"assistants.list": true, "assistants.get": true, "assistants.start": true, "assistants.stop": true,
+	"assistants.mute": true,
+
 	"browser.pending": true, "browser.respond": true,
 
 	"catalog.read": true,
@@ -619,6 +622,9 @@ var typeFamilies = map[string]string{
 	"github.com/repogoapp/host/internal/uploads":       "uploads",
 	"github.com/repogoapp/host/internal/rpc/approvals": "approvals",
 	"github.com/repogoapp/host/internal/approvals":     "approvals",
+
+	"github.com/repogoapp/host/internal/rpc/assistants": "assistants",
+	"github.com/repogoapp/host/internal/assistants":     "assistants",
 }
 
 func (g *swiftGen) assignNames() {
@@ -1068,6 +1074,7 @@ var EventExports = map[string]string{
 	"connect.changed":         "Connect.Changed",
 	"mcp.changed":             "MCP.Changed",
 	"approvals.changed":       "Approvals.Changed",
+	"assistants.changed":      "Assistants.Changed",
 	"mcp.sign_in_completed":   "MCP.SignInCompleted",
 	"mcp.sign_in_started":     "MCP.SignInStarted",
 	"tools.accounts_changed":  "Tools.AccountsChanged",

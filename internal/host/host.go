@@ -274,6 +274,7 @@ func (h *Host) Start() {
 	h.spawn(h.Services.Plugins.RunWorkflows)
 	h.spawn(h.bridge.Run)
 	h.spawn(h.tunnels.Run)
+	h.spawn(h.Services.Assistants.Run)
 	h.spawn(h.Services.Actions.Watch)
 	if h.cfg.DevicePort != 0 {
 		h.spawn(h.serveDevice)

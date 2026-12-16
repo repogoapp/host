@@ -135,6 +135,9 @@ type Spec struct {
 	// NotRemote refuses an MCP tool to another host's agent, for a method
 	// that would read its chat ID as one on this host.
 	NotRemote bool
+	// Asks is the question an agent's call puts to the user first, whatever
+	// the chat's permissions; {{param}} reads one of its params.
+	Asks string
 
 	Effect Effect
 	// LiveOn is the events after which a Read may answer differently, so a
@@ -184,6 +187,10 @@ var (
 // Tool offers a method to agents (the repogo MCP) and to plugins (ctx.host).
 func Tool(description string) Option { return func(s *Spec) { s.Tool = description } }
 
+// Asks makes an agent's call wait for the user's yes to question, for a
+// method that acts in the user's world: "Start {{id}} listening?".
+func Asks(question string) Option { return func(s *Spec) { s.Asks = question } }
+
 // LiveOn names the events that change a Read's answer.
 func LiveOn(events ...string) Option { return func(s *Spec) { s.LiveOn = events } }
 
@@ -202,8 +209,10 @@ func (s Spec) check() {
 		panic("rpc: " + s.Name + " is LiveOn but not a Read")
 	case s.MCP && s.Tool == "":
 		panic("rpc: " + s.Name + " is MCP without Tool")
-	case (s.NotFromChild || s.NotRemote) && !s.MCP:
+	case (s.NotFromChild || s.NotRemote || s.Asks != "") && !s.MCP:
 		panic("rpc: " + s.Name + " has an agent rule without MCP")
+	case s.Asks != "" && s.Effect != Writes:
+		panic("rpc: " + s.Name + " asks before a read")
 	}
 }
 

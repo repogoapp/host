@@ -85,7 +85,7 @@ them; comments explain why, in one line, only where it isn't obvious.
 | `schedule` | The user's schedules: validates them, computes each next run, and on a minute ticker starts every due one as a new chat; rows in `state.db` through `store` | writing SQL itself |
 | `chatsync`, `chatlive`, `projectwatch`, `projectsync` | Triggers that call `store.Sync`; the store's one listener announces chat rows. No parsing | a caller publishing a chat row itself |
 | `git`, `github` | Git reporting and shipping, `gh` wrapper and PRs. One git runner in `git` | a second `exec.Command("git"` |
-| leaf services (`approvals`, `files`, `device`, `notify`, `push`, `liveactivity`, `ports`, `forward`, `terminal`, `actions`, `envsource`, `connect`, `mcp`, `repogomcp`, `plugins`, `tunnel`, `handoff`, `power`, `procscan`, `project`, `projectagent`, `reminder`, `remotehost`, `screens`, `simulators`, `micdriver`, `stepactivity`, `uploads`) | One resource each | |
+| leaf services (`approvals`, `files`, `device`, `notify`, `push`, `liveactivity`, `ports`, `forward`, `terminal`, `actions`, `envsource`, `connect`, `mcp`, `repogomcp`, `plugins`, `tunnel`, `handoff`, `power`, `procscan`, `project`, `projectagent`, `reminder`, `remotehost`, `screens`, `simulators`, `micdriver`, `assistants`, `stepactivity`, `uploads`) | One resource each | |
 | `shipping` | The usage ledger (`usage.db`, one row per API request, kept after transcripts go; not disposable, a `user_version` bump re-reads every file) and its history and yearly report; provider folders own transcript token parsing | resolving provider homes itself |
 | `emit`, `errkind`, `outcome`, `par`, `sqlitedb`, `syscmd`, `proctree`, `redact`, `idempotency`, `apphome`, `devlog` | Shared plumbing, one way each: device events, error kinds, what a plugin method or MCP tool answers, fan-out, SQLite pragmas, short system tools, a command as the head of its own process tree, masking secrets in text the host keeps or shows, running a request a caller may send again once, `~/.repogo`, dev log copies | a second way to do the same |
 | `wiredoc`, `clientcontract`, `lint`, `testwait` | Development only: the generated wire docs and the clients' contracts (Swift, Kotlin and TypeScript), the code standards as tests, polling in tests | imported by production code |
@@ -124,7 +124,9 @@ method names. `rpc.MCP` offers a Tool to agents as an MCP tool, this host's
 and other hosts' through `hosts.call`; a Tool without it is for cards and
 plugins only (actions, git, limits). `rpc.NotFromChild` refuses it to a chat
 another chat started; `rpc.NotRemote` refuses it to another host's agent, for
-a method that reads the caller's chat ID as one on this host. The host sets
+a method that reads the caller's chat ID as one on this host. `rpc.Asks("Start {{id}}?")`
+puts a question to the user before an agent's call runs, in every permission
+mode, as a plugin's approve does; for a method that acts in the user's world. The host sets
 the caller's `Agent` (`ChatID`, `HostID`, `Child`) and `Plugin`, never from
 params. A check that needs the params, such as an agent messaging its own
 chat, is the handler's. RepoGo's own four MCP tools (`browser`, `plugins`,

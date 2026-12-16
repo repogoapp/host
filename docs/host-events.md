@@ -17,6 +17,12 @@ Signal: not replayed; a missed one is recovered by refetching.
 Signal: not replayed; a missed one is recovered by refetching.
 
 
+## `assistants.changed`
+
+Signal: not replayed; a missed one is recovered by refetching.
+
+- `assistants` [object{Assistant}]
+
 ## `browser.request`
 
 Signal: not replayed; a missed one is recovered by refetching.

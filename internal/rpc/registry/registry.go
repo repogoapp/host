@@ -13,6 +13,7 @@ import (
 	"github.com/repogoapp/host/internal/agentcatalog"
 	"github.com/repogoapp/host/internal/agentusage"
 	approvalscore "github.com/repogoapp/host/internal/approvals"
+	assistantscore "github.com/repogoapp/host/internal/assistants"
 	"github.com/repogoapp/host/internal/chat"
 	"github.com/repogoapp/host/internal/chatlive"
 	"github.com/repogoapp/host/internal/chatwire"
@@ -41,6 +42,7 @@ import (
 	activitiesrpc "github.com/repogoapp/host/internal/rpc/activities"
 	agentsrpc "github.com/repogoapp/host/internal/rpc/agents"
 	approvalsrpc "github.com/repogoapp/host/internal/rpc/approvals"
+	assistantsrpc "github.com/repogoapp/host/internal/rpc/assistants"
 	browserrpc "github.com/repogoapp/host/internal/rpc/browser"
 	catalogrpc "github.com/repogoapp/host/internal/rpc/catalog"
 	"github.com/repogoapp/host/internal/rpc/chats"
@@ -172,6 +174,8 @@ type Config struct {
 	MCPTokens *repogomcp.Tokens
 	// Approvals are the questions the host asks the user on their phones.
 	Approvals *approvalscore.Service
+	// Assistants drives the voice assistants on this Mac, such as Skydive.
+	Assistants *assistantscore.Service
 
 	// Schedules is the prompts this host starts as new chats at set times.
 	Schedules *schedule.Scheduler
@@ -227,6 +231,7 @@ func New(cfg Config) (*rpc.Router, error) {
 	actionsrpc.Register(r, actionsrpc.Deps{Actions: cfg.Actions})
 	mcprpc.Register(r, mcprpc.Deps{MCP: cfg.MCP, Tokens: cfg.MCPTokens, Server: cfg.AgentTools})
 	approvalsrpc.Register(r, approvalsrpc.Deps{Approvals: cfg.Approvals})
+	assistantsrpc.Register(r, assistantsrpc.Deps{Assistants: cfg.Assistants})
 	browserrpc.Register(r, browserrpc.Deps{Browser: cfg.Browser})
 	pluginsrpc.Register(r, pluginsrpc.Deps{Plugins: cfg.Plugins, Uploads: cfg.Uploads, MCPURL: cfg.MCPTokens.PluginURL})
 	envrpc.Register(r, envrpc.Deps{Sources: cfg.EnvSources})

@@ -132,6 +132,89 @@ Result:
 
 - `decision` string
 
+## `assistants.list`
+
+Tool (read): The voice assistants on this Mac, such as Skydive, and what each is doing: not_installed, not_running, unavailable (with the problem), closed, open, muted or listening.
+
+Live on: `assistants.changed`
+
+Params:
+
+- none
+
+Result:
+
+- `assistants` [object{Assistant}]
+
+## `assistants.get`
+
+Tool (read): What one voice assistant is doing, by its id from assistants.list.
+
+Live on: `assistants.changed`
+
+Params:
+
+- `id` string
+
+Result:
+
+- `id` string
+- `name` string
+- `state` string
+- `problem` string (omitted when empty)
+
+## `assistants.start`
+
+Detached: runs to completion if the caller disconnects.
+
+Tool (write): Start a voice assistant listening, by its id; waits until it is. It must be running: Skydive is opened from ChatGPT. Asks the user first.
+
+Params:
+
+- `id` string
+
+Result:
+
+- `id` string
+- `name` string
+- `state` string
+- `problem` string (omitted when empty)
+
+## `assistants.stop`
+
+Detached: runs to completion if the caller disconnects.
+
+Tool (write): End a voice assistant's session and hide it, by its id; it keeps running for the next start.
+
+Params:
+
+- `id` string
+
+Result:
+
+- `id` string
+- `name` string
+- `state` string
+- `problem` string (omitted when empty)
+
+## `assistants.mute`
+
+Detached: runs to completion if the caller disconnects.
+
+Tool (write): Turn a voice assistant's mic off (muted true) or back on during its session, by its id. Asks the user first.
+
+Params:
+
+- `id` string
+- `muted` bool
+
+Result:
+
+- `id` string
+- `name` string
+- `state` string
+- `problem` string (omitted when empty)
+
 ## `browser.pending`
 
 Params:

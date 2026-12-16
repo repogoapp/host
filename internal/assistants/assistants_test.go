@@ -1,0 +1,119 @@
+package assistants
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"sync"
+	"testing"
+
+	"github.com/repogoapp/host/internal/device"
+	"github.com/repogoapp/host/internal/emit"
+	"github.com/repogoapp/host/internal/errkind"
+)
+
+// fake is an assistant whose app follows each ask at once.
+type fake struct {
+	mu     sync.Mutex
+	state  State
+	err    error // what status answers instead, when set
+	starts int
+}
+
+func (*fake) id() string   { return "fake" }
+func (*fake) name() string { return "Fake" }
+
+func (f *fake) status(context.Context) (State, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.state, f.err
+}
+
+func (f *fake) start(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.starts++
+	f.state = Listening
+	return nil
+}
+
+func (f *fake) stop(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.state = Closed
+	return nil
+}
+
+func (f *fake) mute(_ context.Context, muted bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.state = Listening
+	if muted {
+		f.state = Muted
+	}
+	return nil
+}
+
+type sink struct{ sent []emit.Event }
+
+func (s *sink) To(device.ID, emit.Event) error { return nil }
+func (s *sink) All(ev emit.Event)              { s.sent = append(s.sent, ev) }
+
+func TestStartStop(t *testing.T) {
+	f, events := &fake{state: Closed}, &sink{}
+	s := &Service{drivers: []driver{f}, events: events, log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		changing: make(chan struct{}, 1)}
+	ctx := context.Background()
+
+	for range 2 {
+		if a, err := s.Start(ctx, "fake"); err != nil || a.State != Listening {
+			t.Fatalf("start: %+v, %v", a, err)
+		}
+	}
+	if f.starts != 1 {
+		t.Errorf("a second start asked the app again: %d starts", f.starts)
+	}
+	for _, muted := range []bool{true, false} {
+		want := map[bool]State{true: Muted, false: Listening}[muted]
+		if a, err := s.Mute(ctx, "fake", muted); err != nil || a.State != want {
+			t.Fatalf("mute %t: %+v, %v", muted, a, err)
+		}
+	}
+	for range 2 {
+		if a, err := s.Stop(ctx, "fake"); err != nil || a.State != Closed {
+			t.Fatalf("stop: %+v, %v", a, err)
+		}
+	}
+	if _, err := s.Mute(ctx, "fake", true); err == nil {
+		t.Error("muted an assistant with no session")
+	}
+	// Each real change is sent once (start, mute, unmute, stop); no-ops send nothing.
+	if len(events.sent) != 4 {
+		t.Errorf("sent %d events, want 4: %+v", len(events.sent), events.sent)
+	}
+	if _, err := s.Start(ctx, "nope"); !errors.Is(err, errkind.ErrNotFound) {
+		t.Errorf("unknown id: %v", err)
+	}
+}
+
+func TestStartNotInstalled(t *testing.T) {
+	s := &Service{drivers: []driver{&fake{state: NotInstalled}}, events: &sink{},
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)), changing: make(chan struct{}, 1)}
+	if _, err := s.Start(context.Background(), "fake"); err == nil {
+		t.Error("started an assistant that isn't installed")
+	}
+}
+
+// One assistant that can't be read is listed with why, and isn't acted on.
+func TestUnreadable(t *testing.T) {
+	s := &Service{drivers: []driver{&fake{err: errors.New("menu changed")}}, events: &sink{},
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)), changing: make(chan struct{}, 1)}
+	list := s.List(context.Background())
+	if len(list) != 1 || list[0].State != Unavailable || list[0].Problem != "menu changed" {
+		t.Fatalf("list: %+v", list)
+	}
+	if _, err := s.Start(context.Background(), "fake"); !errors.Is(err, errkind.ErrUnavailable) {
+		t.Errorf("start: %v", err)
+	}
+}
