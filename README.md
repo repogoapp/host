@@ -45,6 +45,7 @@ App Clip opens so you can pair and start chatting right away.
 | `repogo logs` | Show the host's logs |
 | `repogo update` | Update to the latest version; refuses while chats, terminals or actions are running (`--now` stops them) |
 | `repogo keep-awake enable` | Keep a Mac awake with its lid closed while a device is paired (one `sudo` prompt) |
+| `repogo voice on` | Let a phone's mic in Remote Desktop be the Mac's default input, for voice apps (one `sudo` prompt; `off` removes it) |
 | `repogo tls` | Show the TLS key phones pin, and its counter |
 | `repogo tls rotate` | Replace the host's TLS key, for one that may have leaked; every paired device pairs again |
 | `repogo tunnels` / `tunnels close <slug>` | List the public URLs open to your local servers, or close one |
@@ -233,6 +234,10 @@ served over HTTP, and choose the permission mode of any agent a plugin starts.
   (`codex`, then `/hooks`).
 - `keep-awake enable` adds `/etc/sudoers.d/repogo`, which lets the host run
   `pmset -a disablesleep` and nothing else.
+- `voice on` adds the RepoGo Mic audio driver to
+  `/Library/Audio/Plug-Ins/HAL` and restarts Core Audio. While a phone's mic
+  is on in Remote Desktop, RepoGo Mic is the default input; turning it off
+  puts the input you had back. `voice off` removes the driver.
 
 ## Uninstall
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,13 +32,14 @@ type Events interface {
 // every phone watching a screen sees the same settings.
 type Manager struct {
 	events Events
+	log    *slog.Logger
 
 	mu          sync.Mutex
 	controllers map[string]*controller
 }
 
-func NewManager(events Events) *Manager {
-	return &Manager{events: events, controllers: map[string]*controller{}}
+func NewManager(events Events, log *slog.Logger) *Manager {
+	return &Manager{events: events, log: log, controllers: map[string]*controller{}}
 }
 
 func room(id string) emit.Room { return emit.Room("screen:" + id) }

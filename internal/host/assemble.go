@@ -448,10 +448,15 @@ func (h *Host) openDevices() error {
 	s.PairHost = h.cfg.PairHost
 	s.Fetcher = forward.NewFetcher(h.log)
 	s.Pipes = forward.NewPipes(h.emitter, h.log)
-	s.Screens = screens.NewManager(h.emitter)
-	// A phone's mic on the Mac is a device a mic child removes as it exits;
-	// one killed with the last host (a restart) left its device behind.
-	go capture.RemoveMicDevices()
+	s.Screens = screens.NewManager(h.emitter, h.log)
+	// A mic child killed with its host leaves its device, and RepoGo Mic as
+	// the default input; nothing else removes them.
+	go func() {
+		capture.RemoveMicDevices()
+		if err := capture.RestoreDefaultInput(); err != nil {
+			h.log.Warn("the default input couldn't be put back", "err", err)
+		}
+	}()
 	s.Tunnels = h.tunnels
 	discovery := h.cfg.Discovery(string(h.devices.Identity().ID))
 	discovery.AuthorizedPath = h.state(remotehost.AuthorizedFile)

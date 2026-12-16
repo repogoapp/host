@@ -181,6 +181,7 @@ func pairOrStatus(ctx context.Context, force bool, pairHost string) error {
 		for _, p := range paired {
 			if added, ok := before[p.ID]; !ok || added != p.AddedAt {
 				fmt.Printf("Paired with %s; the host keeps running in the background.\n", p.Label)
+				offerVoice(ctx)
 				return nil
 			}
 		}

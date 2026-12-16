@@ -178,10 +178,14 @@ func (m *micIn) run(ctx context.Context) error {
 			}
 		}
 	}()
+	// counted is whether this mic is one of RepoGo Mic's, so it counts out
+	// as the child ends however it ends.
+	counted := false
 	readFrames(out, func([]byte) error { return nil }, func(message []byte) {
 		var said struct {
 			Mic *struct {
-				PID int `json:"pid"`
+				PID  int  `json:"pid"`
+				Feed bool `json:"feed"`
 			} `json:"mic"`
 		}
 		if json.Unmarshal(message, &said) != nil || said.Mic == nil {
@@ -195,10 +199,24 @@ func (m *micIn) run(ctx context.Context) error {
 		m.stdin, m.audio, m.pid = stdin, audio, said.Mic.PID
 		m.mu.Unlock()
 		m.changed()
-		m.say(StreamMic{On: true, Device: name})
+		device := name
+		if said.Mic.Feed {
+			// RepoGo Mic is the Mac's default input while any phone plays into it.
+			counted = true
+			device = capture.RepoGoMicName
+			if err := capture.StartRepoGoMic(); err != nil {
+				m.c.m.log.Warn("RepoGo Mic couldn't become the default input", "err", err)
+			}
+		}
+		m.say(StreamMic{On: true, Device: device})
 	})
 	stdin.Close()
 	cmd.Wait()
+	if counted {
+		if err := capture.StopRepoGoMic(); err != nil {
+			m.c.m.log.Warn("the default input couldn't be put back", "err", err)
+		}
+	}
 	if why := stderr.String(); why != "" && ctx.Err() == nil {
 		return errors.New(why)
 	}

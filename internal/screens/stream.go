@@ -119,7 +119,8 @@ type StreamAudio struct {
 
 // StreamMic is the phone's microphone on the Mac, sent when it starts,
 // stops or can't run. While on, the Mac has an input named Device that apps
-// can pick, playing the MicAudio the phone sends.
+// can pick, playing the MicAudio the phone sends: RepoGo Mic, the default
+// input while it's on, when `repogo voice on` installed its driver.
 type StreamMic struct {
 	On     bool   `json:"on"`
 	Device string `json:"device,omitempty"`

@@ -3,6 +3,7 @@ package screens
 import (
 	"encoding/binary"
 	"errors"
+	"log/slog"
 	"slices"
 	"testing"
 
@@ -24,7 +25,7 @@ func (f *fakeEvents) Leave(device.ID, emit.Room)              {}
 
 func testController(d Screen) (*controller, *fakeEvents) {
 	events := &fakeEvents{}
-	return newController(d, NewManager(events)), events
+	return newController(d, NewManager(events, slog.New(slog.DiscardHandler))), events
 }
 
 func TestTurnGoesRoundBothWays(t *testing.T) {

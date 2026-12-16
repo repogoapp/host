@@ -20,4 +20,7 @@ cp "$packaging/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 # The licenses the binary's own and bundled code ship under go with it.
 root="$(dirname "$packaging")/.."
 cp "$root/LICENSE" "$root/NOTICE" "$root/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/"
+# RepoGo Mic, which `repogo voice on` installs; the workflow signs it before
+# the app, as a nested bundle must be.
+bash "$(dirname "$0")/build-mic-driver.sh" "$app/Contents/Resources/RepoGoMic.driver"
 plutil -lint "$app/Contents/Info.plist" >/dev/null

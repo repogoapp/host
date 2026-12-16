@@ -2,6 +2,7 @@ package screens
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -73,7 +74,7 @@ func TestAimTakesOneTarget(t *testing.T) {
 }
 
 func TestAgentsLeaveTheMacDisplayAlone(t *testing.T) {
-	m := NewManager(&fakeEvents{})
+	m := NewManager(&fakeEvents{}, slog.New(slog.DiscardHandler))
 	c := newController(Screen{ID: "display", Kind: KindDisplay, Platform: PlatformMacOS}, m)
 	m.controllers["display"] = c
 	c.views = append(c.views, &liveView{forward: nil})

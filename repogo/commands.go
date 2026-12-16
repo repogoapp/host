@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/repogoapp/host/internal/micdriver"
 	"github.com/repogoapp/host/internal/power"
 	"github.com/repogoapp/host/internal/release"
 	"github.com/repogoapp/host/internal/screens"
@@ -59,6 +60,8 @@ func table() []command {
 		}, run: keysCommand},
 		{name: "tls", args: "[rotate [--yes]]", summary: "Show the TLS key phones pin, or make a new one", flags: withYes, run: tlsCommand},
 		{name: "keep-awake", args: "[status|enable|disable]", summary: "Keep a Mac awake with its lid closed", run: keepAwakeCommand},
+		{name: "voice", args: "[on|off]", summary: "Make a phone's mic in Remote Desktop this Mac's default input, for voice apps",
+			flags: voiceFlags, run: voiceCommand},
 		{name: "screens", args: "<command> [--screen ID]", summary: "Drive a simulator or emulator: read its screen, tap, type, fold, screenshot, record",
 			details: screensCommands, flags: screensFlags, run: screensCommand},
 
@@ -203,7 +206,12 @@ func setup(name string) func(context.Context, *flag.FlagSet, []string) error {
 			fmt.Println("Host is running in the background.")
 			return nil
 		}
-		return pairOrStatus(ctx, false, pairHostOf(fs))
+		if err := pairOrStatus(ctx, false, pairHostOf(fs)); err != nil {
+			return err
+		}
+		// Hosts paired before RepoGo Mic was asked about it here, once.
+		offerVoice(ctx)
+		return nil
 	}
 }
 
@@ -346,7 +354,11 @@ func runUpdate(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	if err := noArgs("update", args); err != nil {
 		return err
 	}
-	return update(ctx, flagBool(fs, "now"))
+	if err := update(ctx, flagBool(fs, "now")); err != nil {
+		return err
+	}
+	offerVoice(ctx)
+	return nil
 }
 
 func runUninstall(ctx context.Context, fs *flag.FlagSet, args []string) error {
@@ -368,6 +380,9 @@ func runUninstall(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	}
 	unlinkFromPath()
 	fmt.Println("Background service and agent hooks removed. Pairings and chat data are kept in ~/.repogo.")
+	if _, err := os.Stat(micdriver.Installed); err == nil {
+		fmt.Println("The RepoGo Mic driver stays; remove it with repogo voice off.")
+	}
 	if !power.Enabled() {
 		return nil
 	}
