@@ -122,7 +122,6 @@ var unchecked = map[string]string{
 	"assistants.get":   "same",
 	"assistants.start": "drives the user's assistant apps; covered with a fake driver in internal/assistants",
 	"assistants.stop":  "same",
-	"assistants.mute":  "same",
 
 	"devices.register_push": "paired-device token storage; loopback callers are denied",
 	"devices.push_key":      "paired-device push key; loopback callers are denied; covered in internal/rpc/devices",

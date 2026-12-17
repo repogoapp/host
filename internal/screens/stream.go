@@ -320,6 +320,12 @@ func negotiate(req StreamRequest) (StreamReady, error) {
 // error returned as the failed message, with its code (StreamCode).
 func (m *Manager) Stream(ctx context.Context, req StreamRequest, phone Phone, send func([]byte) error,
 	reply func(any) error, input <-chan StreamInput) error {
+	// The device has the Mac open from its ask, not its first frame: a voice
+	// assistant it starts meanwhile is its, and ends when this stream does.
+	if req.Screen == DisplayID && phone.ID != "" {
+		m.displayStream(phone.ID, 1)
+		defer m.displayStream(phone.ID, -1)
+	}
 	ready, err := negotiate(req)
 	if err != nil {
 		return err

@@ -62,7 +62,7 @@ func table() []command {
 		{name: "keep-awake", args: "[status|enable|disable]", summary: "Keep a Mac awake with its lid closed", run: keepAwakeCommand},
 		{name: "voice", args: "[on|off]", summary: "Make a phone's mic in Remote Desktop this Mac's default input, for voice apps",
 			flags: voiceFlags, run: voiceCommand},
-		{name: "assistants", args: "[list | get|start|stop|mute|unmute <id>] [--json]", summary: "List voice assistants like Skydive and what they're doing; start, stop or mute one",
+		{name: "assistants", args: "[list | get|start|stop <id>] [--json]", summary: "List voice assistants like Skydive and what they're doing; start or stop one",
 			flags: assistantsFlags, run: assistantsCommand},
 		{name: "screens", args: "<command> [--screen ID]", summary: "Drive a simulator or emulator: read its screen, tap, type, fold, screenshot, record",
 			details: screensCommands, flags: screensFlags, run: screensCommand},

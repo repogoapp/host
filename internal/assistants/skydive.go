@@ -5,7 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
+	"unicode"
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/errkind"
@@ -15,12 +18,15 @@ import (
 // skydive drives OpenAI's Skydive, which has no public control: a reopen
 // event (a Dock click) starts a voice session, and its Session menu, through
 // Accessibility, gives the state and the stop. ChatGPT launches it with its
-// sign-in, so a quit Skydive starts only from ChatGPT.
+// sign-in, so a quit Skydive starts only from ChatGPT: its Open Skydive
+// button, pressed through Accessibility.
 type skydive struct{}
 
 const (
 	skydiveBundleID = "com.openai.sky.dive"
 	skydiveMenu     = "Session"
+	chatGPTBundleID = "com.openai.codex"
+	chatGPTOpen     = "Open Skydive"
 )
 
 // The Session menu's items, by title: Skydive gives them no other names.
@@ -28,20 +34,20 @@ const (
 	itemShowComposer = "Show Composer"
 	itemHideComposer = "Hide Composer"
 	itemStopAndHide  = "Stop Skydive and Hide Composer"
-	itemStartVoice   = "Start Voice"
 	itemStopVoice    = "Stop Voice"
 	itemStop         = "Stop Skydive"
 )
 
 var (
-	errSkydiveNotRunning = errkind.New(errkind.Unavailable, "Skydive isn't running; open it from ChatGPT on the Mac")
-	errSkydiveMenu       = errkind.New(errkind.Unavailable, "Skydive's Session menu has changed; RepoGo can't read it")
+	errNoChatGPT     = errkind.New(errkind.Unavailable, "ChatGPT isn't installed on the Mac; Skydive opens from it")
+	errNoOpenSkydive = errkind.New(errkind.Unavailable, "ChatGPT shows no Open Skydive button; open Skydive from ChatGPT on the Mac")
+	errSkydiveMenu   = errkind.New(errkind.Unavailable, "Skydive's Session menu has changed; RepoGo can't read it")
 )
 
 func (skydive) id() string   { return "skydive" }
 func (skydive) name() string { return "Skydive" }
 
-func (skydive) status(ctx context.Context) (State, error) {
+func (skydive) status(context.Context) (State, error) {
 	if _, err := os.Stat(skydiveApp()); errors.Is(err, os.ErrNotExist) {
 		return NotInstalled, nil
 	} else if err != nil {
@@ -55,19 +61,161 @@ func (skydive) status(ctx context.Context) (State, error) {
 	if err != nil {
 		return "", err
 	}
-	return skydiveState(m)
+	st, err := skydiveState(m)
+	if err == nil && !st.Active() {
+		skydiveAnswers.reset()
+	}
+	return st, err
 }
 
-func (skydive) start(ctx context.Context) error {
+// start starts a voice session, launching Skydive through ChatGPT first
+// when it isn't running.
+func (d skydive) start(ctx context.Context) error {
 	pid, err := skydivePID()
 	if err != nil {
 		return err
 	}
 	if pid == 0 {
-		return errSkydiveNotRunning
+		if err := openFromChatGPT(ctx); err != nil {
+			return err
+		}
+		// Up once its menu reads: a reopen before then is lost.
+		var st State
+		if err := poll(ctx, func() (bool, error) {
+			st, err = d.status(ctx)
+			return err == nil && st != NotRunning, nil
+		}); err != nil {
+			return err
+		}
+		if st.Active() {
+			return nil
+		}
 	}
 	_, err = syscmd.Output(ctx, 5*time.Second, "open", "-g", "-b", skydiveBundleID)
 	return err
+}
+
+// openFromChatGPT launches Skydive the one way there is: ChatGPT's Open
+// Skydive button. ChatGPT comes to the front first, opened if need be, as
+// only a window on screen shows its buttons.
+func openFromChatGPT(ctx context.Context) error {
+	if _, err := syscmd.Output(ctx, 10*time.Second, "open", "-b", chatGPTBundleID); err != nil {
+		return errNoChatGPT
+	}
+	// A launching ChatGPT takes a few seconds to show its window.
+	find, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	err := poll(find, func() (bool, error) {
+		pid, err := appPID("ChatGPT")
+		if err != nil || pid == 0 {
+			return false, err
+		}
+		if err := pressAppButton(pid, chatGPTOpen); !errors.Is(err, errNoButton) {
+			return err == nil, err
+		}
+		return false, nil
+	})
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return errNoOpenSkydive
+	}
+	return err
+}
+
+// Skydive's launcher shows its text on its voice buttons: the pill's, a
+// status word, then the title of each step it takes, latest last. Its answers
+// are drawn in its overlay, read in the background (`skydiveAnswers`). What
+// you type is in its Instructions box; spoken words aren't shown anywhere.
+const (
+	skydiveLauncher     = "Skydive Launcher"
+	skydiveVoice        = "Expand voice input"
+	skydiveInstructions = "Instructions"
+)
+
+// lines is Skydive's latest step, its latest answer as last read, and what's
+// typed in its Instructions box.
+func (skydive) lines(context.Context) lines {
+	pid, err := skydivePID()
+	if err != nil || pid == 0 {
+		return lines{}
+	}
+	var l lines
+	values, _ := appValues(pid, skydiveLauncher, skydiveVoice)
+	for _, v := range values {
+		if v = strings.TrimSpace(v); !skydiveStatus(v) {
+			l.action = v
+		}
+	}
+	typed, _ := appValues(pid, skydiveLauncher, skydiveInstructions)
+	for _, v := range typed {
+		if v = strings.TrimSpace(v); v != "" {
+			l.heard = v
+		}
+	}
+	l.message = skydiveAnswers.latest(pid)
+	return l
+}
+
+// skydiveStatus is a word Skydive shows on its pill while it isn't on a step:
+// its states, and what it says while one starts ("Connecting…").
+func skydiveStatus(text string) bool {
+	switch text {
+	case "", "Listening", "Working", "Talk or type", "Starting voice…":
+		return true
+	}
+	word := strings.TrimRight(text, "…. ")
+	return word != text && !strings.Contains(word, " ")
+}
+
+// readable drops the lines text recognition found that are only a mark (a
+// bullet, a dot by the bubble), keeping the rest in order.
+func readable(text string) string {
+	var lines []string
+	for _, line := range strings.Split(text, "\n") {
+		if line = strings.TrimSpace(line); strings.ContainsFunc(line, unicode.IsLetter) || strings.ContainsFunc(line, unicode.IsDigit) {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// skydiveAnswers reads Skydive's overlay at most every answerEvery, off the
+// caller's path: the first read loads Vision's model, which takes most of a
+// minute, and the watcher mustn't wait on it.
+var skydiveAnswers answers
+
+const answerEvery = 1500 * time.Millisecond
+
+type answers struct {
+	mu      sync.Mutex
+	text    string
+	at      time.Time
+	reading bool
+}
+
+// latest is the last read's text, starting a new read when it's due.
+func (a *answers) latest(pid int) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.reading && time.Since(a.at) >= answerEvery {
+		a.reading = true
+		go func() {
+			text, err := readOverlay(context.Background(), pid)
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			a.reading, a.at = false, time.Now()
+			if err == nil {
+				a.text = readable(text)
+			}
+		}()
+	}
+	return a.text
+}
+
+// reset forgets the last session's answer.
+func (a *answers) reset() {
+	a.mu.Lock()
+	a.text = ""
+	a.mu.Unlock()
 }
 
 // stop ends the session and hides the composer, so Skydive is back to
@@ -96,22 +244,6 @@ func (skydive) stop(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-// mute presses Stop Voice, which keeps the session, or Start Voice.
-func (skydive) mute(ctx context.Context, muted bool) error {
-	pid, err := skydivePID()
-	if err != nil {
-		return err
-	}
-	if pid == 0 {
-		return errSkydiveNotRunning
-	}
-	item := itemStartVoice
-	if muted {
-		item = itemStopVoice
-	}
-	return pressAppMenu(pid, skydiveMenu, item)
 }
 
 // skydiveState reads the Session menu, whose items change with the state.

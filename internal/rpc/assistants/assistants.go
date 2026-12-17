@@ -27,11 +27,9 @@ type StartParams struct {
 
 type StopParams struct {
 	ID string `json:"id"`
-}
-
-type MuteParams struct {
-	ID    string `json:"id"`
-	Muted bool   `json:"muted"`
+	// Left is the caller leaving the Mac (closing Remote Desktop): its own
+	// session's end is then said to it, as an alert or a push.
+	Left bool `json:"left,omitempty"`
 }
 
 func Register(r *rpc.Router, d Deps) {
@@ -44,13 +42,10 @@ func Register(r *rpc.Router, d Deps) {
 	// composer up. An agent asks before a session can hear the mic; stopping
 	// only takes it off, so it doesn't.
 	rpc.Add(r, "assistants.start", d.start, rpc.Detached, rpc.MCP, rpc.Asks("Start {{id}} listening on the Mac?"),
-		rpc.Tool("Start a voice assistant listening, by its id; waits until it is. It must be running: "+
-			"Skydive is opened from ChatGPT. Asks the user first."), rpc.Write)
+		rpc.Tool("Start a voice assistant listening, by its id; waits until it is. A Skydive that isn't "+
+			"running is opened from ChatGPT first, which comes to the front. Asks the user first."), rpc.Write)
 	rpc.Add(r, "assistants.stop", d.stop, rpc.Detached, rpc.MCP, rpc.Tool("End a voice assistant's session "+
 		"and hide it, by its id; it keeps running for the next start."), rpc.Write)
-	rpc.Add(r, "assistants.mute", d.mute, rpc.Detached, rpc.MCP, rpc.Asks("Change {{id}}'s mic on the Mac?"),
-		rpc.Tool("Turn a voice assistant's mic off (muted true) or back on during its session, by its id. "+
-			"Asks the user first."), rpc.Write)
 }
 
 func (d Deps) list(ctx context.Context, _ rpc.Caller, _ rpc.None) (ListResult, error) {
@@ -61,14 +56,20 @@ func (d Deps) get(ctx context.Context, _ rpc.Caller, p GetParams) (assistants.As
 	return d.Assistants.Get(ctx, p.ID)
 }
 
-func (d Deps) start(ctx context.Context, _ rpc.Caller, p StartParams) (assistants.Assistant, error) {
-	return d.Assistants.Start(ctx, p.ID)
+func (d Deps) start(ctx context.Context, caller rpc.Caller, p StartParams) (assistants.Assistant, error) {
+	// A device's own start, not an agent's or a plugin's through it, can be
+	// that device's session (assistants.Service.Start).
+	device := ""
+	if caller.Agent == nil && caller.Plugin == "" {
+		device = string(caller.Device)
+	}
+	return d.Assistants.Start(ctx, p.ID, device)
 }
 
-func (d Deps) stop(ctx context.Context, _ rpc.Caller, p StopParams) (assistants.Assistant, error) {
-	return d.Assistants.Stop(ctx, p.ID)
-}
-
-func (d Deps) mute(ctx context.Context, _ rpc.Caller, p MuteParams) (assistants.Assistant, error) {
-	return d.Assistants.Mute(ctx, p.ID, p.Muted)
+func (d Deps) stop(ctx context.Context, caller rpc.Caller, p StopParams) (assistants.Assistant, error) {
+	leaving := ""
+	if p.Left && caller.Agent == nil && caller.Plugin == "" {
+		leaving = string(caller.Device)
+	}
+	return d.Assistants.Stop(ctx, p.ID, leaving)
 }

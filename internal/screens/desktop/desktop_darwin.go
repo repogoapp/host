@@ -119,13 +119,28 @@ static char *toJSON(id obj) {
 
 // ── Session ──
 
+// shieldIsClear is whether loginwindow's lock shield is on screen but fully
+// transparent, with none of its windows showing: macOS can keep its locked
+// flag set after an unlock that left the desktop showing, and the password
+// then has nowhere to go.
+static int shieldIsClear(void) {
+	NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+	int clearShield = 0;
+	for (NSDictionary *w in list) {
+		if (![w[(id)kCGWindowOwnerName] isEqual:@"loginwindow"] || [w[(id)kCGWindowLayer] intValue] < 2000) continue;
+		if ([w[(id)kCGWindowAlpha] doubleValue] > 0) return 0;
+		clearShield = 1;
+	}
+	return clearShield;
+}
+
 static int isLocked(void) {
 	CFDictionaryRef session = CGSessionCopyCurrentDictionary();
 	if (!session) return 0;
 	CFBooleanRef locked = CFDictionaryGetValue(session, CFSTR("CGSSessionScreenIsLocked"));
 	int out = locked && CFBooleanGetValue(locked);
 	CFRelease(session);
-	return out;
+	return out && !shieldIsClear();
 }
 
 static int isTrusted(void) { return AXIsProcessTrusted(); }

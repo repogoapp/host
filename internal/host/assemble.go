@@ -451,6 +451,9 @@ func (h *Host) openDevices() error {
 	s.Pipes = forward.NewPipes(h.emitter, h.log)
 	s.Screens = screens.NewManager(h.emitter, h.log)
 	s.Assistants = assistants.New(h.emitter, h.log)
+	// A voice assistant a device started ends once it stops showing the Mac.
+	s.Screens.OnDisplayStreams(s.Assistants.DeviceShows)
+	s.Assistants.WatchDevices(s.Screens.ShowsDisplay)
 	// A mic child killed with its host leaves its device, and RepoGo Mic as
 	// the default input; nothing else removes them.
 	go func() {
@@ -724,6 +727,10 @@ func (h *Host) openTransports() error {
 	}
 	pushes := push.Logged(h.relay, h.log)
 	h.alerts = push.New(h.devices, pushes, h.log)
+	// The device that started a voice assistant hears that it ended as it left.
+	h.Services.Assistants.OnOwnerLeft(func(l assistants.Left) {
+		h.alerts.AssistantStopped(h.ctx, device.ID(l.Device), l.Assistant, l.Session)
+	})
 	h.activities = liveactivity.New(h.db, h.devices, pushes, h.log)
 	return nil
 }

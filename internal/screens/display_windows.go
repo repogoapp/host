@@ -155,3 +155,6 @@ func reattach(ctx context.Context, session uint32) error {
 	}
 	return fmt.Errorf("session %d didn't come back to the screen", session)
 }
+
+// displayScreenshot: this display's screenshots aren't taken here.
+func displayScreenshot(context.Context) ([]byte, error) { return nil, ErrUnsupported }

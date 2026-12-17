@@ -36,10 +36,51 @@ type Manager struct {
 
 	mu          sync.Mutex
 	controllers map[string]*controller
+
+	// displays counts each device's open streams of this Mac's own screen,
+	// two while a reconnect overlaps; displaysChanged hears a device's first
+	// opening and its last closing.
+	displaysMu      sync.Mutex
+	displays        map[string]int
+	displaysChanged func(device string, open bool)
 }
 
 func NewManager(events Events, log *slog.Logger) *Manager {
-	return &Manager{events: events, log: log, controllers: map[string]*controller{}}
+	return &Manager{events: events, log: log, controllers: map[string]*controller{}, displays: map[string]int{}}
+}
+
+// OnDisplayStreams tells fn when a device opens this Mac's screen with
+// none open before, and when it closes its last; set once, at start.
+func (m *Manager) OnDisplayStreams(fn func(device string, open bool)) {
+	m.displaysMu.Lock()
+	m.displaysChanged = fn
+	m.displaysMu.Unlock()
+}
+
+// ShowsDisplay is whether the device has this Mac's screen open now.
+func (m *Manager) ShowsDisplay(device string) bool {
+	m.displaysMu.Lock()
+	defer m.displaysMu.Unlock()
+	return m.displays[device] > 0
+}
+
+// displayStream counts a device's stream of this Mac's screen opening (+1)
+// or closing (-1), telling the watcher when the device's count leaves or
+// reaches zero.
+func (m *Manager) displayStream(device string, delta int) {
+	m.displaysMu.Lock()
+	before := m.displays[device]
+	after := max(before+delta, 0)
+	if after == 0 {
+		delete(m.displays, device)
+	} else {
+		m.displays[device] = after
+	}
+	changed := m.displaysChanged
+	m.displaysMu.Unlock()
+	if changed != nil && (before == 0) != (after == 0) {
+		changed(device, after > 0)
+	}
 }
 
 func room(id string) emit.Room { return emit.Room("screen:" + id) }

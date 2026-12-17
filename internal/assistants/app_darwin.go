@@ -68,6 +68,112 @@ static CFArrayRef menuItems(pid_t pid, NSString *menuTitle) {
 	return found;
 }
 
+// collectIn walks an element, in order, adding the value of each one with
+// that description to out, one per line.
+static void collectIn(AXUIElementRef el, NSString *description, NSMutableArray *out, int depth) {
+	if (depth > 12) return;
+	CFTypeRef desc = NULL;
+	AXUIElementCopyAttributeValue(el, kAXDescriptionAttribute, &desc);
+	BOOL match = desc && [(__bridge id)desc isEqual:description];
+	if (desc) CFRelease(desc);
+	if (match) {
+		CFTypeRef value = NULL;
+		AXUIElementCopyAttributeValue(el, kAXValueAttribute, &value);
+		if (value && [(__bridge id)value isKindOfClass:[NSString class]])
+			[out addObject:[(__bridge NSString *)value stringByReplacingOccurrencesOfString:@"\n" withString:@" "]];
+		if (value) CFRelease(value);
+	}
+	CFTypeRef children = NULL;
+	if (AXUIElementCopyAttributeValue(el, kAXChildrenAttribute, &children) == kAXErrorSuccess && children) {
+		for (id child in (__bridge NSArray *)children) collectIn((__bridge AXUIElementRef)child, description, out, depth + 1);
+		CFRelease(children);
+	}
+}
+
+// findValues is collectIn over the app's windows with that title, the
+// values joined by newlines into out, which holds max bytes.
+static int findValues(pid_t pid, const char *windowTitle, const char *description, char *out, int max) {
+	@autoreleasepool {
+	AXUIElementRef app = AXUIElementCreateApplication(pid);
+	AXUIElementSetMessagingTimeout(app, 1.0);
+	NSString *title = [NSString stringWithUTF8String:windowTitle];
+	NSString *wanted = [NSString stringWithUTF8String:description];
+	CFTypeRef windows = NULL;
+	NSMutableArray *values = [NSMutableArray array];
+	if (AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &windows) == kAXErrorSuccess && windows) {
+		for (id window in (__bridge NSArray *)windows) {
+			CFTypeRef t = NULL;
+			AXUIElementCopyAttributeValue((__bridge AXUIElementRef)window, kAXTitleAttribute, &t);
+			BOOL match = t && [(__bridge id)t isEqual:title];
+			if (t) CFRelease(t);
+			if (match) collectIn((__bridge AXUIElementRef)window, wanted, values, 0);
+		}
+		CFRelease(windows);
+	}
+	CFRelease(app);
+	strlcpy(out, [values componentsJoinedByString:@"\n"].UTF8String, max);
+	return (int)values.count;
+	}
+}
+
+// buttonIn is the first button with that description under el, or NULL.
+static AXUIElementRef buttonIn(AXUIElementRef el, NSString *description, int depth) {
+	if (depth > 60) return NULL;
+	CFTypeRef role = NULL, desc = NULL;
+	AXUIElementCopyAttributeValue(el, kAXRoleAttribute, &role);
+	AXUIElementCopyAttributeValue(el, kAXDescriptionAttribute, &desc);
+	BOOL match = role && desc && [(__bridge id)role isEqual:(__bridge id)kAXButtonRole] && [(__bridge id)desc isEqual:description];
+	if (role) CFRelease(role);
+	if (desc) CFRelease(desc);
+	if (match) return (AXUIElementRef)CFRetain(el);
+	CFTypeRef children = NULL;
+	AXUIElementRef found = NULL;
+	if (AXUIElementCopyAttributeValue(el, kAXChildrenAttribute, &children) == kAXErrorSuccess && children) {
+		for (id child in (__bridge NSArray *)children) {
+			found = buttonIn((__bridge AXUIElementRef)child, description, depth + 1);
+			if (found) break;
+		}
+		CFRelease(children);
+	}
+	return found;
+}
+
+// pressButton presses the first button with that description in the app's
+// windows: 0 pressed, 1 none found, 2 failed. ChatGPT (Electron) shows its
+// page to Accessibility seconds after AXEnhancedUserInterface goes on, so the
+// caller retries; it's set only while off, as setting it again rebuilds the
+// page, and goes off once pressed, as it slows window animations.
+static int pressButton(pid_t pid, const char *description) {
+	@autoreleasepool {
+	AXUIElementRef app = AXUIElementCreateApplication(pid);
+	AXUIElementSetMessagingTimeout(app, 1.0);
+	CFTypeRef enhanced = NULL;
+	AXUIElementCopyAttributeValue(app, CFSTR("AXEnhancedUserInterface"), &enhanced);
+	if (!enhanced || !CFEqual(enhanced, kCFBooleanTrue))
+		AXUIElementSetAttributeValue(app, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue);
+	if (enhanced) CFRelease(enhanced);
+	NSString *wanted = [NSString stringWithUTF8String:description];
+	CFTypeRef windows = NULL;
+	AXUIElementRef button = NULL;
+	if (AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &windows) == kAXErrorSuccess && windows) {
+		for (id window in (__bridge NSArray *)windows) {
+			button = buttonIn((__bridge AXUIElementRef)window, wanted, 0);
+			if (button) break;
+		}
+		CFRelease(windows);
+	}
+	if (!button) {
+		CFRelease(app);
+		return 1;
+	}
+	AXError err = AXUIElementPerformAction(button, kAXPressAction);
+	CFRelease(button);
+	AXUIElementSetAttributeValue(app, CFSTR("AXEnhancedUserInterface"), kCFBooleanFalse);
+	CFRelease(app);
+	return err == kAXErrorSuccess ? 0 : 2;
+	}
+}
+
 // readMenu lists a menu as "enabled\ttitle" lines, or NULL when the app
 // has no such menu. The caller frees it.
 static char *readMenu(pid_t pid, const char *menuTitle) {
@@ -116,6 +222,7 @@ import "C"
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"unsafe"
 )
 
@@ -143,6 +250,40 @@ func readAppMenu(pid int, title string) (menu, error) {
 	}
 	defer C.free(unsafe.Pointer(raw))
 	return parseMenu(C.GoString(raw)), nil
+}
+
+// appValues are the values of every element with that description in the
+// app's windows with that title, in the windows' order.
+func appValues(pid int, windowTitle, description string) ([]string, error) {
+	if C.axTrusted() == 0 {
+		return nil, ErrNotTrusted
+	}
+	ctitle, cdesc := C.CString(windowTitle), C.CString(description)
+	defer C.free(unsafe.Pointer(ctitle))
+	defer C.free(unsafe.Pointer(cdesc))
+	var buf [4096]C.char
+	if C.findValues(C.pid_t(pid), ctitle, cdesc, &buf[0], C.int(len(buf))) == 0 {
+		return nil, nil
+	}
+	return strings.Split(C.GoString(&buf[0]), "\n"), nil
+}
+
+// pressAppButton presses a button in an app's windows by its description;
+// errNoButton when none shows one.
+func pressAppButton(pid int, description string) error {
+	if C.axTrusted() == 0 {
+		return ErrNotTrusted
+	}
+	cdesc := C.CString(description)
+	defer C.free(unsafe.Pointer(cdesc))
+	switch C.pressButton(C.pid_t(pid), cdesc) {
+	case 0:
+		return nil
+	case 1:
+		return errNoButton
+	default:
+		return fmt.Errorf("couldn't press %s", description)
+	}
 }
 
 // pressAppMenu presses an item in one of an app's menu bar menus.

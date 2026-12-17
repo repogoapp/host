@@ -164,8 +164,18 @@ func (m *Manager) MemoryWarning(ctx context.Context, id string) error {
 // maxScreenshot keeps a screenshot well inside a reply's 8 MB.
 const maxScreenshot = 5 << 20
 
-// Screenshot is the screen as a JPEG.
-func (m *Manager) Screenshot(ctx context.Context, id string) ([]byte, error) {
+// Screenshot is the screen as a JPEG, halved until its longer side is under
+// twice maxSize when that's set (0 keeps it whole). A Mac's own display isn't
+// offered it as a control, but answers it for what asks, such as the phone's
+// Remote Desktop Live Activity.
+func (m *Manager) Screenshot(ctx context.Context, id string, maxSize int) ([]byte, error) {
+	if id == DisplayID {
+		shot, err := displayScreenshot(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return fitJPEG(shot, maxSize)
+	}
 	c, err := m.act(ctx, id, ControlScreenshot)
 	if err != nil {
 		return nil, err
@@ -179,7 +189,28 @@ func (m *Manager) Screenshot(ctx context.Context, id string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return asJPEG(shot, maxScreenshot)
+	return fitJPEG(shot, maxSize)
+}
+
+// fitJPEG is shot as a JPEG: whole and under maxScreenshot with no maxSize,
+// else halved while its longer side is at least twice maxSize, for a caller
+// that shows it small.
+func fitJPEG(shot []byte, maxSize int) ([]byte, error) {
+	if maxSize <= 0 {
+		return asJPEG(shot, maxScreenshot)
+	}
+	img, _, err := image.Decode(bytes.NewReader(shot))
+	if err != nil {
+		return nil, err
+	}
+	for size := img.Bounds().Size(); max(size.X, size.Y) >= 2*maxSize; size = img.Bounds().Size() {
+		img = halve(img)
+	}
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, img, &jpeg.Options{Quality: 70}); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
 }
 
 // asJPEG re-encodes a PNG, and a JPEG past limit, at a quality that fits;

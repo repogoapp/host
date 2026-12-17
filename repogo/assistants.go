@@ -13,12 +13,11 @@ import (
 
 func assistantsFlags(fs *flag.FlagSet) {
 	fs.String("id", "", "the assistant, from the list")
-	fs.Bool("muted", true, "mute: off (--muted=false) to unmute")
 	fs.Bool("json", false, "print the method's result as JSON")
 }
 
-// assistantsCommand is the assistants.* methods: list, or get, start, stop
-// or mute one, by --id or as the word after. unmute is mute --muted=false.
+// assistantsCommand is the assistants.* methods: list, or get, start or
+// stop one, by --id or as the word after.
 func assistantsCommand(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	sub := "list"
 	if len(args) > 0 {
@@ -52,18 +51,15 @@ func assistantsCommand(ctx context.Context, fs *flag.FlagSet, args []string) err
 		params = assistantsrpc.StartParams{ID: id}
 	case "stop":
 		params = assistantsrpc.StopParams{ID: id}
-	case "mute", "unmute":
-		params = assistantsrpc.MuteParams{ID: id, Muted: sub == "mute" && flagBool(fs, "muted")}
-		sub = "mute"
 	default:
-		return fmt.Errorf("unknown assistants command %q; use list, get, start, stop, mute or unmute", sub)
+		return fmt.Errorf("unknown assistants command %q; use list, get, start or stop", sub)
 	}
 	if id == "" {
 		return fmt.Errorf("usage: repogo assistants %s <id>; repogo assistants lists them", sub)
 	}
 	var a assistants.Assistant
-	// Changes wait for the app, up to the service's 10 s.
-	if err := callWithin(ctx, 15*time.Second, "assistants."+sub, params, &a); err != nil {
+	// Changes wait for the app, up to the service's 30 s for a start.
+	if err := callWithin(ctx, 35*time.Second, "assistants."+sub, params, &a); err != nil {
 		return err
 	}
 	if flagBool(fs, "json") {

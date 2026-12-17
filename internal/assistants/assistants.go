@@ -1,4 +1,4 @@
-// Package assistants lists, starts, stops and mutes the voice assistants on
+// Package assistants lists, starts and stops the voice assistants on
 // this Mac: apps you control the Mac by talking to, such as OpenAI's Skydive.
 // None has a public control, so each driver uses whatever its app answers
 // to; callers see one shape for all of them, and assistants.changed whenever
@@ -6,6 +6,7 @@
 package assistants
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -40,31 +41,47 @@ type Assistant struct {
 	State State  `json:"state"`
 	// Problem is why it's Unavailable.
 	Problem string `json:"problem,omitempty"`
+	// During a session, each kept until the next: Action is what the
+	// assistant is doing, its latest step's title; Message the latest thing
+	// it said; Heard the user's latest words, where it shows them.
+	Action  string `json:"action,omitempty"`
+	Message string `json:"message,omitempty"`
+	Heard   string `json:"heard,omitempty"`
 }
 
-// driver is one assistant app. status reads it; start, stop and mute act and
-// may wait on the app's own steps, and the service waits for the state to follow.
+// lines are what an assistant shows during a session; "" for none.
+type lines struct {
+	action, message, heard string
+}
+
+// driver is one assistant app. status reads it, and lines what it shows
+// during a session; start and stop act and may wait on the app's own
+// steps, and the service waits for the state to follow.
 type driver interface {
 	id() string
 	name() string
 	status(context.Context) (State, error)
+	lines(context.Context) lines
 	start(context.Context) error
 	stop(context.Context) error
-	mute(ctx context.Context, muted bool) error
 }
 
 var (
-	ErrUnknown   = errkind.New(errkind.NotFound, "no such assistant")
-	errNoSession = errkind.New(errkind.Invalid, "no session; start it first")
-	errTimedOut  = errkind.New(errkind.Unavailable, "the assistant didn't respond in time")
+	ErrUnknown  = errkind.New(errkind.NotFound, "no such assistant")
+	errTimedOut = errkind.New(errkind.Unavailable, "the assistant didn't respond in time")
 )
 
 const (
-	// timeout bounds one change, its wait for an earlier one included.
-	timeout = 10 * time.Second
+	// timeout bounds one change, its wait for an earlier one included;
+	// startTimeout a start, which may first launch the app (Skydive through
+	// ChatGPT takes several seconds).
+	timeout      = 10 * time.Second
+	startTimeout = 30 * time.Second
 	// watchEvery is how often Run looks for changes made outside RepoGo,
-	// such as a session the user ended by voice.
+	// such as a session the user ended by voice; watchLive during a session,
+	// so the assistant's lines reach the phone as it says them.
 	watchEvery = 2 * time.Second
+	watchLive  = 500 * time.Millisecond
 )
 
 // Service is every assistant RepoGo knows.
@@ -81,11 +98,20 @@ type Service struct {
 	// never sent after a newer one.
 	publishing sync.Mutex
 	sent       []Assistant
+
+	// last keeps each assistant's lines through its session: they fade from
+	// its screen, but they're still what it last did and said.
+	lastMu sync.Mutex
+	last   map[string]lines
+
+	// owned is which device started each session (owner.go).
+	owned ownership
 }
 
 // New returns the service, telling events of each change.
 func New(events emit.Sink, log *slog.Logger) *Service {
-	return &Service{drivers: []driver{skydive{}}, events: events, log: log, changing: make(chan struct{}, 1)}
+	return &Service{drivers: []driver{skydive{}}, events: events, log: log, changing: make(chan struct{}, 1),
+		owned: ownership{grace: ownerGrace, by: map[string]owner{}, pending: map[string]*time.Timer{}}}
 }
 
 // List reports every assistant, installed or not, in a fixed order. One
@@ -93,7 +119,7 @@ func New(events emit.Sink, log *slog.Logger) *Service {
 func (s *Service) List(ctx context.Context) []Assistant {
 	out := make([]Assistant, 0, len(s.drivers))
 	for _, d := range s.drivers {
-		out = append(out, read(ctx, d))
+		out = append(out, s.read(ctx, d))
 	}
 	return out
 }
@@ -104,60 +130,58 @@ func (s *Service) Get(ctx context.Context, id string) (Assistant, error) {
 	if err != nil {
 		return Assistant{}, err
 	}
-	return read(ctx, d), nil
+	return s.read(ctx, d), nil
 }
 
-// Start begins a session and waits until it's running. Starting a running
-// session is a no-op.
-func (s *Service) Start(ctx context.Context, id string) (Assistant, error) {
-	return s.change(ctx, id, State.Active, nil, driver.start)
-}
-
-// Stop ends the session and waits until it has. Stopping an assistant with
-// no session is a no-op.
-func (s *Service) Stop(ctx context.Context, id string) (Assistant, error) {
-	return s.change(ctx, id, func(st State) bool { return !st.Active() }, nil, driver.stop)
-}
-
-// Mute turns the session's mic off or back on and waits until it has.
-func (s *Service) Mute(ctx context.Context, id string, muted bool) (Assistant, error) {
-	want := Listening
-	if muted {
-		want = Muted
+// Start begins a session and waits until it's running; a running one isn't
+// started again. device is the one asking, "" for none: it owns the session
+// either way, as a start can come again during a reconnect (owner.go).
+func (s *Service) Start(ctx context.Context, id, device string) (Assistant, error) {
+	a, err := s.change(ctx, id, startTimeout, State.Active, driver.start)
+	if err == nil {
+		s.own(id, device)
 	}
-	needsSession := func(a Assistant) error {
-		if !a.State.Active() {
-			return errNoSession
-		}
-		return nil
+	return a, err
+}
+
+// Stop ends the session, closes the assistant and waits until it has.
+// Stopping a closed one is a no-op. leaving is the device asking as it
+// leaves the Mac, "" otherwise: its own session's end tells it (owner.go).
+func (s *Service) Stop(ctx context.Context, id, leaving string) (Assistant, error) {
+	s.leaving(id, leaving)
+	// Open with its voice off still counts as running: stopped is closed.
+	stopped := func(st State) bool { return st == Closed || st == NotRunning }
+	a, err := s.change(ctx, id, timeout, stopped, driver.stop)
+	if err == nil {
+		s.finish(id)
 	}
-	return s.change(ctx, id, func(st State) bool { return st == want }, needsSession,
-		func(d driver, ctx context.Context) error { return d.mute(ctx, muted) })
+	return a, err
 }
 
 // Run sends assistants.changed for changes made outside RepoGo until ctx ends.
 func (s *Service) Run(ctx context.Context) {
-	t := time.NewTicker(watchEvery)
-	defer t.Stop()
+	s.stopsWith(ctx)
 	for {
-		s.publish(ctx)
+		wait := watchEvery
+		if slices.ContainsFunc(s.publish(ctx), func(a Assistant) bool { return a.State.Active() }) {
+			wait = watchLive
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-time.After(wait):
 		}
 	}
 }
 
 // change runs act unless the assistant is already done, then waits for done.
-// ready, when set, refuses an assistant act can't work on.
-func (s *Service) change(ctx context.Context, id string, done func(State) bool, ready func(Assistant) error,
-	act func(driver, context.Context) error) (Assistant, error) {
+func (s *Service) change(ctx context.Context, id string, limit time.Duration, done func(State) bool,
+	act func(driver, context.Context) error) (a Assistant, err error) {
 	d, err := s.find(id)
 	if err != nil {
 		return Assistant{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	select {
 	case s.changing <- struct{}{}:
@@ -165,9 +189,18 @@ func (s *Service) change(ctx context.Context, id string, done func(State) bool, 
 	case <-ctx.Done():
 		return Assistant{}, errTimedOut
 	}
-	defer s.publish(context.WithoutCancel(ctx))
+	// The answer is the assistant as the list just sent has it, so it's
+	// never older than an event sent before it, and the app can trust it
+	// when nothing changed enough to send one.
+	defer func() {
+		for _, now := range s.publish(context.WithoutCancel(ctx)) {
+			if err == nil && now.ID == a.ID {
+				a = now
+			}
+		}
+	}()
 
-	a := read(ctx, d)
+	a = s.read(ctx, d)
 	switch {
 	case done(a.State):
 		return a, nil
@@ -175,11 +208,6 @@ func (s *Service) change(ctx context.Context, id string, done func(State) bool, 
 		return a, errkind.New(errkind.Unavailable, a.Name+" isn't installed")
 	case a.State == Unavailable:
 		return a, errkind.New(errkind.Unavailable, a.Problem)
-	}
-	if ready != nil {
-		if err := ready(a); err != nil {
-			return a, err
-		}
 	}
 	if err := act(d, ctx); err != nil {
 		return a, timedOut(err)
@@ -192,16 +220,24 @@ func (s *Service) change(ctx context.Context, id string, done func(State) bool, 
 	return a, timedOut(err)
 }
 
-// publish sends assistants.changed when the list differs from the last one sent.
-func (s *Service) publish(ctx context.Context) {
+// publish sends assistants.changed when the list differs from the last one
+// sent, and returns the list.
+func (s *Service) publish(ctx context.Context) []Assistant {
 	s.publishing.Lock()
 	defer s.publishing.Unlock()
 	list := s.List(ctx)
-	if slices.Equal(list, s.sent) {
-		return
+	// A session that ended, by voice, on the Mac or as its device's mic went,
+	// is over (owner.go).
+	for _, a := range list {
+		if !a.State.Active() && a.State != Unavailable {
+			s.finish(a.ID)
+		}
 	}
-	s.sent = list
-	s.events.All(Changed{Assistants: list})
+	if !slices.Equal(list, s.sent) {
+		s.sent = list
+		s.events.All(Changed{Assistants: list})
+	}
+	return list
 }
 
 func (s *Service) find(id string) (driver, error) {
@@ -214,14 +250,34 @@ func (s *Service) find(id string) (driver, error) {
 }
 
 // read is an assistant as it is now; one that can't be read is Unavailable.
-func read(ctx context.Context, d driver) Assistant {
+// During a session its lines are the latest it showed, kept once they fade.
+func (s *Service) read(ctx context.Context, d driver) Assistant {
 	a := Assistant{ID: d.id(), Name: d.name()}
 	st, err := d.status(ctx)
-	if err != nil {
+	switch {
+	case err != nil:
 		a.State, a.Problem = Unavailable, err.Error()
-	} else {
+		return a
+	case !st.Active():
 		a.State = st
+		s.lastMu.Lock()
+		delete(s.last, a.ID)
+		s.lastMu.Unlock()
+		return a
 	}
+	a.State = st
+	now := d.lines(ctx)
+	s.lastMu.Lock()
+	defer s.lastMu.Unlock()
+	if s.last == nil {
+		s.last = map[string]lines{}
+	}
+	kept := s.last[a.ID]
+	kept.action = cmp.Or(now.action, kept.action)
+	kept.message = cmp.Or(now.message, kept.message)
+	kept.heard = cmp.Or(now.heard, kept.heard)
+	s.last[a.ID] = kept
+	a.Action, a.Message, a.Heard = kept.action, kept.message, kept.heard
 	return a
 }
 

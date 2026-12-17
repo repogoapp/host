@@ -162,12 +162,15 @@ Result:
 - `name` string
 - `state` string
 - `problem` string (omitted when empty)
+- `action` string (omitted when empty)
+- `message` string (omitted when empty)
+- `heard` string (omitted when empty)
 
 ## `assistants.start`
 
 Detached: runs to completion if the caller disconnects.
 
-Tool (write): Start a voice assistant listening, by its id; waits until it is. It must be running: Skydive is opened from ChatGPT. Asks the user first.
+Tool (write): Start a voice assistant listening, by its id; waits until it is. A Skydive that isn't running is opened from ChatGPT first, which comes to the front. Asks the user first.
 
 Params:
 
@@ -179,6 +182,9 @@ Result:
 - `name` string
 - `state` string
 - `problem` string (omitted when empty)
+- `action` string (omitted when empty)
+- `message` string (omitted when empty)
+- `heard` string (omitted when empty)
 
 ## `assistants.stop`
 
@@ -189,6 +195,7 @@ Tool (write): End a voice assistant's session and hide it, by its id; it keeps r
 Params:
 
 - `id` string
+- `left` bool (omitted when empty)
 
 Result:
 
@@ -196,24 +203,9 @@ Result:
 - `name` string
 - `state` string
 - `problem` string (omitted when empty)
-
-## `assistants.mute`
-
-Detached: runs to completion if the caller disconnects.
-
-Tool (write): Turn a voice assistant's mic off (muted true) or back on during its session, by its id. Asks the user first.
-
-Params:
-
-- `id` string
-- `muted` bool
-
-Result:
-
-- `id` string
-- `name` string
-- `state` string
-- `problem` string (omitted when empty)
+- `action` string (omitted when empty)
+- `message` string (omitted when empty)
+- `heard` string (omitted when empty)
 
 ## `browser.pending`
 
@@ -2243,6 +2235,7 @@ Result:
 Params:
 
 - `screen` string
+- `max_size` int (omitted when empty)
 
 Result:
 

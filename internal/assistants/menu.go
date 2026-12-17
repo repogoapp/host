@@ -1,10 +1,14 @@
 package assistants
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/repogoapp/host/internal/errkind"
 )
+
+// errNoButton is an app showing no button by that description.
+var errNoButton = errors.New("no such button")
 
 // ErrNotTrusted is a menu read or press without the Accessibility permission.
 var ErrNotTrusted = errkind.New(errkind.Denied, "controlling assistants needs Accessibility: allow RepoGo in System Settings › Privacy & Security › Accessibility")

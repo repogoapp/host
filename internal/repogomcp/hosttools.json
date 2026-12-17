@@ -132,7 +132,7 @@
   {
     "name": "assistants_start",
     "method": "assistants.start",
-    "description": "Start a voice assistant listening, by its id; waits until it is. It must be running: Skydive is opened from ChatGPT. Asks the user first.",
+    "description": "Start a voice assistant listening, by its id; waits until it is. A Skydive that isn't running is opened from ChatGPT first, which comes to the front. Asks the user first.",
     "read_only": false,
     "mcp": true,
     "asks": "Start {{id}} listening on the Mac?",
@@ -155,24 +155,8 @@
       "properties": {
         "id": {
           "type": "string"
-        }
-      },
-      "type": "object"
-    }
-  },
-  {
-    "name": "assistants_mute",
-    "method": "assistants.mute",
-    "description": "Turn a voice assistant's mic off (muted true) or back on during its session, by its id. Asks the user first.",
-    "read_only": false,
-    "mcp": true,
-    "asks": "Change {{id}}'s mic on the Mac?",
-    "input_schema": {
-      "properties": {
-        "id": {
-          "type": "string"
         },
-        "muted": {
+        "left": {
           "type": "boolean"
         }
       },

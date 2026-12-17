@@ -25,7 +25,6 @@ var methodExports = map[string]bool{
 	"approvals.list": true, "approvals.answer": true,
 
 	"assistants.list": true, "assistants.get": true, "assistants.start": true, "assistants.stop": true,
-	"assistants.mute": true,
 
 	"browser.pending": true, "browser.respond": true,
 

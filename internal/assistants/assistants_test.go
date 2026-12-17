@@ -18,6 +18,7 @@ type fake struct {
 	mu     sync.Mutex
 	state  State
 	err    error // what status answers instead, when set
+	said   string
 	starts int
 }
 
@@ -28,6 +29,12 @@ func (f *fake) status(context.Context) (State, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.state, f.err
+}
+
+func (f *fake) lines(context.Context) lines {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return lines{message: f.said}
 }
 
 func (f *fake) start(context.Context) error {
@@ -45,16 +52,6 @@ func (f *fake) stop(context.Context) error {
 	return nil
 }
 
-func (f *fake) mute(_ context.Context, muted bool) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.state = Listening
-	if muted {
-		f.state = Muted
-	}
-	return nil
-}
-
 type sink struct{ sent []emit.Event }
 
 func (s *sink) To(device.ID, emit.Event) error { return nil }
@@ -67,32 +64,23 @@ func TestStartStop(t *testing.T) {
 	ctx := context.Background()
 
 	for range 2 {
-		if a, err := s.Start(ctx, "fake"); err != nil || a.State != Listening {
+		if a, err := s.Start(ctx, "fake", ""); err != nil || a.State != Listening {
 			t.Fatalf("start: %+v, %v", a, err)
 		}
 	}
 	if f.starts != 1 {
 		t.Errorf("a second start asked the app again: %d starts", f.starts)
 	}
-	for _, muted := range []bool{true, false} {
-		want := map[bool]State{true: Muted, false: Listening}[muted]
-		if a, err := s.Mute(ctx, "fake", muted); err != nil || a.State != want {
-			t.Fatalf("mute %t: %+v, %v", muted, a, err)
-		}
-	}
 	for range 2 {
-		if a, err := s.Stop(ctx, "fake"); err != nil || a.State != Closed {
+		if a, err := s.Stop(ctx, "fake", ""); err != nil || a.State != Closed {
 			t.Fatalf("stop: %+v, %v", a, err)
 		}
 	}
-	if _, err := s.Mute(ctx, "fake", true); err == nil {
-		t.Error("muted an assistant with no session")
+	// Each real change is sent once (start, stop); no-ops send nothing.
+	if len(events.sent) != 2 {
+		t.Errorf("sent %d events, want 2: %+v", len(events.sent), events.sent)
 	}
-	// Each real change is sent once (start, mute, unmute, stop); no-ops send nothing.
-	if len(events.sent) != 4 {
-		t.Errorf("sent %d events, want 4: %+v", len(events.sent), events.sent)
-	}
-	if _, err := s.Start(ctx, "nope"); !errors.Is(err, errkind.ErrNotFound) {
+	if _, err := s.Start(ctx, "nope", ""); !errors.Is(err, errkind.ErrNotFound) {
 		t.Errorf("unknown id: %v", err)
 	}
 }
@@ -100,7 +88,7 @@ func TestStartStop(t *testing.T) {
 func TestStartNotInstalled(t *testing.T) {
 	s := &Service{drivers: []driver{&fake{state: NotInstalled}}, events: &sink{},
 		log: slog.New(slog.NewTextHandler(io.Discard, nil)), changing: make(chan struct{}, 1)}
-	if _, err := s.Start(context.Background(), "fake"); err == nil {
+	if _, err := s.Start(context.Background(), "fake", ""); err == nil {
 		t.Error("started an assistant that isn't installed")
 	}
 }
@@ -113,7 +101,28 @@ func TestUnreadable(t *testing.T) {
 	if len(list) != 1 || list[0].State != Unavailable || list[0].Problem != "menu changed" {
 		t.Fatalf("list: %+v", list)
 	}
-	if _, err := s.Start(context.Background(), "fake"); !errors.Is(err, errkind.ErrUnavailable) {
+	if _, err := s.Start(context.Background(), "fake", ""); !errors.Is(err, errkind.ErrUnavailable) {
 		t.Errorf("start: %v", err)
+	}
+}
+
+// A line that fades from the app stays the assistant's line until the session ends.
+func TestLastLineHolds(t *testing.T) {
+	f := &fake{state: Listening, said: "Recall the Boppr page"}
+	s := New(&sink{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s.drivers = []driver{f}
+	ctx := context.Background()
+	if a, _ := s.Get(ctx, "fake"); a.Message != "Recall the Boppr page" {
+		t.Fatalf("first read: %q", a.Message)
+	}
+	f.said = ""
+	if a, _ := s.Get(ctx, "fake"); a.Message != "Recall the Boppr page" {
+		t.Errorf("after it faded: %q", a.Message)
+	}
+	f.state = Closed
+	s.Get(ctx, "fake")
+	f.state = Listening
+	if a, _ := s.Get(ctx, "fake"); a.Message != "" {
+		t.Errorf("a new session kept the last one's line: %q", a.Message)
 	}
 }

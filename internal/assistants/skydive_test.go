@@ -24,3 +24,17 @@ func TestSkydiveState(t *testing.T) {
 		t.Errorf("renamed menu: got %s, want an error", got)
 	}
 }
+
+func TestSkydiveStatusAndReadable(t *testing.T) {
+	for text, status := range map[string]bool{
+		"Listening": true, "Working": true, "Connecting…": true, "Starting voice…": true, "Talk or type": true,
+		"Recall the Boppr page": false, "Loading results…": false,
+	} {
+		if skydiveStatus(text) != status {
+			t.Errorf("%q: status %t, want %t", text, !status, status)
+		}
+	}
+	if got := readable("The Moon is mostly gray\n•\n·"); got != "The Moon is mostly gray" {
+		t.Errorf("readable: %q", got)
+	}
+}

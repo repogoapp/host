@@ -2,5 +2,8 @@
   "id": "id",
   "name": "name",
   "state": "state",
-  "problem": "problem"
+  "problem": "problem",
+  "action": "action",
+  "message": "message",
+  "heard": "heard"
 }

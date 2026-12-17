@@ -3,7 +3,9 @@ package screens
 import (
 	"context"
 	"net"
+	"os"
 	"os/user"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -42,3 +44,18 @@ func thisDisplay(ctx context.Context) (Screen, bool) {
 // readyDisplay has nothing to get ready here: Screen Sharing shows what
 // the Mac shows, its lock screen included.
 func readyDisplay(context.Context) error { return nil }
+
+// displayScreenshot is the main display as macOS's screencapture sees it,
+// the host holding Screen Recording.
+func displayScreenshot(ctx context.Context) ([]byte, error) {
+	dir, err := os.MkdirTemp("", "repogo-shot")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	file := filepath.Join(dir, "display.jpg")
+	if _, err := run(ctx, "screencapture", "-x", "-m", "-t", "jpg", file); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(file)
+}

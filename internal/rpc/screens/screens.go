@@ -28,6 +28,13 @@ type ScreenParams struct {
 	Screen string `json:"screen"`
 }
 
+// ScreenshotParams asks for a screen's picture; MaxSize, when set, halves it
+// until its longer side is under twice that many pixels, for a small view.
+type ScreenshotParams struct {
+	Screen  string `json:"screen"`
+	MaxSize int    `json:"max_size,omitempty"`
+}
+
 type SetParams struct {
 	Screen string `json:"screen"`
 	core.Settings
@@ -331,8 +338,8 @@ func (d Deps) memoryWarning(ctx context.Context, _ rpc.Caller, p ScreenParams) (
 	return rpc.OK, d.Screens.MemoryWarning(ctx, p.Screen)
 }
 
-func (d Deps) screenshot(ctx context.Context, _ rpc.Caller, p ScreenParams) (ScreenshotResult, error) {
-	image, err := d.Screens.Screenshot(ctx, p.Screen)
+func (d Deps) screenshot(ctx context.Context, _ rpc.Caller, p ScreenshotParams) (ScreenshotResult, error) {
+	image, err := d.Screens.Screenshot(ctx, p.Screen, p.MaxSize)
 	return ScreenshotResult{Image: image}, err
 }
 
