@@ -37,7 +37,16 @@ say() { printf '\n\033[1m▸ %s\033[0m\n' "$1"; }
 
 # Compile before touching the running host, so a broken build leaves it up.
 say "Building host"
-go build -o "$BIN" ./repogo
+# iOS 27 simulators take touches only through the Universal HID bridge; link
+# it when scripts/build-simcap-uhid.sh has built it, or Screens taps do nothing.
+tags=()
+case "$(uname -m)" in arm64) uhid_arch=arm64 ;; *) uhid_arch=x86_64 ;; esac
+if [ -f "internal/screens/capture/uhid/build/$uhid_arch/libsimcapuhid.a" ]; then
+  tags=(-tags simcap_uhid)
+else
+  echo "  no simulator touch: run scripts/build-simcap-uhid.sh $uhid_arch to link it"
+fi
+go build ${tags[@]+"${tags[@]}"} -o "$BIN" ./repogo
 
 # Dev only: Go profiles on loopback, for bench/monitor and `go tool pprof`.
 export REPOGO_PPROF="${REPOGO_PPROF:-127.0.0.1:6061}"
