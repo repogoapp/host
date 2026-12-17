@@ -177,9 +177,11 @@ are not treated as one-shot login counters. The attestation binds the app key to
 the phone identity.
 
 The relay can't revoke a grant, so an unpaired host can push until its last
-grant expires; phones re-sign on every connection. Each host may send 240
-pushes a minute and each token may receive 120. The iOS app needs the App
-Attest capability in its provisioning profile; the App Clip receives no pushes.
+grant expires. On connect, phones sign a new grant when the host has none,
+the token or environment changed, or the grant is over three days old.
+Each host may send 240 pushes a minute and each token may receive 120.
+The iOS app needs the App Attest capability in its provisioning profile.
+The App Clip receives no pushes.
 Push registration fails closed when App Attest is unavailable.
 
 ### RPC calls

@@ -76,11 +76,17 @@ const HostBurst = 240
 const tokenBurst = 120
 
 // A grant is good for grantMaxAge, which bounds how long an unpaired host can
-// still push; phones re-sign on every connection. grantSkew allows a fast phone clock.
+// still push. grantSkew allows a fast phone clock.
 const (
 	grantMaxAge = 7 * 24 * time.Hour
 	grantSkew   = 5 * time.Minute
 )
+
+// GrantExpired reports whether a grant signed at granted is past grantMaxAge
+// at now. The host checks too, to skip pushes the relay would refuse.
+func GrantExpired(granted, now time.Time) bool {
+	return granted.Before(now.Add(-grantMaxAge))
+}
 
 var errGrant = errors.New("push grant does not verify for this host and token")
 
@@ -120,9 +126,9 @@ func New(deliver Deliver, verify VerifyApp) *Gate {
 	return &Gate{deliver: deliver, verify: verify, now: time.Now, tokens: map[string]*Window{}}
 }
 
-// decodesPerMinute bounds each host's and each address's Play Integrity
-// decodes: a phone signs a new grant on each connect, so a real host needs a
-// handful. decodesPerRelay bounds them all, so a day's quota outlasts a flood.
+// decodesPerMinute bounds Play Integrity decodes per host and address.
+// Phones sign on connect when a grant is missing, changed or over three days
+// old. decodesPerRelay protects the day's quota across all hosts.
 const (
 	decodesPerMinute = 20
 	decodesPerRelay  = 60
@@ -192,7 +198,7 @@ func (g *Gate) verifyGrant(ctx context.Context, host device.ID, addr string, req
 	}
 	now := g.now()
 	granted := time.UnixMilli(gr.GrantedAt)
-	if granted.Before(now.Add(-grantMaxAge)) || granted.After(now.Add(grantSkew)) {
+	if GrantExpired(granted, now) || granted.After(now.Add(grantSkew)) {
 		return errGrant
 	}
 	msg := device.PushGrantMessage(host, req.Token, req.Environment, gr.GrantedAt)

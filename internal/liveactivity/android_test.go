@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/device"
@@ -12,7 +13,7 @@ import (
 )
 
 // android pairs an Android phone opted into the card with its one FCM token.
-func (f *fixture) android(token string) {
+func (f *fixture) android(token string) *device.Identity {
 	f.t.Helper()
 	phone, _ := device.Generate()
 	if err := f.devices.Add(device.Peer{ID: phone.ID, Public: phone.Public}); err != nil {
@@ -23,6 +24,7 @@ func (f *fixture) android(token string) {
 	if err := f.devices.RegisterPush(phone.ID, device.PushToStart, target); err != nil {
 		f.t.Fatal(err)
 	}
+	return phone
 }
 
 // androidPushes are the data messages sent to FCM, in order, opened.
@@ -119,6 +121,30 @@ func TestAndroidGetsTheCountsAsDataMessages(t *testing.T) {
 	pushes = f.androidPushes()
 	if next := pushes[len(pushes)-1]; next["event"] != "start" || next["generation"] == start["generation"] {
 		t.Fatalf("next %v", next)
+	}
+}
+
+func TestExpiredGrantWaitsForRenewal(t *testing.T) {
+	f := setup(t)
+	phone := f.android("fcm:1")
+	f.now = f.now.Add(8 * 24 * time.Hour)
+	f.set(agent.ChatWorking, "claude:s1")
+	if len(f.sender.Calls) != 0 || !f.d.wakeAt.IsZero() {
+		t.Fatalf("expired grants caused %d pushes, next wake %v", len(f.sender.Calls), f.d.wakeAt)
+	}
+
+	target := phone.GrantPush(f.devices.Identity().ID, device.PushTarget{
+		Service: device.PushFCM, Token: "fcm:1", GrantedAt: f.now.UnixMilli(),
+	})
+	if err := f.devices.RegisterPush(phone.ID, device.PushToStart, target); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(updateInterval)
+	f.d.TokensChanged()
+	f.d.observePending()
+	f.d.update(t.Context())
+	if pushes := f.androidPushes(); len(pushes) != 1 || pushes[0]["event"] != "start" {
+		t.Fatalf("after renewal: %v", pushes)
 	}
 }
 

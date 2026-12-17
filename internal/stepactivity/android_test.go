@@ -3,6 +3,7 @@ package stepactivity
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/pushgate"
@@ -10,7 +11,7 @@ import (
 )
 
 // android pairs an Android phone opted into plugins' activities with its one FCM token.
-func (f *fixture) android(token string) {
+func (f *fixture) android(token string) *device.Identity {
 	f.t.Helper()
 	phone, _ := device.Generate()
 	if err := f.devices.Add(device.Peer{ID: phone.ID, Public: phone.Public}); err != nil {
@@ -21,6 +22,7 @@ func (f *fixture) android(token string) {
 	if err := f.devices.RegisterPush(phone.ID, device.PushStepsStart, target); err != nil {
 		f.t.Fatal(err)
 	}
+	return phone
 }
 
 // androidPushes are the data messages sent to FCM, in order, each with its priority.
@@ -44,6 +46,32 @@ func (f *fixture) androidPushes() []map[string]string {
 		out = append(out, data)
 	}
 	return out
+}
+
+func TestExpiredGrantWaitsForRenewal(t *testing.T) {
+	f := setup(t)
+	phone := f.android("fcm:1")
+	f.register(device.PushSteps, "vercel/deploy:web", "ac71")
+	f.now = f.now.Add(8 * 24 * time.Hour)
+	if err := f.d.Set("vercel", deploy); err != nil {
+		t.Fatal(err)
+	}
+	if next := f.d.flush(t.Context()); len(f.sender.Calls) != 0 || !next.IsZero() {
+		t.Fatalf("expired grants caused %d pushes, next wake %v", len(f.sender.Calls), next)
+	}
+
+	target := phone.GrantPush(f.devices.Identity().ID, device.PushTarget{
+		Service: device.PushFCM, Token: "fcm:1", GrantedAt: f.now.UnixMilli(),
+	})
+	if err := f.devices.RegisterPush(phone.ID, device.PushStepsStart, target); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(updateInterval)
+	f.d.TokensChanged()
+	f.d.flush(t.Context())
+	if pushes := f.androidPushes(); len(pushes) != 1 || pushes[0]["event"] != "start" {
+		t.Fatalf("after renewal: %v", pushes)
+	}
 }
 
 func TestAndroidGetsTheActivityAsDataMessages(t *testing.T) {

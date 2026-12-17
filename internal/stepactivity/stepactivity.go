@@ -388,6 +388,8 @@ func (d *Driver) pushRound(ctx context.Context, r round, now time.Time) (map[dev
 		if push.SealKey(peer) == nil {
 			continue
 		}
+		// A lapsed grant needs a new registration before another round can use it.
+		peer = push.Granted(peer, now)
 		p := r.phones[peer.ID]
 		if push.IsFCM(peer.StepsStart) {
 			if d.pushAndroid(ctx, peer, r, &p, ending, now) == failed {

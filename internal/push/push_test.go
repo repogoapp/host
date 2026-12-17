@@ -17,6 +17,7 @@ import (
 	"github.com/repogoapp/host/internal/jsonrpc"
 	"github.com/repogoapp/host/internal/power"
 	"github.com/repogoapp/host/internal/push/pushtest"
+	"github.com/repogoapp/host/internal/pushgate"
 	"github.com/repogoapp/host/internal/pushseal"
 )
 
@@ -247,6 +248,98 @@ func TestLowBatteryAlertsOnceUntilRecovered(t *testing.T) {
 	n.Battery(ctx, power.Battery{PluggedIn: true})
 	if len(sender.Calls) != 3 {
 		t.Fatalf("sent %d pushes, want 3", len(sender.Calls))
+	}
+}
+
+func TestGrantedFiltersTargetsAtTheRelayExpiryBoundary(t *testing.T) {
+	now := time.UnixMilli(1_800_000_000_000)
+	cutoff := now.Add(-7 * 24 * time.Hour).UnixMilli()
+	for _, tc := range []struct {
+		name   string
+		target *device.PushTarget
+		skip   bool
+	}{
+		{"exactly seven days", &device.PushTarget{GrantedAt: cutoff}, false},
+		{"seven days plus one millisecond", &device.PushTarget{GrantedAt: cutoff - 1}, true},
+		{"missing", nil, true},
+		{"zero timestamp", &device.PushTarget{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := tc.target
+			if target != nil {
+				if expired := pushgate.GrantExpired(time.UnixMilli(target.GrantedAt), now); expired != tc.skip {
+					t.Fatalf("GrantExpired = %t, want %t", expired, tc.skip)
+				}
+			}
+			peer := device.Peer{Push: target, PushToStart: target, Activity: target, StepsStart: target}
+			got := Granted(peer, now)
+			for _, field := range []*device.PushTarget{got.Push, got.PushToStart, got.Activity, got.StepsStart} {
+				if (field == nil) != tc.skip {
+					t.Fatalf("unexpected target %v", field)
+				}
+			}
+		})
+	}
+}
+
+func TestGrantedFiltersOnlyTheStepSnapshot(t *testing.T) {
+	now := time.Now()
+	fresh := device.PushTarget{GrantedAt: now.UnixMilli()}
+	stale := device.PushTarget{GrantedAt: now.Add(-8 * 24 * time.Hour).UnixMilli()}
+	peer := device.Peer{Steps: map[string]device.PushTarget{"one": stale, "two": stale, "three": fresh}}
+	got := Granted(peer, now)
+	if len(got.Steps) != 1 || got.Steps["three"].GrantedAt != fresh.GrantedAt || len(peer.Steps) != 3 {
+		t.Fatalf("filtered steps %v, stored steps %v", got.Steps, peer.Steps)
+	}
+}
+
+func TestExpiredSenderGrantFallsBackOnlyForChatAlerts(t *testing.T) {
+	store, other := storeWithPhones(t)
+	phone, _ := device.Generate()
+	if err := store.Add(device.Peer{ID: phone.ID, Public: phone.Public}); err != nil {
+		t.Fatal(err)
+	}
+	keyed(t, store, phone.ID)
+	host := store.Identity().ID
+	sender := &pushtest.Sender{}
+	var logs bytes.Buffer
+	n := New(store, sender, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	registerAndSend := func(at time.Time) {
+		t.Helper()
+		target := phone.GrantPush(host, device.PushTarget{
+			Service: device.PushFCM, Token: "fcm:1", GrantedAt: at.UnixMilli(),
+		})
+		if err := store.RegisterPush(phone.ID, "", target); err != nil {
+			t.Fatal(err)
+		}
+		n.AssistantStopped(t.Context(), phone.ID, "Voice", "session")
+		n.TurnEnded(t.Context(), TurnEnd{ChatID: "claude:s1", Sender: phone.ID, Kind: "finished"})
+	}
+	registerAndSend(time.Now().Add(-8 * 24 * time.Hour))
+	if len(sender.Calls) != 1 || sender.Calls[0].Grant.Device != other || sender.Calls[0].Token != "abcd" {
+		t.Fatalf("expected only a fallback to the other phone, got %d pushes", len(sender.Calls))
+	}
+	if alert := opened(t, store, sender.Calls[0].Payload); alert.Fields["kind"] != "turn_end" {
+		t.Fatalf("unexpected fallback alert: %v", alert.Fields["kind"])
+	}
+	sender.Calls = nil
+	registerAndSend(time.Now())
+	if strings.Count(logs.String(), "grant expired") != 2 || strings.Count(logs.String(), "kind=alert") != 2 {
+		t.Fatalf("expected a log for each skipped alert, got %q", logs.String())
+	}
+	var kinds []string
+	deliver := func(_ context.Context, req pushgate.PushRequest) error {
+		kinds = append(kinds, openedData(t, store, req.Payload)["alert_kind"])
+		return nil
+	}
+	relay := pushgate.New(nil, nil).WithFCM(deliver, nil, []device.ID{phone.ID})
+	for _, req := range sender.Calls {
+		if err := relay.Send(t.Context(), host, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(kinds, []string{"assistant_stopped", "turn_end"}) {
+		t.Fatalf("alerts after renewal: %v", kinds)
 	}
 }
 

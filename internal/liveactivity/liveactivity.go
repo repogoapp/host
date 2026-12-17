@@ -402,6 +402,8 @@ func (d *Driver) push(ctx context.Context) {
 		if push.SealKey(peer) == nil {
 			continue
 		}
+		// Retrying a lapsed grant cannot update the card.
+		peer = push.Granted(peer, now)
 		var r peerResult
 		switch {
 		case push.IsFCM(peer.PushToStart):

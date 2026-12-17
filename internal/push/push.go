@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -423,8 +424,7 @@ func (n *Notifier) push(ctx context.Context, m note) {
 	n.pushOthers(ctx, "", m)
 }
 
-// pushOthers sends one alert to every paired phone with a token but except,
-// the phone that did what it's about, which already knows.
+// pushOthers excludes the phone that already knows or couldn't take the alert.
 func (n *Notifier) pushOthers(ctx context.Context, except device.ID, m note) {
 	for _, peer := range n.store.Peers() {
 		if except == "" || peer.ID != except {
@@ -439,12 +439,11 @@ func (n *Notifier) pushOthers(ctx context.Context, except device.ID, m note) {
 // or can't take sealed alerts. A send that fails is not resent to the rest.
 func (n *Notifier) pushSender(ctx context.Context, sender device.ID, m note) {
 	if sender != "" {
-		if peer, err := n.store.Peer(sender); err == nil && peer.Push != nil && AlertKey(peer) != nil {
-			n.pushPeer(ctx, peer, m)
+		if peer, err := n.store.Peer(sender); err == nil && n.pushPeer(ctx, peer, m) {
 			return
 		}
 	}
-	n.push(ctx, m)
+	n.pushOthers(ctx, sender, m)
 }
 
 // NeedsYou is a chat blocked on the user, as the app's own alert shows it:
@@ -605,12 +604,19 @@ func clip(s string, n int) string {
 	return s
 }
 
-// pushPeer sends m to one phone in its service's shape: APNs collapses by id,
-// and Android replaces a notification by the collapse id the data carries.
-func (n *Notifier) pushPeer(ctx context.Context, peer device.Peer, m note) {
+// pushPeer reports whether the phone had a grant and a key, so a delivery
+// failure won't send a chat alert to other phones. APNs collapses alerts by
+// ID, and Android replaces the notification using the ID in the data message.
+func (n *Notifier) pushPeer(ctx context.Context, peer device.Peer, m note) bool {
 	key := AlertKey(peer)
 	if peer.Push == nil || key == nil {
-		return
+		return false
+	}
+	// An expired grant leaves chat alerts eligible for fallback.
+	peer = Granted(peer, time.Now())
+	if peer.Push == nil {
+		n.log.Debug("push: grant expired, waiting for the phone to sign again", "device", peer.ID, "kind", "alert")
+		return false
 	}
 	req := Request(peer, *peer.Push)
 	if IsFCM(peer.Push) {
@@ -621,7 +627,7 @@ func (n *Notifier) pushPeer(ctx context.Context, peer device.Peer, m note) {
 	payload, err := n.sealed(peer, key, m)
 	if err != nil {
 		n.log.Error("push: could not seal", "device", peer.ID, "err", err)
-		return
+		return true
 	}
 	req.Payload = payload
 	dead := Send(ctx, n.send, n.log, req)
@@ -631,6 +637,7 @@ func (n *Notifier) pushPeer(ctx context.Context, peer device.Peer, m note) {
 			n.log.Warn("push: could not forget token", "device", peer.ID, "err", err)
 		}
 	}
+	return true
 }
 
 // pushLimit is what APNs takes in one push.
@@ -670,6 +677,34 @@ func Backoff(failures int, first, most time.Duration) time.Duration {
 		gap *= 2
 	}
 	return min(gap, most)
+}
+
+// Granted hides targets the relay would refuse. Keep the stored token so the
+// phone can sign it again when its next hello shows a grant over three days old.
+func Granted(peer device.Peer, now time.Time) device.Peer {
+	current := func(target *device.PushTarget) *device.PushTarget {
+		if target != nil && pushgate.GrantExpired(time.UnixMilli(target.GrantedAt), now) {
+			return nil
+		}
+		return target
+	}
+	peer.Push = current(peer.Push)
+	peer.PushToStart = current(peer.PushToStart)
+	peer.Activity = current(peer.Activity)
+	peer.StepsStart = current(peer.StepsStart)
+	// The map belongs to the store. Copy only when a step grant has expired.
+	cloned := false
+	for key, target := range peer.Steps {
+		if current(&target) != nil {
+			continue
+		}
+		if !cloned {
+			peer.Steps = maps.Clone(peer.Steps)
+			cloned = true
+		}
+		delete(peer.Steps, key)
+	}
+	return peer
 }
 
 // Request addresses one of peer's tokens, carrying the grant the phone signed
