@@ -36,6 +36,11 @@ func TestClaudeDropsSyntheticUserRecords(t *testing.T) {
 			want:    nil,
 		},
 		{
+			name:    "slash command invocation led by its message is dropped",
+			content: "<command-message>group-commits</command-message>\n<command-name>/group-commits</command-name>",
+			want:    nil,
+		},
+		{
 			name:    "slash command output is dropped",
 			content: "<local-command-stdout>Set model to Fable 5</local-command-stdout>",
 			want:    nil,

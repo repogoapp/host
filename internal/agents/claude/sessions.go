@@ -425,6 +425,7 @@ var syntheticUserPrefixes = []string{
 	"<local-command-caveat>",
 	"<local-command-stdout>",
 	"<command-name>",
+	"<command-message>",
 	"Base directory for this skill: ",
 	"[Image: source: ",
 }
