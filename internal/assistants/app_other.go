@@ -2,10 +2,7 @@
 
 package assistants
 
-import (
-	"context"
-	"errors"
-)
+import "errors"
 
 var errMacOnly = errors.New("assistants run only on a Mac")
 
