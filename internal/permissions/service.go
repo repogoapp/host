@@ -23,8 +23,6 @@ const (
 	// IDAppControl lets the host drive other apps' menus and windows:
 	// Skydive, window controls, swipes between spaces.
 	IDAppControl ID = "app_control"
-	// IDScreenRecording lets the host capture the screen: Skydive's replies.
-	IDScreenRecording ID = "screen_recording"
 )
 
 // Granted is each permission and whether this Mac allows the host it.
@@ -43,7 +41,7 @@ var ErrUnknown = errkind.New(errkind.Invalid, "unknown permission")
 // in targets (any app with none). macOS settles a process's answer when it
 // starts, so a running host can miss a grant: Probe asks a fresh one.
 func Now(targets []string) Granted {
-	return Granted{IDAppControl: MayControl(targets, false), IDScreenRecording: MayRecordScreen()}
+	return Granted{IDAppControl: MayControl(targets, false)}
 }
 
 // current is Now, replaced in tests.
@@ -106,7 +104,6 @@ func (s *Service) List(ctx context.Context) []Permission {
 	}
 	return []Permission{
 		{ID: IDAppControl, Granted: granted[IDAppControl], Steps: AppControl("apps for Skydive and window controls")},
-		{ID: IDScreenRecording, Granted: granted[IDScreenRecording], Steps: ScreenRecording("show Skydive's replies")},
 	}
 }
 
@@ -121,12 +118,6 @@ func (s *Service) Ask(ctx context.Context, id ID, open bool) error {
 			return nil
 		}
 		page = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-	case IDScreenRecording:
-		if MayRecordScreen() {
-			return nil
-		}
-		askRecordScreen()
-		page = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture"
 	default:
 		return ErrUnknown.Errorf("%q", id)
 	}
@@ -228,7 +219,7 @@ func (s *Service) watch(stop chan struct{}) {
 
 // newlyGranted is a permission a fresh process has and this one doesn't.
 func newlyGranted(now, fresh Granted) (ID, bool) {
-	for _, id := range []ID{IDAppControl, IDScreenRecording} {
+	for _, id := range []ID{IDAppControl} {
 		if fresh[id] && !now[id] {
 			return id, true
 		}

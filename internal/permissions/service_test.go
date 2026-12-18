@@ -25,7 +25,7 @@ func TestNewlyGrantedIsWhatAFreshProcessHasAndThisOneDoesnt(t *testing.T) {
 	if _, ok := newlyGranted(Granted{IDAppControl: true}, Granted{IDAppControl: true}); ok {
 		t.Fatal("a grant this process already has needs no restart")
 	}
-	if id, ok := newlyGranted(Granted{}, Granted{IDScreenRecording: true}); !ok || id != IDScreenRecording {
+	if id, ok := newlyGranted(Granted{}, Granted{IDAppControl: true}); !ok || id != IDAppControl {
 		t.Fatalf("got %q %v", id, ok)
 	}
 }

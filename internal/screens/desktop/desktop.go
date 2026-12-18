@@ -113,6 +113,9 @@ type rawWindow struct {
 	Bundle string
 	App    string
 	Title  string
+	// Listed is a title the window list gave, which names every real window;
+	// false for one read through Accessibility, or none.
+	Listed bool
 	Space  uint64
 }
 
@@ -136,11 +139,12 @@ func merge(pinned []App, open []openApp, windows []rawWindow) []App {
 	for _, a := range open {
 		apps[add(a.App)].Running = true
 	}
-	// With titles readable (Screen Recording), an untitled window is a
-	// helper (Chrome's tab strip overlays); without them, all are listed.
-	titled := slices.ContainsFunc(windows, func(w rawWindow) bool { return w.Title != "" })
+	// With the window list naming windows (Screen Recording), an untitled
+	// window is a helper (Chrome's tab strip overlays). Titles read through
+	// Accessibility miss windows on other spaces, so then all are listed.
+	listed := slices.ContainsFunc(windows, func(w rawWindow) bool { return w.Listed })
 	for _, w := range windows {
-		if titled && w.Title == "" {
+		if listed && w.Title == "" {
 			continue
 		}
 		i := add(App{Bundle: w.Bundle, Name: w.App})

@@ -17,8 +17,7 @@ import (
 
 // What each permission is called and what it's for, as the terminal says.
 var permissionNames = map[permissions.ID]struct{ name, use string }{
-	permissions.IDAppControl:      {"App control", "Skydive, window controls and swipes in Remote Desktop"},
-	permissions.IDScreenRecording: {"Screen Recording", "Skydive's replies on your phone"},
+	permissions.IDAppControl: {"App control", "Skydive, window controls and swipes in Remote Desktop"},
 }
 
 // waitForSwitch is how long the terminal waits for the user to turn a
@@ -67,8 +66,7 @@ func permissionsCommand(ctx context.Context, _ *flag.FlagSet, args []string) err
 }
 
 // offerPermissions asks once, at the Mac after pairing, an update or a bare
-// repogo, to allow app control: the one most of Remote Desktop's Mac
-// features need. Screen Recording waits until Skydive is first used.
+// repogo, to allow app control: the one Remote Desktop's Mac features need.
 func offerPermissions(ctx context.Context) {
 	// Over SSH nobody is at the Mac to answer macOS, and Settings would open there.
 	if runtime.GOOS != "darwin" || !stdin.terminal() || os.Getenv("SSH_CONNECTION") != "" {

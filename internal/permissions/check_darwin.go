@@ -4,12 +4,11 @@ package permissions
 
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc
-#cgo LDFLAGS: -framework Foundation -framework ApplicationServices -framework CoreGraphics
+#cgo LDFLAGS: -framework Foundation -framework ApplicationServices
 #include <stdlib.h>
 #include <dlfcn.h>
 #import <Foundation/Foundation.h>
 #import <ApplicationServices/ApplicationServices.h>
-#import <CoreGraphics/CoreGraphics.h>
 
 // axTrustedFor is whether this process may control every app in ids, a
 // comma-separated list of bundle ids ("" for any control at all): app by app
@@ -48,11 +47,3 @@ func MayControl(bundleIDs []string, ask bool) bool {
 	}
 	return C.axTrustedFor(cids, cask) != 0
 }
-
-// MayRecordScreen is whether the host may capture the screen, as Skydive's
-// replies are read. Never asks.
-func MayRecordScreen() bool { return bool(C.CGPreflightScreenCaptureAccess()) }
-
-// askRecordScreen shows macOS's Screen Recording dialog, unless the user
-// already refused it: then macOS shows nothing and only Settings can allow it.
-func askRecordScreen() { C.CGRequestScreenCaptureAccess() }

@@ -194,7 +194,7 @@ func read() ([]Space, int, []rawWindow) {
 	var out []rawWindow
 	for _, w := range listWindows() {
 		k := w.key()
-		out = append(out, rawWindow{ID: w.id, Bundle: k, App: nameOf(k), Title: w.title})
+		out = append(out, rawWindow{ID: w.id, Bundle: k, App: nameOf(k), Title: w.title, Listed: w.title != ""})
 	}
 	return nil, 0, out
 }

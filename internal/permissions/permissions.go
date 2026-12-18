@@ -26,13 +26,6 @@ func AppControl(what string) string {
 	return appControl(macOSVersion(), bundled(), what) + restartNote()
 }
 
-// ScreenRecording is the steps for letting the host capture the screen, to
-// do what, such as "show Skydive's replies".
-func ScreenRecording(what string) string {
-	return fmt.Sprintf("On the Mac: System Settings › Privacy & Security › Screen & System Audio Recording, "+
-		"and turn on %s to %s. Already on? Turn it off and on again.", owner(bundled()), what) + restartNote()
-}
-
 func appControl(version string, bundled bool, what string) string {
 	who := owner(bundled)
 	major, minor := parseVersion(version)

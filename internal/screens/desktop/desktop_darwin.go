@@ -159,6 +159,30 @@ static NSString *mainDisplayUUID(void) {
 	return s;
 }
 
+// axTitles is pid's windows' titles by window number, read through
+// Accessibility: the window list names a window only for an app holding
+// Screen Recording. Windows on another space mostly aren't listed here.
+static NSString *text(AXUIElementRef el, CFStringRef attr);
+
+static NSDictionary *axTitles(pid_t pid) {
+	NSMutableDictionary *out = [NSMutableDictionary dictionary];
+	AXUIElementRef app = AXUIElementCreateApplication(pid);
+	// One stuck app mustn't hold the whole desktop read.
+	AXUIElementSetMessagingTimeout(app, 0.2);
+	CFTypeRef list = NULL;
+	if (AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &list) == kAXErrorSuccess && list) {
+		for (id w in (__bridge NSArray *)list) {
+			CGWindowID wid = 0;
+			if (_AXUIElementGetWindow((__bridge AXUIElementRef)w, &wid) != kAXErrorSuccess || wid == 0) continue;
+			NSString *title = text((__bridge AXUIElementRef)w, kAXTitleAttribute);
+			if (title.length > 0) out[@(wid)] = title;
+		}
+		CFRelease(list);
+	}
+	CFRelease(app);
+	return out;
+}
+
 // readDesktop returns {spaces, current, windows} as JSON: the main
 // display's spaces in swipe order, and the Dock apps' windows.
 static char *readDesktop(void) {
@@ -169,6 +193,7 @@ static char *readDesktop(void) {
 		NSMutableDictionary *bundles = [NSMutableDictionary dictionary]; // pid → bundle, or NSNull
 		NSMutableDictionary *ownerOf = [NSMutableDictionary dictionary];  // window → bundle
 		NSMutableArray *windows = [NSMutableArray array];
+		NSMutableDictionary *untitled = [NSMutableDictionary dictionary]; // pid → its windows with no title
 		for (NSDictionary *w in list) {
 			NSNumber *pid = w[(id)kCGWindowOwnerPID], *wid = w[(id)kCGWindowNumber];
 			if (!pid || !wid || [w[(id)kCGWindowLayer] intValue] != 0) continue;
@@ -187,12 +212,27 @@ static char *readDesktop(void) {
 			NSArray *spaces = CFBridgingRelease(CGSCopySpacesForWindows(cid, 7, (__bridge CFArrayRef)@[wid]));
 			// A window on no space is a hidden helper or a minimized one.
 			if (spaces.count == 0 && ![w[(id)kCGWindowIsOnscreen] boolValue]) continue;
-			[windows addObject:@{
+			NSMutableDictionary *window = [@{
 				@"id": wid, @"bundle": bundle,
 				@"app": runningApp(pid.intValue).localizedName ?: w[(id)kCGWindowOwnerName] ?: @"",
 				@"title": w[(id)kCGWindowName] ?: @"",
+				@"listed": @([w[(id)kCGWindowName] length] > 0),
 				@"space": spaces.firstObject ?: @0,
-			}];
+			} mutableCopy];
+			[windows addObject:window];
+			if ([window[@"title"] length] == 0) {
+				if (!untitled[pid]) untitled[pid] = [NSMutableArray array];
+				[untitled[pid] addObject:window];
+			}
+		}
+		if (untitled.count > 0 && AXIsProcessTrusted()) {
+			for (NSNumber *pid in untitled) {
+				NSDictionary *titles = axTitles(pid.intValue);
+				for (NSMutableDictionary *window in untitled[pid]) {
+					NSString *title = titles[window[@"id"]];
+					if (title) window[@"title"] = title;
+				}
+			}
 		}
 
 		NSArray *displays = CFBridgingRelease(CGSCopyManagedDisplaySpaces(cid));

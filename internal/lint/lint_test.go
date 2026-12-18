@@ -32,7 +32,6 @@ var backgrounds = map[string]string{
 	"internal/clilogin/clilogin.go:launch":                     "a sign-in CLI outlives the call that started it; its timeout ends it",
 	"internal/wsserver/conn.go:conn.Send":                      "a push belongs to no request; wsconn bounds the write",
 	"internal/projectwatch/projectwatch.go:Manager.joinLocked": "a watch room lives until its last subscriber leaves and its linger ends",
-	"internal/assistants/skydive.go:answers.latest":            "an overlay read outlives the read that started it, so the watcher never waits on Vision's first load",
 	"internal/hostclient/hostclient.go:Client.read":            "the Go test client's read loop; Close ends the socket",
 	"internal/connect/cli.go:Service.CLIEnded":                 "a CLI's sign-in ends after the call that started it; naming its new account belongs to no request",
 	"internal/connect/cli.go:Service.discardAdded":             "an added account is discarded once its flow has ended, after its request has gone",

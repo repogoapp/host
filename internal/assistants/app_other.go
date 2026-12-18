@@ -18,5 +18,3 @@ func readAppMenu(int, string) (menu, error) { return nil, errMacOnly }
 func pressAppMenu(int, string, string) error { return errMacOnly }
 
 func pressAppButton(int, string) error { return errMacOnly }
-
-func readOverlay(context.Context, int) (string, error) { return "", errMacOnly }

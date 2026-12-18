@@ -6,9 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
-	"unicode"
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/errkind"
@@ -72,11 +70,7 @@ func (skydive) status(context.Context) (State, error) {
 	if err != nil {
 		return "", err
 	}
-	st, err := skydiveState(m)
-	if err == nil && !st.Active() {
-		skydiveAnswers.reset()
-	}
-	return st, err
+	return skydiveState(m)
 }
 
 // needsAccess is whether Skydive is installed and the host may not control
@@ -92,9 +86,6 @@ func (skydive) controls() []string {
 	}
 	return skydiveApps
 }
-
-// readsScreen: Skydive's replies are read off a capture of its overlay.
-func (skydive) readsScreen() {}
 
 // start starts a voice session, launching Skydive through ChatGPT first
 // when it isn't running.
@@ -150,17 +141,17 @@ func openFromChatGPT(ctx context.Context) error {
 }
 
 // Skydive's launcher shows its text on its voice buttons: the pill's, a
-// status word, then the title of each step it takes, latest last. Its answers
-// are drawn in its overlay, read in the background (`skydiveAnswers`). What
-// you type is in its Instructions box; spoken words aren't shown anywhere.
+// status word, then the title of each step it takes, latest last. What you
+// type is in its Instructions box. Its spoken answers are drawn only in an
+// overlay, readable only off a screen capture, so the phone shows its latest
+// step instead and Screen Recording isn't needed.
 const (
 	skydiveLauncher     = "Skydive Launcher"
 	skydiveVoice        = "Expand voice input"
 	skydiveInstructions = "Instructions"
 )
 
-// lines is Skydive's latest step, its latest answer as last read, and what's
-// typed in its Instructions box.
+// lines is Skydive's latest step and what's typed in its Instructions box.
 func (skydive) lines(context.Context) lines {
 	pid, err := skydivePID()
 	if err != nil || pid == 0 {
@@ -179,7 +170,6 @@ func (skydive) lines(context.Context) lines {
 			l.heard = v
 		}
 	}
-	l.message = skydiveAnswers.latest(pid)
 	return l
 }
 
@@ -192,63 +182,6 @@ func skydiveStatus(text string) bool {
 	}
 	word := strings.TrimRight(text, "…. ")
 	return word != text && !strings.Contains(word, " ")
-}
-
-// readable drops the lines text recognition found that are only a mark (a
-// bullet, a dot by the bubble), keeping the rest in order.
-func readable(text string) string {
-	var lines []string
-	for _, line := range strings.Split(text, "\n") {
-		if line = strings.TrimSpace(line); strings.ContainsFunc(line, unicode.IsLetter) || strings.ContainsFunc(line, unicode.IsDigit) {
-			lines = append(lines, line)
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-
-// skydiveAnswers reads Skydive's overlay at most every answerEvery, off the
-// caller's path: the first read loads Vision's model, which takes most of a
-// minute, and the watcher mustn't wait on it.
-var skydiveAnswers answers
-
-const answerEvery = 1500 * time.Millisecond
-
-type answers struct {
-	mu      sync.Mutex
-	text    string
-	at      time.Time
-	reading bool
-}
-
-// latest is the last read's text, starting a new read when it's due.
-func (a *answers) latest(pid int) string {
-	// The overlay is read off a capture: without Screen Recording each try
-	// would only raise macOS's dialog again, so the reply place says how.
-	if !permissions.MayRecordScreen() {
-		return permissions.ScreenRecording("show Skydive's replies on your phone")
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if !a.reading && time.Since(a.at) >= answerEvery {
-		a.reading = true
-		go func() {
-			text, err := readOverlay(context.Background(), pid)
-			a.mu.Lock()
-			defer a.mu.Unlock()
-			a.reading, a.at = false, time.Now()
-			if err == nil {
-				a.text = readable(text)
-			}
-		}()
-	}
-	return a.text
-}
-
-// reset forgets the last session's answer.
-func (a *answers) reset() {
-	a.mu.Lock()
-	a.text = ""
-	a.mu.Unlock()
 }
 
 // stop ends the session and hides the composer, so Skydive is back to

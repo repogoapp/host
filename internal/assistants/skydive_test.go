@@ -34,7 +34,4 @@ func TestSkydiveStatusAndReadable(t *testing.T) {
 			t.Errorf("%q: status %t, want %t", text, !status, status)
 		}
 	}
-	if got := readable("The Moon is mostly gray\n•\n·"); got != "The Moon is mostly gray" {
-		t.Errorf("readable: %q", got)
-	}
 }

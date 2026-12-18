@@ -82,10 +82,6 @@ type Permissions interface {
 	AskOnce(context.Context, permissions.ID)
 }
 
-// screenReader is a driver that reads its replies off the screen, which
-// takes Screen Recording.
-type screenReader interface{ readsScreen() }
-
 var (
 	ErrUnknown  = errkind.New(errkind.NotFound, "no such assistant")
 	errTimedOut = errkind.New(errkind.Unavailable, "the assistant didn't respond in time")
@@ -163,7 +159,6 @@ func (s *Service) Start(ctx context.Context, id, device string) (Assistant, erro
 	a, err := s.change(ctx, id, startTimeout, State.Active, driver.start)
 	if err == nil {
 		s.own(id, device)
-		s.askScreen(ctx, id)
 	}
 	return a, err
 }
@@ -338,19 +333,6 @@ func (s *Service) ControlTargets() []string {
 		}
 	}
 	return ids
-}
-
-// askScreen asks macOS for the Screen Recording an assistant reads its
-// replies with, as a session the user started begins: when it's first used,
-// not before, as most never use it.
-func (s *Service) askScreen(ctx context.Context, id string) {
-	d, err := s.find(id)
-	if err != nil || s.Permissions == nil {
-		return
-	}
-	if _, ok := d.(screenReader); ok && !permissions.MayRecordScreen() {
-		s.Permissions.AskOnce(context.WithoutCancel(ctx), permissions.IDScreenRecording)
-	}
 }
 
 // timedOut says a deadline plainly, as it reaches the phone.

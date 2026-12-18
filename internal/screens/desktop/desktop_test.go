@@ -46,8 +46,8 @@ func TestMerge(t *testing.T) {
 		{App: App{Bundle: "com.google.Chrome", Name: "Google Chrome"}},
 	}
 	windows := []rawWindow{
-		{ID: 3, Bundle: "com.example.Notes", App: "Notes", Title: "Ideas", Space: 2},
-		{ID: 1, Bundle: "com.google.Chrome", App: "Google Chrome", Title: "Docs", Space: 1},
+		{ID: 3, Bundle: "com.example.Notes", App: "Notes", Title: "Ideas", Listed: true, Space: 2},
+		{ID: 1, Bundle: "com.google.Chrome", App: "Google Chrome", Title: "Docs", Listed: true, Space: 1},
 		{ID: 2, Bundle: "com.google.Chrome", App: "Google Chrome", Space: 1},
 	}
 	apps := merge(pinned, open, windows)
@@ -64,6 +64,21 @@ func TestMerge(t *testing.T) {
 	}
 	if p := apps[2]; !p.Running || len(p.Windows) != 0 {
 		t.Fatalf("preview %+v", p)
+	}
+}
+
+// Titles read through Accessibility miss windows on other spaces, so an
+// untitled window then is a real one, not a helper.
+func TestMergeKeepsUntitledWindowsWhenTitlesCameFromAccessibility(t *testing.T) {
+	windows := []rawWindow{
+		{ID: 1, Bundle: "com.google.Chrome", App: "Google Chrome", Title: "Docs", Space: 1},
+		{ID: 2, Bundle: "com.google.Chrome", App: "Google Chrome", Space: 2},
+	}
+	apps := merge(nil, nil, windows)
+	for _, a := range apps {
+		if a.Bundle == "com.google.Chrome" && len(a.Windows) != 2 {
+			t.Fatalf("chrome %+v", a)
+		}
 	}
 }
 
