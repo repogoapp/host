@@ -4,6 +4,7 @@ package capture
 
 /*
 #cgo LDFLAGS: -framework CoreAudio -framework AudioToolbox
+#include <stdlib.h>
 #include "audiocap_darwin.h"
 */
 import "C"
@@ -11,20 +12,27 @@ import "C"
 import (
 	"errors"
 	"os"
+	"unsafe"
 )
 
-// RunAudio writes this Mac's sound to out as AAC frames, as the capture
-// children write video, until the process ends. mute silences the Mac's
-// own speakers while it runs. Needs macOS 14.2 and the Mac's permission to
-// record system audio, which macOS asks for the first time. exclude, when
-// above 0, is a process whose sound is left out.
-func RunAudio(out *os.File, mute bool, exclude int) error {
+// RunAudio streams AAC until in closes. Each line replaces the initial
+// JSON list of excluded PIDs, so a phone needn't hear its own mic.
+// Requires macOS 14.2 or later and permission to record system audio,
+// which macOS asks for on first use.
+func RunAudio(in, out *os.File, mute bool, exclude string) error {
+	pids := C.CString(exclude)
+	defer C.free(unsafe.Pointer(pids))
 	m := 0
 	if mute {
 		m = 1
 	}
+	lock, err := lockAudio()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	var why [256]C.char
-	if C.audiocap_run(C.int(out.Fd()), C.int(m), C.int(exclude), &why[0], C.int(len(why))) != 0 {
+	if C.audiocap_run(C.int(lock.Fd()), C.int(in.Fd()), C.int(out.Fd()), C.int(m), pids, &why[0], C.int(len(why))) != 0 {
 		return errors.New(C.GoString(&why[0]))
 	}
 	return nil

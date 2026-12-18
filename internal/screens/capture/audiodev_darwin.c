@@ -93,3 +93,18 @@ int audiodev_inputs(char *out, int outLength) {
   free(devices);
   return used;
 }
+
+// Outputs like HDMI have no volume knob. A returned error also means
+// the audio server answered.
+void audiodev_read_output(void) {
+  AudioObjectID device = kAudioObjectUnknown;
+  UInt32 size = sizeof(device);
+  AudioObjectPropertyAddress a = address(kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal);
+  if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, &size, &device) != noErr ||
+      device == kAudioObjectUnknown) return;
+  a = address(kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyScopeOutput);
+  if (!AudioObjectHasProperty(device, &a)) a.mElement = 1;
+  Float32 volume;
+  size = sizeof(volume);
+  AudioObjectGetPropertyData(device, &a, 0, NULL, &size, &volume);
+}

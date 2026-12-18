@@ -88,3 +88,6 @@ func RestoreDefaultInput() error { return withOwner((*Owner).Restore) }
 // LeaveRepoGoMic takes RepoGo Mic off the default input, for removing the
 // driver.
 func LeaveRepoGoMic() error { return withOwner((*Owner).Leave) }
+
+// ReadAudioOutput probes whether Core Audio still answers.
+func ReadAudioOutput() { C.audiodev_read_output() }

@@ -3,11 +3,14 @@
 #import <CoreAudio/CATapDescription.h>
 #import <CoreAudio/CoreAudio.h>
 #import <Foundation/Foundation.h>
+#import <errno.h>
+#import <fcntl.h>
 #import <os/lock.h>
 #import <unistd.h>
 
 #include "audiodev_darwin.h"
 #include "miccap_darwin.h"
+#include "audiolock_darwin.h"
 
 // A phone's microphone as a Mac input: played into RepoGo Mic's hidden feed
 // when its driver is installed (an input that can be the Mac's default),
@@ -92,6 +95,15 @@ static OSStatus renderFeed(void *ref, AudioUnitRenderActionFlags *flags, const A
   return noErr;
 }
 
+// The transition lock is released during streaming. Keep a separate
+// claim on this public UID so another host's cleanup skips live mics.
+static int claimMic(NSString *uid) {
+  NSString *cache = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+  NSString *file = [NSString stringWithFormat:@"app.repogo.audio.%@.lock", uid.lastPathComponent];
+  return open([cache stringByAppendingPathComponent:file].fileSystemRepresentation,
+              O_CREAT | O_RDWR | O_EXLOCK | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC, 0600);
+}
+
 // Removes every device whose ID starts with prefix: what killed runs left.
 void miccap_remove(const char *prefix) {
   @autoreleasepool {
@@ -108,7 +120,11 @@ void miccap_remove(const char *prefix) {
       AudioObjectPropertyAddress uidAddress = global(kAudioDevicePropertyDeviceUID);
       if (AudioObjectGetPropertyData(devices[i], &uidAddress, 0, NULL, &uidSize, &uid) != noErr || !uid) continue;
       NSString *found = CFBridgingRelease(uid);
-      if ([found hasPrefix:want]) AudioHardwareDestroyAggregateDevice(devices[i]);
+      if (![found hasPrefix:want]) continue;
+      int claim = claimMic(found);
+      if (claim < 0) continue;
+      AudioHardwareDestroyAggregateDevice(devices[i]);
+      close(claim);
     }
   }
 }
@@ -133,6 +149,7 @@ static BOOL readAll(int fd, void *into, size_t length) {
   uint8_t *bytes = into;
   while (length > 0) {
     ssize_t n = read(fd, bytes, length);
+    if (n < 0 && errno == EINTR) continue;
     if (n <= 0) return NO;
     bytes += n;
     length -= (size_t)n;
@@ -140,18 +157,19 @@ static BOOL readAll(int fd, void *into, size_t length) {
   return YES;
 }
 
-// relay tells the host the mic is ready, then queues the PCM it sends until
-// it closes. The ready message carries this process's ID, for the sound's
+// The ready message carries this process's ID, for the sound's
 // tap to leave out, and whether it plays into RepoGo Mic: a host message,
 // its length's top bit set.
-static void relay(int in, int out, BOOL feed) {
-  NSData *ready = [[NSString stringWithFormat:@"{\"mic\":{\"pid\":%d,\"feed\":%s}}", getpid(),
+static void ready(int out, BOOL feed) {
+  NSData *message = [[NSString stringWithFormat:@"{\"mic\":{\"pid\":%d,\"feed\":%s}}", getpid(),
                                               feed ? "true" : "false"] dataUsingEncoding:NSUTF8StringEncoding];
-  uint32_t length = CFSwapInt32HostToBig((uint32_t)ready.length | 0x80000000u);
+  uint32_t length = CFSwapInt32HostToBig((uint32_t)message.length | 0x80000000u);
   write(out, &length, 4);
-  write(out, ready.bytes, ready.length);
+  write(out, message.bytes, message.length);
+}
 
-  // Then PCM from the host, each behind its 4-byte length, until it closes.
+static void relay(int in) {
+  // PCM from the host, each behind its 4-byte length, until it closes.
   NSMutableData *chunk = [NSMutableData data];
   for (;;) {
     uint32_t size = 0;
@@ -199,7 +217,7 @@ static OSStatus play(AudioObjectID device, AudioStreamBasicDescription format, A
 }
 
 // runFeed plays the phone into RepoGo Mic until the host closes in.
-static int runFeed(int in, int out, AudioObjectID feed, char *why, int whyLength) {
+static int runFeed(int lock, int in, int out, AudioObjectID feed, char *why, int whyLength) {
   AudioStreamBasicDescription format = {
     .mSampleRate = kFeedRate, .mFormatID = kAudioFormatLinearPCM,
     .mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagsNativeEndian | kAudioFormatFlagIsPacked,
@@ -211,14 +229,26 @@ static int runFeed(int in, int out, AudioObjectID feed, char *why, int whyLength
     fail(why, whyLength, [NSString stringWithFormat:@"Couldn't play the phone's mic into RepoGo Mic (%d).", (int)status]);
     return 1;
   }
-  relay(in, out, YES);
+  if (@available(macOS 14.2, *)) {
+    if (ownProcess() == kAudioObjectUnknown) {
+      AudioOutputUnitStop(unit);
+      fail(why, whyLength, @"Couldn't find the phone's mic's sound.");
+      return 1;
+    }
+  }
+  ready(out, YES);
+  if (audio_unlock(lock) != 0) {
+    fail(why, whyLength, @"Couldn't release the audio lock.");
+    return 1;
+  }
+  relay(in);
   AudioOutputUnitStop(unit);
   return 0;
 }
 
 // runTap makes the phone's mic a device apps pick by name, uid named name,
 // until the host closes in.
-static int runTap(int in, int out, const char *uid, const char *name, char *why, int whyLength)
+static int runTap(int lock, int in, int out, const char *uid, const char *name, char *why, int whyLength)
     API_AVAILABLE(macos(14.2)) {
   AudioStreamBasicDescription format = {
     .mSampleRate = kRate, .mFormatID = kAudioFormatLinearPCM,
@@ -272,19 +302,35 @@ static int runTap(int in, int out, const char *uid, const char *name, char *why,
     return 1;
   }
 
-  relay(in, out, NO);
+  ready(out, NO);
+  BOOL unlocked = audio_unlock(lock) == 0;
+  if (unlocked) relay(in);
+  BOOL locked = audio_lock(lock) == 0;
+  // Stop playback before releasing the mute on queued phone audio.
+  AudioOutputUnitStop(unit);
   AudioHardwareDestroyAggregateDevice(device);
   AudioHardwareDestroyProcessTap(tapID);
-  AudioOutputUnitStop(unit);
-  return 0;
+  if (!unlocked) fail(why, whyLength, @"Couldn't release the audio lock.");
+  if (!locked) fail(why, whyLength, @"Couldn't lock audio for mic teardown.");
+  return unlocked && locked ? 0 : 1;
 }
 
-int miccap_run(int in, int out, const char *uid, const char *name, const char *feedUID, char *why, int whyLength) {
+int miccap_run(int lock, int in, int out, const char *uid, const char *name, const char *feedUID, char *why, int whyLength) {
+  fcntl(out, F_SETNOSIGPIPE, 1);
   gPending = [NSMutableData data];
   miccap_remove(uid);
-  AudioObjectID feed = audiodev_find(feedUID);
-  if (feed != kAudioObjectUnknown) return runFeed(in, out, feed, why, whyLength);
-  if (@available(macOS 14.2, *)) return runTap(in, out, uid, name, why, whyLength);
+  AudioObjectID feed = *feedUID ? audiodev_find(feedUID) : kAudioObjectUnknown;
+  if (feed != kAudioObjectUnknown) return runFeed(lock, in, out, feed, why, whyLength);
+  if (@available(macOS 14.2, *)) {
+    int claim = claimMic(@(uid));
+    if (claim < 0) {
+      fail(why, whyLength, @"Couldn't claim this phone's microphone on the Mac.");
+      return 1;
+    }
+    int result = runTap(lock, in, out, uid, name, why, whyLength);
+    close(claim);
+    return result;
+  }
   fail(why, whyLength, @"The phone's mic needs macOS 14.2 or later on this Mac, or RepoGo Mic (repogo voice on).");
   return 1;
 }

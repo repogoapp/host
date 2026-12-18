@@ -343,13 +343,11 @@ func (m *Manager) Stream(ctx context.Context, req StreamRequest, phone Phone, se
 	framed := &framer{c: c, pace: pace, meter: meter, send: send}
 	go reportStats(ctx, meter, reply)
 	sound := &soundOut{c: c, framed: framed, reply: reply}
+	sound.control = audioSwitch{run: sound.run, say: sound.say}
 	mic := &micIn{c: c, phone: phone, reply: reply}
-	// The sound leaves out the mic's own playing, so the phone doesn't hear itself.
-	sound.exclude = mic.process
-	mic.changed = func() { sound.restart(ctx) }
-	// The sound first: the mic stopping restarts a sound still running.
-	defer mic.stop()
-	defer sound.stop()
+	mic.control = audioSwitch{run: mic.run, say: mic.say}
+	defer sound.control.stop()
+	defer mic.control.stop()
 	var edges *edgeWatch
 	if c.d.Kind == KindDisplay {
 		edges = &edgeWatch{ctx: ctx, reply: reply, read: macScrollEdge()}
@@ -370,10 +368,10 @@ func (m *Manager) Stream(ctx context.Context, req StreamRequest, phone Phone, se
 			edges.saw(in)
 			switch {
 			case in.Sound != nil:
-				sound.set(ctx, in.Sound.On)
+				sound.control.set(ctx, in.Sound.On)
 				continue
 			case in.Mic != nil:
-				mic.set(ctx, in.Mic.On)
+				mic.control.set(ctx, in.Mic.On)
 				continue
 			case in.MicAudio != nil:
 				mic.write(in.MicAudio.PCM)

@@ -17,4 +17,6 @@ int audiodev_set_default_input(const char *uid);
 // bytes written.
 int audiodev_inputs(char *out, int outLength);
 
+void audiodev_read_output(void);
+
 #endif

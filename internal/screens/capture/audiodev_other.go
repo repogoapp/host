@@ -9,3 +9,4 @@ func StartRepoGoMic() error      { return nil }
 func StopRepoGoMic() error       { return nil }
 func RestoreDefaultInput() error { return nil }
 func LeaveRepoGoMic() error      { return nil }
+func ReadAudioOutput()           {}

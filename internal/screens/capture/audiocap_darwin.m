@@ -4,17 +4,23 @@
 #import <CoreAudio/CoreAudio.h>
 #import <Foundation/Foundation.h>
 #import <os/lock.h>
+#import <errno.h>
+#import <fcntl.h>
+#import <signal.h>
+#import <poll.h>
 #import <time.h>
 #import <unistd.h>
 
 #include "audiocap_darwin.h"
+#include "audiolock_darwin.h"
+#ifdef REPOGO_AUDIO_STRESS
+#include "audiostress_darwin.h"
+#endif
 
 // The Mac's sound for a live view. A process tap (macOS 14.2+) takes
 // everything the Mac plays; it can't run an IOProc itself, so it sits in a
 // private aggregate device clocked by the default output, which is read
 // instead. The IO thread only copies PCM; a loop on this thread encodes it.
-// The tap and the aggregate are private to this process, so they, and the
-// mute, go when it exits however it ends.
 
 enum { kOutputRate = 48000, kChannels = 2, kBitRate = 96000 };
 
@@ -32,7 +38,11 @@ static void writeAll(NSData *data) {
   NSUInteger left = data.length;
   while (left > 0) {
     ssize_t n = write(gFD, bytes, left);
-    if (n <= 0) _exit(0);  // the host closed its end: the view is over
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) {
+      gFD = -1;
+      return;
+    }
     bytes += n;
     left -= (NSUInteger)n;
   }
@@ -90,38 +100,54 @@ static OSStatus feed(AudioConverterRef converter, UInt32 *packets, AudioBufferLi
   return noErr;
 }
 
-int audiocap_run(int fd, int mute, int excludePID, char *why, int whyLength) {
-  gFD = fd;
-  gPending = [NSMutableData data];
-  if (@available(macOS 14.2, *)) {
-  } else {
-    fail(why, whyLength, @"Sound needs macOS 14.2 or later on this Mac.");
-    return 1;
-  }
-
-  // The tap: everything the Mac plays, but the iPhone mic's own playing.
-  NSMutableArray<NSNumber *> *excluded = [NSMutableArray array];
-  if (excludePID > 0) {
-    pid_t pid = excludePID;
+static NSArray<NSNumber *> *processes(const char *pids) {
+  NSData *data = [NSData dataWithBytes:pids length:strlen(pids)];
+  NSArray *list = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+  if (![list isKindOfClass:NSArray.class]) return nil;
+  NSMutableArray *objects = [NSMutableArray array];
+  AudioObjectPropertyAddress translate = global(kAudioHardwarePropertyTranslatePIDToProcessObject);
+  for (NSNumber *number in list) {
+    if (![number isKindOfClass:NSNumber.class]) return nil;
+    pid_t pid = number.intValue;
+    if (pid <= 0) return nil;
     AudioObjectID process = kAudioObjectUnknown;
-    UInt32 processSize = sizeof(process);
-    AudioObjectPropertyAddress translate = global(kAudioHardwarePropertyTranslatePIDToProcessObject);
-    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &translate, sizeof(pid), &pid, &processSize, &process) ==
-            noErr && process != kAudioObjectUnknown) {
-      [excluded addObject:@(process)];
+    UInt32 size = sizeof(process);
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &translate, sizeof(pid), &pid, &size, &process) != noErr ||
+        process == kAudioObjectUnknown) {
+      // The mic can exit after the host snapshots the live helpers.
+      if (kill(pid, 0) != 0 && errno == ESRCH) continue;
+      return nil;
     }
+    [objects addObject:@(process)];
   }
-  CATapDescription *tap = [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:excluded];
-  tap.UUID = [NSUUID UUID];
-  tap.privateTap = YES;
-  tap.muteBehavior = mute ? CATapMutedWhenTapped : CATapUnmuted;
-  AudioObjectID tapID = kAudioObjectUnknown;
-  OSStatus status = AudioHardwareCreateProcessTap(tap, &tapID);
-  if (status != noErr) {
-    fail(why, whyLength, [NSString stringWithFormat:@"Couldn't tap the Mac's sound (%d).", (int)status]);
-    return 1;
-  }
+  return objects;
+}
 
+// The encoder thread owns the description. Its ack lets the host hold
+// back a new mic's PCM until it won't be heard on the return path.
+static BOOL control(int lock, FILE *input, AudioObjectID tapID, CATapDescription *tap) API_AVAILABLE(macos(14.2)) {
+  struct pollfd fd = {.fd = fileno(input), .events = POLLIN};
+  int ready = poll(&fd, 1, 20);
+  if (ready <= 0) return ready == 0 || errno == EINTR;
+  char *line = NULL;
+  size_t size = 0;
+  ssize_t n = getline(&line, &size, input);
+  NSArray *excluded = n > 0 ? processes(line) : nil;
+  free(line);
+  if (n <= 0) return NO;
+  BOOL updated = NO;
+  if (excluded && audio_lock(lock) == 0) {
+    tap.processes = excluded;
+    AudioObjectPropertyAddress address = global(kAudioTapPropertyDescription);
+    updated = AudioObjectSetPropertyData(tapID, &address, 0, NULL, sizeof(tap), &tap) == noErr;
+    if (audio_unlock(lock) != 0) return NO;
+  }
+  tellHost(@{@"updated": @(updated)});
+  return YES;
+}
+
+static BOOL createAggregate(CATapDescription *tap, AudioObjectID *aggregateID, char *why, int whyLength)
+    API_AVAILABLE(macos(14.2)) {
   // A private aggregate around it, clocked by the default output.
   AudioObjectID output = kAudioObjectUnknown;
   UInt32 size = sizeof(output);
@@ -132,7 +158,7 @@ int audiocap_run(int fd, int mute, int excludePID, char *why, int whyLength) {
   address = global(kAudioDevicePropertyDeviceUID);
   if (AudioObjectGetPropertyData(output, &address, 0, NULL, &size, &outputUID) != noErr || !outputUID) {
     fail(why, whyLength, @"This Mac has no sound output to follow.");
-    return 1;
+    return NO;
   }
   NSString *outputUIDString = CFBridgingRelease(outputUID);
   NSDictionary *aggregate = @{
@@ -148,17 +174,19 @@ int audiocap_run(int fd, int mute, int excludePID, char *why, int whyLength) {
       @kAudioSubTapUIDKey: tap.UUID.UUIDString,
     }],
   };
-  AudioObjectID aggregateID = kAudioObjectUnknown;
-  status = AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)aggregate, &aggregateID);
+  OSStatus status = AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)aggregate, aggregateID);
   if (status != noErr) {
     fail(why, whyLength, [NSString stringWithFormat:@"Couldn't read the Mac's sound (%d).", (int)status]);
-    return 1;
+    return NO;
   }
+  return YES;
+}
 
+static AudioConverterRef createEncoder(AudioObjectID tapID, AudioObjectID aggregateID, char *why, int whyLength) {
   // The tap's format, at the rate samples really arrive: the tap can say
   // 48 kHz while the clock device runs at 44.1 (a MacBook's speakers).
-  size = sizeof(gInFormat);
-  address = global(kAudioTapPropertyFormat);
+  UInt32 size = sizeof(gInFormat);
+  AudioObjectPropertyAddress address = global(kAudioTapPropertyFormat);
   AudioObjectGetPropertyData(tapID, &address, 0, NULL, &size, &gInFormat);
   Float64 rate = 0;
   size = sizeof(rate);
@@ -172,44 +200,38 @@ int audiocap_run(int fd, int mute, int excludePID, char *why, int whyLength) {
     .mFramesPerPacket = 1024, .mChannelsPerFrame = kChannels,
   };
   AudioConverterRef converter = NULL;
-  status = AudioConverterNew(&gInFormat, &aac, &converter);
+  OSStatus status = AudioConverterNew(&gInFormat, &aac, &converter);
   if (status != noErr) {
     fail(why, whyLength, [NSString stringWithFormat:@"Couldn't encode the Mac's sound (%d).", (int)status]);
-    return 1;
+    return NULL;
   }
   UInt32 bitRate = kBitRate;
   AudioConverterSetProperty(converter, kAudioConverterEncodeBitRate, sizeof(bitRate), &bitRate);
+  return converter;
+}
+
+static void encode(int lock, FILE *input, AudioObjectID tapID, CATapDescription *tap, AudioConverterRef converter)
+    API_AVAILABLE(macos(14.2)) {
   UInt32 maxPacket = 0;
-  size = sizeof(maxPacket);
+  UInt32 size = sizeof(maxPacket);
   AudioConverterGetProperty(converter, kAudioConverterPropertyMaximumOutputPacketSize, &size, &maxPacket);
   if (maxPacket < 1536) maxPacket = 1536;
-
-  AudioDeviceIOProcID ioProc = NULL;
-  status = AudioDeviceCreateIOProcIDWithBlock(&ioProc, aggregateID, NULL,
-      ^(const AudioTimeStamp *now, const AudioBufferList *input, const AudioTimeStamp *inputTime,
-        AudioBufferList *output, const AudioTimeStamp *outputTime) {
-        if (input->mNumberBuffers == 0 || !input->mBuffers[0].mData) return;
-        os_unfair_lock_lock(&gLock);
-        [gPending appendBytes:input->mBuffers[0].mData length:input->mBuffers[0].mDataByteSize];
-        os_unfair_lock_unlock(&gLock);
-      });
-  if (status != noErr || AudioDeviceStart(aggregateID, ioProc) != noErr) {
-    fail(why, whyLength, @"Couldn't start reading the Mac's sound.");
-    return 1;
-  }
-  tellHost(@{@"audio": @{@"sample_rate": @(kOutputRate), @"channels": @(kChannels)}});
 
   // Encodes what arrived every 20 ms. Each unit is stamped with when its
   // first sample was captured: now, less what is still buffered.
   NSMutableData *packet = [NSMutableData dataWithLength:maxPacket];
-  for (;;) {
-    usleep(20000);
+  while (gFD >= 0) @autoreleasepool {
+    if (!control(lock, input, tapID, tap)) break;
     NSData *taken;
     os_unfair_lock_lock(&gLock);
     taken = gPending.length > 0 ? [gPending copy] : nil;
     [gPending setLength:0];
     os_unfair_lock_unlock(&gLock);
     if (!taken) continue;
+#ifdef REPOGO_AUDIO_STRESS
+    if (audiocap_wait_for_signal && !hasSignal(taken, gInFormat)) continue;
+    audiocap_wait_for_signal = 0;
+#endif
     Feed f = {taken, 0};
     for (;;) {
       UInt32 packets = 1;
@@ -223,4 +245,78 @@ int audiocap_run(int fd, int mute, int excludePID, char *why, int whyLength) {
       if (packets == 0 || (s != noErr && s != 1)) break;
     }
   }
+}
+
+int audiocap_run(int lock, int in, int out, int mute, const char *pids, char *why, int whyLength) {
+  // A host exit must take the teardown path even mid-frame.
+  fcntl(out, F_SETNOSIGPIPE, 1);
+  gFD = out;
+  gPending = [NSMutableData data];
+  if (@available(macOS 14.2, *)) {
+  } else {
+    fail(why, whyLength, @"Sound needs macOS 14.2 or later on this Mac.");
+    return 1;
+  }
+  FILE *input = fdopen(in, "r");
+  NSArray *excluded = processes(pids);
+  if (!input || !excluded) {
+    fail(why, whyLength, @"Couldn't set up the Mac's sound exclusions.");
+    return 1;
+  }
+  setvbuf(input, NULL, _IONBF, 0);
+  CATapDescription *tap = [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:excluded];
+  tap.UUID = [NSUUID UUID];
+  tap.privateTap = YES;
+  tap.muteBehavior = mute ? CATapMutedWhenTapped : CATapUnmuted;
+  AudioObjectID tapID = kAudioObjectUnknown;
+  OSStatus status = AudioHardwareCreateProcessTap(tap, &tapID);
+  if (status != noErr) {
+    fail(why, whyLength, [NSString stringWithFormat:@"Couldn't tap the Mac's sound (%d).", (int)status]);
+    return 1;
+  }
+
+  AudioObjectID aggregateID = kAudioObjectUnknown;
+  AudioDeviceIOProcID ioProc = NULL;
+  AudioConverterRef converter = NULL;
+  int result = 0;
+  @try {
+    if (!createAggregate(tap, &aggregateID, why, whyLength)) return 1;
+    converter = createEncoder(tapID, aggregateID, why, whyLength);
+    if (!converter) return 1;
+
+    status = AudioDeviceCreateIOProcIDWithBlock(&ioProc, aggregateID, NULL,
+        ^(const AudioTimeStamp *now, const AudioBufferList *input, const AudioTimeStamp *inputTime,
+          AudioBufferList *output, const AudioTimeStamp *outputTime) {
+          if (input->mNumberBuffers == 0 || !input->mBuffers[0].mData) return;
+          os_unfair_lock_lock(&gLock);
+          [gPending appendBytes:input->mBuffers[0].mData length:input->mBuffers[0].mDataByteSize];
+          os_unfair_lock_unlock(&gLock);
+        });
+    if (status != noErr || AudioDeviceStart(aggregateID, ioProc) != noErr) {
+      fail(why, whyLength, @"Couldn't start reading the Mac's sound.");
+      return 1;
+    }
+    tellHost(@{@"audio": @{@"sample_rate": @(kOutputRate), @"channels": @(kChannels)}});
+
+    if (audio_unlock(lock) != 0) {
+      fail(why, whyLength, @"Couldn't release the audio lock.");
+      return 1;
+    }
+    encode(lock, input, tapID, tap, converter);
+  } @finally {
+    // Setup failures still hold this same lock.
+    if (audio_lock(lock) != 0) {
+      fail(why, whyLength, @"Couldn't lock audio for teardown.");
+      result = 1;
+    }
+    if (ioProc) {
+      AudioDeviceStop(aggregateID, ioProc);
+      AudioDeviceDestroyIOProcID(aggregateID, ioProc);
+    }
+    if (converter) AudioConverterDispose(converter);
+    if (aggregateID) AudioHardwareDestroyAggregateDevice(aggregateID);
+    AudioHardwareDestroyProcessTap(tapID);
+    fclose(input);
+  }
+  return result;
 }

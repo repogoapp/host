@@ -61,7 +61,6 @@ import (
 	screensrpc "github.com/repogoapp/host/internal/rpc/screens"
 	"github.com/repogoapp/host/internal/schedule"
 	"github.com/repogoapp/host/internal/screens"
-	"github.com/repogoapp/host/internal/screens/capture"
 	"github.com/repogoapp/host/internal/session"
 	"github.com/repogoapp/host/internal/shipping"
 	"github.com/repogoapp/host/internal/stepactivity"
@@ -454,14 +453,8 @@ func (h *Host) openDevices() error {
 	// A voice assistant a device started ends once it stops showing the Mac.
 	s.Screens.OnDisplayStreams(s.Assistants.DeviceShows)
 	s.Assistants.WatchDevices(s.Screens.ShowsDisplay)
-	// A mic child killed with its host leaves its device, and RepoGo Mic as
-	// the default input; nothing else removes them.
-	go func() {
-		capture.RemoveMicDevices()
-		if err := capture.RestoreDefaultInput(); err != nil {
-			h.log.Warn("the default input couldn't be put back", "err", err)
-		}
-	}()
+	s.Screens.RestoreAudio()
+	h.onClose(s.Screens.Close)
 	s.Tunnels = h.tunnels
 	discovery := h.cfg.Discovery(string(h.devices.Identity().ID))
 	discovery.AuthorizedPath = h.state(remotehost.AuthorizedFile)

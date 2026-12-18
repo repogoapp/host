@@ -42,7 +42,8 @@ func thisDisplay(ctx context.Context) (Screen, bool) {
 }
 
 // readyDisplay has nothing to get ready here: Screen Sharing shows what
-// the Mac shows, its lock screen included.
+// the Mac shows, its lock screen included, and turns a display on itself
+// for a session when the lid is closed.
 func readyDisplay(context.Context) error { return nil }
 
 // displayScreenshot is the main display as macOS's screencapture sees it,

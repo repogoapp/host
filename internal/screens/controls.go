@@ -33,6 +33,7 @@ type Events interface {
 type Manager struct {
 	events Events
 	log    *slog.Logger
+	audio  *audioSource
 
 	mu          sync.Mutex
 	controllers map[string]*controller
@@ -46,7 +47,7 @@ type Manager struct {
 }
 
 func NewManager(events Events, log *slog.Logger) *Manager {
-	return &Manager{events: events, log: log, controllers: map[string]*controller{}, displays: map[string]int{}}
+	return &Manager{audio: newAudioSource(), events: events, log: log, controllers: map[string]*controller{}, displays: map[string]int{}}
 }
 
 // OnDisplayStreams tells fn when a device opens this Mac's screen with
