@@ -8,6 +8,7 @@ package vnc
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/md5"
@@ -29,11 +30,22 @@ type Client struct {
 	writeM sync.Mutex
 
 	// Screen is the screen's pixels, BGRA, Width*4 bytes a row; only Run's
-	// frame callback may read it.
+	// frame callback may read it, and Snapshot elsewhere.
 	Screen        []byte
 	Width, Height int
 	// size guards Width and Height for Size, which input reads elsewhere.
 	size sync.Mutex
+	// pixels guards Run's writes to Screen and its size against Snapshot's
+	// copy; the frame callback reads on Run's goroutine and needs no lock.
+	pixels sync.Mutex
+}
+
+// Snapshot is a copy of the screen's pixels with its size, BGRA, for a
+// still taken while Run keeps the screen current.
+func (c *Client) Snapshot() (pixels []byte, w, h int) {
+	c.pixels.Lock()
+	defer c.pixels.Unlock()
+	return bytes.Clone(c.Screen), c.Width, c.Height
 }
 
 // Size is the screen's size in pixels now.
@@ -345,7 +357,10 @@ func (c *Client) update() error {
 			}
 			for row := range h {
 				start := ((y+row)*c.Width + x) * 4
-				if _, err := io.ReadFull(c.r, c.Screen[start:start+w*4]); err != nil {
+				c.pixels.Lock()
+				_, err := io.ReadFull(c.r, c.Screen[start:start+w*4])
+				c.pixels.Unlock()
+				if err != nil {
 					return err
 				}
 			}
@@ -370,6 +385,8 @@ func (c *Client) copyRect(sx, sy, x, y, w, h int) {
 		from := ((sy+row)*c.Width + sx) * 4
 		copy(block[row*w*4:(row+1)*w*4], c.Screen[from:from+w*4])
 	}
+	c.pixels.Lock()
+	defer c.pixels.Unlock()
 	for row := range h {
 		to := ((y+row)*c.Width + x) * 4
 		copy(c.Screen[to:to+w*4], block[row*w*4:(row+1)*w*4])
@@ -377,6 +394,10 @@ func (c *Client) copyRect(sx, sy, x, y, w, h int) {
 }
 
 func (c *Client) resize(w, h int) {
+	// One lock over both, so a Snapshot never pairs a size with the other
+	// size's pixels.
+	c.pixels.Lock()
+	defer c.pixels.Unlock()
 	c.size.Lock()
 	c.Width, c.Height = w, h
 	c.size.Unlock()

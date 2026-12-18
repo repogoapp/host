@@ -3,10 +3,13 @@ package screens
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"image"
 	"image/jpeg"
 	_ "image/png" // Android's screencap writes PNG
 	"net/url"
+	"runtime"
+	"strconv"
 
 	"github.com/repogoapp/host/internal/errkind"
 	"github.com/repogoapp/host/internal/screens/capture"
@@ -167,14 +170,10 @@ const maxScreenshot = 5 << 20
 // Screenshot is the screen as a JPEG, halved until its longer side is under
 // twice maxSize when that's set (0 keeps it whole). A Mac's own display isn't
 // offered it as a control, but answers it for what asks, such as the phone's
-// Remote Desktop Live Activity.
+// Remote Desktop Live Activity, from the session a live view holds.
 func (m *Manager) Screenshot(ctx context.Context, id string, maxSize int) ([]byte, error) {
 	if id == DisplayID {
-		shot, err := displayScreenshot(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return fitJPEG(shot, maxSize)
+		return m.displayScreenshot(ctx, maxSize)
 	}
 	c, err := m.act(ctx, id, ControlScreenshot)
 	if err != nil {
@@ -190,6 +189,44 @@ func (m *Manager) Screenshot(ctx context.Context, id string, maxSize int) ([]byt
 		return nil, err
 	}
 	return fitJPEG(shot, maxSize)
+}
+
+// displayScreenshot is a Mac's display from its live view's framebuffer:
+// Screen Sharing already sees the screen for the stream, so the still needs
+// no Screen Recording. With no live view there is nothing to take it from.
+func (m *Manager) displayScreenshot(ctx context.Context, maxSize int) ([]byte, error) {
+	if runtime.GOOS != "darwin" {
+		return nil, ErrUnsupported
+	}
+	m.mu.Lock()
+	c := m.controllers[DisplayID]
+	m.mu.Unlock()
+	if c == nil {
+		return nil, errNoDisplaySession
+	}
+	c.mu.Lock()
+	var view *liveView
+	if n := len(c.views); n > 0 {
+		view = c.views[n-1]
+	}
+	c.mu.Unlock()
+	if view == nil {
+		return nil, errNoDisplaySession
+	}
+	data, err := c.commandVia(ctx, view.forward, capture.Input{
+		Action: capture.ActionScreenshot, Value: strconv.Itoa(max(maxSize, 0)),
+	})
+	if err != nil {
+		return nil, err
+	}
+	var shot []byte
+	if err := json.Unmarshal(data, &shot); err != nil {
+		return nil, err
+	}
+	if maxSize > 0 {
+		return shot, nil
+	}
+	return asJPEG(shot, maxScreenshot)
 }
 
 // fitJPEG is shot as a JPEG: whole and under maxScreenshot with no maxSize,

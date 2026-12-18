@@ -409,4 +409,7 @@ var (
 	ErrNotRunning   = newError(errkind.Unavailable, ErrorNotRunning, "The screen isn't running.")
 	ErrNotStreaming = newError(errkind.Unavailable, ErrorNotStreaming, "Open the screen's live view first.")
 	ErrUnsupported  = newError(errkind.Invalid, ErrorUnsupported, "This screen can't do that.")
+	// errNoDisplaySession is a Mac's screenshot with no live view to take it
+	// from. Unsupported, a code shipped phones read as "no still here".
+	errNoDisplaySession = newError(errkind.Unavailable, ErrorUnsupported, "Open Remote Desktop to see this Mac.")
 )

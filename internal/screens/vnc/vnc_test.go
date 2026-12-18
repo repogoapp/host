@@ -125,3 +125,14 @@ func TestASessionFinishesCleanly(t *testing.T) {
 		t.Fatal("run never returned")
 	}
 }
+
+func TestSnapshotIsACopy(t *testing.T) {
+	c := &Client{}
+	c.resize(2, 1)
+	copy(c.Screen, []byte{1, 2, 3, 255, 4, 5, 6, 255})
+	pixels, w, h := c.Snapshot()
+	c.Screen[0] = 9
+	if w != 2 || h != 1 || pixels[0] != 1 || len(pixels) != 8 {
+		t.Fatalf("snapshot %v %dx%d", pixels, w, h)
+	}
+}

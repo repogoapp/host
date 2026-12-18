@@ -16,6 +16,7 @@ import (
 	"math"
 	"os"
 	"os/user"
+	"strconv"
 	"time"
 	"unsafe"
 
@@ -117,6 +118,18 @@ func (s *screenInput) play(c *vnc.Client, in Input) {
 		}, c.Key)
 		data, _ := json.Marshal(sent)
 		answer(in.ID, err, data)
+	case in.Action == ActionScreenshot:
+		// Encoding takes a moment: off this loop, so input doesn't wait.
+		go func(id int, size string) {
+			maxSize, _ := strconv.Atoi(size)
+			pixels, w, h := c.Snapshot()
+			shot, err := StillJPEG(pixels, w, h, maxSize)
+			var data []byte
+			if err == nil {
+				data, err = json.Marshal(shot)
+			}
+			answer(id, err, data)
+		}(in.ID, in.Value)
 	case in.Action == ActionText:
 		for _, r := range in.Value {
 			keysym := Keysym(r)

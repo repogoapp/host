@@ -102,6 +102,7 @@ const (
 	ActionKeyframe       = "keyframe"        // the next frame a keyframe, sent even if the screen is still
 	ActionTurn           = "turn"            // Value: quarter turns clockwise, 0 to 3, that show the framebuffer upright
 	ActionElements       = "elements"        // what's on the screen by label, answered as the done message's data
+	ActionScreenshot     = "screenshot"      // a Mac's screen as a JPEG, halved to Value's longest side (0 keeps it whole), answered as the done message's data
 )
 
 // Typeable reports whether a US keyboard has a key for r: the rest is

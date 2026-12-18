@@ -2,10 +2,8 @@ package screens
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"os/user"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -41,21 +39,6 @@ func thisDisplay(ctx context.Context) (Screen, bool) {
 // the Mac shows, its lock screen included, and turns a display on itself
 // for a session when the lid is closed.
 func readyDisplay(context.Context) error { return nil }
-
-// displayScreenshot is the main display as macOS's screencapture sees it,
-// the host holding Screen Recording.
-func displayScreenshot(ctx context.Context) ([]byte, error) {
-	dir, err := os.MkdirTemp("", "repogo-shot")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(dir)
-	file := filepath.Join(dir, "display.jpg")
-	if _, err := run(ctx, "screencapture", "-x", "-m", "-t", "jpg", file); err != nil {
-		return nil, err
-	}
-	return os.ReadFile(file)
-}
 
 // sharingOn is whether Screen Sharing is on: its launchd service is loaded
 // while the setting is on, and launchd starts it on demand. Asked of launchd
