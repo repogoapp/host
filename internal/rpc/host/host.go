@@ -11,6 +11,7 @@ import (
 	"github.com/repogoapp/host/internal/hostinfo"
 	"github.com/repogoapp/host/internal/hostsetup"
 	"github.com/repogoapp/host/internal/hostupdate"
+	"github.com/repogoapp/host/internal/permissions"
 	"github.com/repogoapp/host/internal/rpc"
 )
 
@@ -23,6 +24,17 @@ type Deps struct {
 
 	// TLSRotate replaces the TLS key phones pin; nil when there is none.
 	TLSRotate func() (device.SignedPin, error)
+
+	// Permissions is the macOS permissions the host needs.
+	Permissions *permissions.Service
+}
+
+type PermissionsResult struct {
+	Permissions []permissions.Permission `json:"permissions" wire:"array"`
+}
+
+type PermissionsAskParams struct {
+	ID permissions.ID `json:"id"`
 }
 
 // SetupParams' refresh re-reads every agent's catalog first, for a picker's
@@ -56,6 +68,20 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "host.update", d.update, rpc.Detached)
 	// Local: only someone at the machine replaces its key (repogo tls rotate).
 	rpc.Add(r, "host.tls_rotate", d.tlsRotate, rpc.Local)
+	// Local: repogo permissions, run by someone at the Mac, which macOS asks
+	// on behalf of the host itself rather than the terminal.
+	rpc.Add(r, "host.permissions", d.permissions, rpc.Local)
+	rpc.Add(r, "host.permissions_ask", d.permissionsAsk, rpc.Local)
+}
+
+func (d Deps) permissions(ctx context.Context, _ rpc.Caller, _ rpc.None) (PermissionsResult, error) {
+	return PermissionsResult{Permissions: d.Permissions.List(ctx)}, nil
+}
+
+// permissionsAsk asks macOS for one and opens its page in System Settings:
+// someone at the Mac asked.
+func (d Deps) permissionsAsk(ctx context.Context, _ rpc.Caller, p PermissionsAskParams) (rpc.Ack, error) {
+	return rpc.OK, d.Permissions.Ask(ctx, p.ID, true)
 }
 
 func ping(context.Context, rpc.Caller, rpc.None) (rpc.Ack, error) { return rpc.OK, nil }

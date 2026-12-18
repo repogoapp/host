@@ -12,6 +12,7 @@ import (
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/errkind"
+	"github.com/repogoapp/host/internal/permissions"
 	"github.com/repogoapp/host/internal/syscmd"
 )
 
@@ -38,6 +39,10 @@ const (
 	itemStop         = "Stop Skydive"
 )
 
+// skydiveApps is what driving Skydive takes control of: Skydive, and
+// ChatGPT, which opens it.
+var skydiveApps = []string{skydiveBundleID, chatGPTBundleID}
+
 var (
 	errNoChatGPT     = errkind.New(errkind.Unavailable, "ChatGPT isn't installed on the Mac; Skydive opens from it")
 	errNoOpenSkydive = errkind.New(errkind.Unavailable, "ChatGPT shows no Open Skydive button; open Skydive from ChatGPT on the Mac")
@@ -54,6 +59,11 @@ func (skydive) status(context.Context) (State, error) {
 	} else if err != nil {
 		return "", err
 	}
+	// Before the running check, so a phone hears it before a start brings
+	// ChatGPT to the front only to fail.
+	if !permissions.MayControl(skydiveApps, false) {
+		return "", errNotTrusted()
+	}
 	pid, err := skydivePID()
 	if err != nil || pid == 0 {
 		return NotRunning, err
@@ -68,6 +78,23 @@ func (skydive) status(context.Context) (State, error) {
 	}
 	return st, err
 }
+
+// needsAccess is whether Skydive is installed and the host may not control
+// it and ChatGPT.
+func (d skydive) needsAccess() bool {
+	return d.controls() != nil && !permissions.MayControl(skydiveApps, false)
+}
+
+// controls is Skydive and ChatGPT once Skydive is installed, else none.
+func (skydive) controls() []string {
+	if _, err := os.Stat(skydiveApp()); err != nil {
+		return nil
+	}
+	return skydiveApps
+}
+
+// readsScreen: Skydive's replies are read off a capture of its overlay.
+func (skydive) readsScreen() {}
 
 // start starts a voice session, launching Skydive through ChatGPT first
 // when it isn't running.
@@ -195,6 +222,11 @@ type answers struct {
 
 // latest is the last read's text, starting a new read when it's due.
 func (a *answers) latest(pid int) string {
+	// The overlay is read off a capture: without Screen Recording each try
+	// would only raise macOS's dialog again, so the reply place says how.
+	if !permissions.MayRecordScreen() {
+		return permissions.ScreenRecording("show Skydive's replies on your phone")
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.reading && time.Since(a.at) >= answerEvery {

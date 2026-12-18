@@ -144,6 +144,10 @@ static int isLocked(void) {
 }
 
 static int isTrusted(void) { return AXIsProcessTrusted(); }
+// canPost is whether the host may post events. macOS checks it apart from
+// Accessibility, though an Accessibility grant has carried it so far: either
+// counts until that's known not to hold.
+static int canPost(void) { return CGPreflightPostEventAccess() || AXIsProcessTrusted(); }
 
 // ── Spaces and windows ──
 
@@ -576,6 +580,7 @@ import (
 
 func locked() bool  { return C.isLocked() != 0 }
 func trusted() bool { return C.isTrusted() != 0 }
+func canPost() bool { return C.canPost() != 0 }
 
 func scrollEdge() (int, [4]float64, bool) {
 	page := C.CGRect{size: C.CGSize{width: -1}}

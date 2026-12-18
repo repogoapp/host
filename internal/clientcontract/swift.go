@@ -80,6 +80,7 @@ var methodExports = map[string]bool{
 	"screens.location": true, "screens.push": true, "screens.shake": true, "screens.memory_warning": true,
 	"screens.screenshot": true, "screens.recording.start": true, "screens.recording.stop": true,
 
+	"screens.desktop.unlock":       true,
 	"screens.desktop.switch_space": true, "screens.desktop.open_app": true, "screens.desktop.quit_app": true,
 	"screens.desktop.focus_window": true, "screens.desktop.press_window_button": true, "screens.desktop.tile_window": true,
 	"screens.desktop.launchpad": true, "screens.desktop.icons": true,
@@ -624,6 +625,8 @@ var typeFamilies = map[string]string{
 
 	"github.com/repogoapp/host/internal/rpc/assistants": "assistants",
 	"github.com/repogoapp/host/internal/assistants":     "assistants",
+
+	"github.com/repogoapp/host/internal/permissions": "host",
 }
 
 func (g *swiftGen) assignNames() {

@@ -16,8 +16,10 @@ import (
 	"math"
 	"os"
 	"os/user"
+	"time"
 	"unsafe"
 
+	"github.com/repogoapp/host/internal/screens/desktop"
 	"github.com/repogoapp/host/internal/screens/vnc"
 )
 
@@ -109,6 +111,12 @@ func (s *screenInput) play(c *vnc.Client, in Input) {
 		C.simcap_keyframe()
 	case in.Credit > 0 || in.Bitrate > 0:
 		pace(in)
+	case in.Action == ActionUnlock:
+		sent, err := submitLogin(in.Value, func() bool {
+			return desktop.LoginReady() && time.Now().UnixMilli() < in.UnlockUntilMS
+		}, c.Key)
+		data, _ := json.Marshal(sent)
+		answer(in.ID, err, data)
 	case in.Action == ActionText:
 		for _, r := range in.Value {
 			keysym := Keysym(r)

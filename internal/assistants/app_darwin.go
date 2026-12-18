@@ -12,6 +12,8 @@ package assistants
 #import <Foundation/Foundation.h>
 #import <ApplicationServices/ApplicationServices.h>
 
+// axTrusted is false only when the host may control no app at all; on
+// macOS 27.3 and later it's true when the user allowed it some apps.
 static int axTrusted(void) { return AXIsProcessTrusted(); }
 
 // appPID is this user's process with that exact name, 0 when there's none,
@@ -35,14 +37,15 @@ static int appPID(const char *want) {
 }
 
 // menuItems is the items of the app's menu bar menu with that title, or
-// NULL. The caller releases it.
-static CFArrayRef menuItems(pid_t pid, NSString *menuTitle) {
+// NULL, with the error reading the menu bar in axerr. The caller releases it.
+static CFArrayRef menuItems(pid_t pid, NSString *menuTitle, int *axerr) {
 	AXUIElementRef app = AXUIElementCreateApplication(pid);
 	// A hung app would otherwise block each call for AX's 6 s default.
 	AXUIElementSetMessagingTimeout(app, 1.0);
 	CFTypeRef bar = NULL, menus = NULL;
 	CFArrayRef found = NULL;
-	if (AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute, &bar) == kAXErrorSuccess && bar &&
+	*axerr = AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute, &bar);
+	if (*axerr == kAXErrorSuccess && bar &&
 	    AXUIElementCopyAttributeValue(bar, kAXChildrenAttribute, &menus) == kAXErrorSuccess && menus) {
 		for (id item in (__bridge NSArray *)menus) {
 			CFTypeRef title = NULL;
@@ -92,7 +95,7 @@ static void collectIn(AXUIElementRef el, NSString *description, NSMutableArray *
 
 // findValues is collectIn over the app's windows with that title, the
 // values joined by newlines into out, which holds max bytes.
-static int findValues(pid_t pid, const char *windowTitle, const char *description, char *out, int max) {
+static int findValues(pid_t pid, const char *windowTitle, const char *description, char *out, int max, int *axerr) {
 	@autoreleasepool {
 	AXUIElementRef app = AXUIElementCreateApplication(pid);
 	AXUIElementSetMessagingTimeout(app, 1.0);
@@ -100,7 +103,8 @@ static int findValues(pid_t pid, const char *windowTitle, const char *descriptio
 	NSString *wanted = [NSString stringWithUTF8String:description];
 	CFTypeRef windows = NULL;
 	NSMutableArray *values = [NSMutableArray array];
-	if (AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &windows) == kAXErrorSuccess && windows) {
+	*axerr = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &windows);
+	if (*axerr == kAXErrorSuccess && windows) {
 		for (id window in (__bridge NSArray *)windows) {
 			CFTypeRef t = NULL;
 			AXUIElementCopyAttributeValue((__bridge AXUIElementRef)window, kAXTitleAttribute, &t);
@@ -139,11 +143,12 @@ static AXUIElementRef buttonIn(AXUIElementRef el, NSString *description, int dep
 }
 
 // pressButton presses the first button with that description in the app's
-// windows: 0 pressed, 1 none found, 2 failed. ChatGPT (Electron) shows its
-// page to Accessibility seconds after AXEnhancedUserInterface goes on, so the
-// caller retries; it's set only while off, as setting it again rebuilds the
-// page, and goes off once pressed, as it slows window animations.
-static int pressButton(pid_t pid, const char *description) {
+// windows: 0 pressed, 1 none found, 2 failed, with the error reading its
+// windows in axerr. ChatGPT (Electron) shows its page to Accessibility
+// seconds after AXEnhancedUserInterface goes on, so the caller retries; it's
+// set only while off, as setting it again rebuilds the page, and goes off
+// once pressed, as it slows window animations.
+static int pressButton(pid_t pid, const char *description, int *axerr) {
 	@autoreleasepool {
 	AXUIElementRef app = AXUIElementCreateApplication(pid);
 	AXUIElementSetMessagingTimeout(app, 1.0);
@@ -155,7 +160,8 @@ static int pressButton(pid_t pid, const char *description) {
 	NSString *wanted = [NSString stringWithUTF8String:description];
 	CFTypeRef windows = NULL;
 	AXUIElementRef button = NULL;
-	if (AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &windows) == kAXErrorSuccess && windows) {
+	*axerr = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &windows);
+	if (*axerr == kAXErrorSuccess && windows) {
 		for (id window in (__bridge NSArray *)windows) {
 			button = buttonIn((__bridge AXUIElementRef)window, wanted, 0);
 			if (button) break;
@@ -175,10 +181,10 @@ static int pressButton(pid_t pid, const char *description) {
 }
 
 // readMenu lists a menu as "enabled\ttitle" lines, or NULL when the app
-// has no such menu. The caller frees it.
-static char *readMenu(pid_t pid, const char *menuTitle) {
+// has no such menu or refused (axerr). The caller frees it.
+static char *readMenu(pid_t pid, const char *menuTitle, int *axerr) {
 	@autoreleasepool {
-	CFArrayRef items = menuItems(pid, [NSString stringWithUTF8String:menuTitle]);
+	CFArrayRef items = menuItems(pid, [NSString stringWithUTF8String:menuTitle], axerr);
 	if (!items) return NULL;
 	NSMutableString *out = [NSMutableString string];
 	for (id item in (__bridge NSArray *)items) {
@@ -196,10 +202,10 @@ static char *readMenu(pid_t pid, const char *menuTitle) {
 }
 
 // pressMenu presses a menu's item: 0 when pressed, 1 when there's no such
-// item, 2 when the press failed.
-static int pressMenu(pid_t pid, const char *menuTitle, const char *itemTitle) {
+// item, 2 when the press failed, with a refusal in axerr.
+static int pressMenu(pid_t pid, const char *menuTitle, const char *itemTitle, int *axerr) {
 	@autoreleasepool {
-	CFArrayRef items = menuItems(pid, [NSString stringWithUTF8String:menuTitle]);
+	CFArrayRef items = menuItems(pid, [NSString stringWithUTF8String:menuTitle], axerr);
 	if (!items) return 1;
 	NSString *wanted = [NSString stringWithUTF8String:itemTitle];
 	int result = 1;
@@ -237,15 +243,23 @@ func appPID(name string) (int, error) {
 	return pid, nil
 }
 
+// refused is an Accessibility call macOS turned down: on 27.3 and later the
+// host can be allowed some apps and not this one.
+func refused(axerr C.int) bool { return axerr == C.kAXErrorAPIDisabled }
+
 // readAppMenu reads one of an app's menu bar menus through Accessibility.
 func readAppMenu(pid int, title string) (menu, error) {
 	if C.axTrusted() == 0 {
-		return nil, ErrNotTrusted
+		return nil, errNotTrusted()
 	}
 	ctitle := C.CString(title)
 	defer C.free(unsafe.Pointer(ctitle))
-	raw := C.readMenu(C.pid_t(pid), ctitle)
+	var axerr C.int
+	raw := C.readMenu(C.pid_t(pid), ctitle, &axerr)
 	if raw == nil {
+		if refused(axerr) {
+			return nil, errNotTrusted()
+		}
 		return nil, fmt.Errorf("the app has no %s menu", title)
 	}
 	defer C.free(unsafe.Pointer(raw))
@@ -256,13 +270,17 @@ func readAppMenu(pid int, title string) (menu, error) {
 // app's windows with that title, in the windows' order.
 func appValues(pid int, windowTitle, description string) ([]string, error) {
 	if C.axTrusted() == 0 {
-		return nil, ErrNotTrusted
+		return nil, errNotTrusted()
 	}
 	ctitle, cdesc := C.CString(windowTitle), C.CString(description)
 	defer C.free(unsafe.Pointer(ctitle))
 	defer C.free(unsafe.Pointer(cdesc))
 	var buf [4096]C.char
-	if C.findValues(C.pid_t(pid), ctitle, cdesc, &buf[0], C.int(len(buf))) == 0 {
+	var axerr C.int
+	if C.findValues(C.pid_t(pid), ctitle, cdesc, &buf[0], C.int(len(buf)), &axerr) == 0 {
+		if refused(axerr) {
+			return nil, errNotTrusted()
+		}
 		return nil, nil
 	}
 	return strings.Split(C.GoString(&buf[0]), "\n"), nil
@@ -272,14 +290,18 @@ func appValues(pid int, windowTitle, description string) ([]string, error) {
 // errNoButton when none shows one.
 func pressAppButton(pid int, description string) error {
 	if C.axTrusted() == 0 {
-		return ErrNotTrusted
+		return errNotTrusted()
 	}
 	cdesc := C.CString(description)
 	defer C.free(unsafe.Pointer(cdesc))
-	switch C.pressButton(C.pid_t(pid), cdesc) {
+	var axerr C.int
+	switch C.pressButton(C.pid_t(pid), cdesc, &axerr) {
 	case 0:
 		return nil
 	case 1:
+		if refused(axerr) {
+			return errNotTrusted()
+		}
 		return errNoButton
 	default:
 		return fmt.Errorf("couldn't press %s", description)
@@ -289,15 +311,19 @@ func pressAppButton(pid int, description string) error {
 // pressAppMenu presses an item in one of an app's menu bar menus.
 func pressAppMenu(pid int, title, item string) error {
 	if C.axTrusted() == 0 {
-		return ErrNotTrusted
+		return errNotTrusted()
 	}
 	ctitle, citem := C.CString(title), C.CString(item)
 	defer C.free(unsafe.Pointer(ctitle))
 	defer C.free(unsafe.Pointer(citem))
-	switch C.pressMenu(C.pid_t(pid), ctitle, citem) {
+	var axerr C.int
+	switch C.pressMenu(C.pid_t(pid), ctitle, citem, &axerr) {
 	case 0:
 		return nil
 	case 1:
+		if refused(axerr) {
+			return errNotTrusted()
+		}
 		return fmt.Errorf("the %s menu has no %s", title, item)
 	default:
 		return fmt.Errorf("couldn't press %s", item)

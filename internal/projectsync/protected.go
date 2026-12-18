@@ -1,6 +1,8 @@
 package projectsync
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +24,9 @@ type protected struct {
 	wait    time.Duration
 	// stuck hears each folder whose first probe did not answer in wait.
 	stuck func(root string)
+	// denied hears each folder macOS refused, which otherwise reads the same
+	// as one it allowed: the probe answered.
+	denied func(root string)
 
 	mu     sync.Mutex
 	probes map[string]chan struct{}
@@ -32,7 +37,7 @@ type protected struct {
 const probeWait = time.Second
 
 func newProtected(goos, home string) *protected {
-	p := &protected{open: openDir, wait: probeWait, stuck: func(string) {}, probes: map[string]chan struct{}{}}
+	p := &protected{open: openDir, wait: probeWait, stuck: func(string) {}, denied: func(string) {}, probes: map[string]chan struct{}{}}
 	if goos != "darwin" {
 		return p
 	}
@@ -67,7 +72,9 @@ func (p *protected) readable(path string) bool {
 		done = make(chan struct{})
 		p.probes[root] = done
 		go func() {
-			_ = p.open(root)
+			if err := p.open(root); errors.Is(err, fs.ErrPermission) {
+				p.denied(root)
+			}
 			close(done)
 		}()
 	}

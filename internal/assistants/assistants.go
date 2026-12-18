@@ -16,6 +16,7 @@ import (
 
 	"github.com/repogoapp/host/internal/emit"
 	"github.com/repogoapp/host/internal/errkind"
+	"github.com/repogoapp/host/internal/permissions"
 )
 
 // State is what an assistant is doing.
@@ -68,6 +69,23 @@ type driver interface {
 	stop(context.Context) error
 }
 
+// asker is a driver that needs control of other apps: which, and whether
+// the host lacks it.
+type asker interface {
+	needsAccess() bool
+	controls() []string
+}
+
+// Permissions asks macOS for a permission once ever, watching for the
+// grant (permissions.Service.AskOnce).
+type Permissions interface {
+	AskOnce(context.Context, permissions.ID)
+}
+
+// screenReader is a driver that reads its replies off the screen, which
+// takes Screen Recording.
+type screenReader interface{ readsScreen() }
+
 var (
 	ErrUnknown  = errkind.New(errkind.NotFound, "no such assistant")
 	errTimedOut = errkind.New(errkind.Unavailable, "the assistant didn't respond in time")
@@ -108,6 +126,9 @@ type Service struct {
 
 	// owned is which device started each session (owner.go).
 	owned ownership
+
+	// Permissions asks for what the assistants need; nil asks nothing.
+	Permissions Permissions
 }
 
 // New returns the service, telling events of each change.
@@ -142,6 +163,7 @@ func (s *Service) Start(ctx context.Context, id, device string) (Assistant, erro
 	a, err := s.change(ctx, id, startTimeout, State.Active, driver.start)
 	if err == nil {
 		s.own(id, device)
+		s.askScreen(ctx, id)
 	}
 	return a, err
 }
@@ -281,6 +303,54 @@ func (s *Service) read(ctx context.Context, d driver) Assistant {
 	s.last[a.ID] = kept
 	a.Action, a.Message, a.Heard = kept.action, kept.message, kept.heard
 	return a
+}
+
+// askAccess asks macOS for control an installed assistant lacks, as a
+// device opens the Mac's screen: the user is watching it then, and on 27.3
+// and later the ask may show nothing but lists the host where the steps the
+// phone shows point. Asked once ever, then only watched for; never from a
+// background read.
+func (s *Service) askAccess(ctx context.Context) {
+	if s.Permissions == nil {
+		return
+	}
+	for _, d := range s.drivers {
+		if a, ok := d.(asker); ok && a.needsAccess() {
+			s.Permissions.AskOnce(ctx, permissions.IDAppControl)
+			return
+		}
+	}
+}
+
+// Live is whether an assistant's session is running, as last read.
+func (s *Service) Live() bool {
+	s.publishing.Lock()
+	defer s.publishing.Unlock()
+	return slices.ContainsFunc(s.sent, func(a Assistant) bool { return a.State.Active() })
+}
+
+// ControlTargets is the apps the installed assistants need control of.
+func (s *Service) ControlTargets() []string {
+	var ids []string
+	for _, d := range s.drivers {
+		if a, ok := d.(asker); ok {
+			ids = append(ids, a.controls()...)
+		}
+	}
+	return ids
+}
+
+// askScreen asks macOS for the Screen Recording an assistant reads its
+// replies with, as a session the user started begins: when it's first used,
+// not before, as most never use it.
+func (s *Service) askScreen(ctx context.Context, id string) {
+	d, err := s.find(id)
+	if err != nil || s.Permissions == nil {
+		return
+	}
+	if _, ok := d.(screenReader); ok && !permissions.MayRecordScreen() {
+		s.Permissions.AskOnce(context.WithoutCancel(ctx), permissions.IDScreenRecording)
+	}
 }
 
 // timedOut says a deadline plainly, as it reaches the phone.

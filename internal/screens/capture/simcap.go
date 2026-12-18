@@ -33,8 +33,9 @@ type Input struct {
 	Y      float64 `json:"y,omitempty"`
 	Button string  `json:"button,omitempty"` // home, back, recents, lock, siri, volume_up, volume_down
 	// Action is one of the Action constants below; Value carries its argument.
-	Action string `json:"action,omitempty"`
-	Value  string `json:"value,omitempty"`
+	Action        string `json:"action,omitempty"`
+	Value         string `json:"value,omitempty"`
+	UnlockUntilMS int64  `json:"unlock_until_ms,omitempty"`
 
 	// A Mac screen's trackpad and keyboard: the cursor where the phone keeps
 	// it with the buttons held, wheel notches at it, one key pressed or released.
@@ -92,6 +93,7 @@ const (
 	ActionRotate         = "rotate"          // Value: a UIDeviceOrientation, 1 to 4
 	ActionKeyboard       = "keyboard"        // Value: on or off, the on-screen keyboard
 	ActionPasteKeys      = "paste_keys"      // ⌘V, after the host set the device's pasteboard
+	ActionUnlock         = "unlock"          // types Value only at the Mac login field
 	ActionText           = "text"            // types Value
 	ActionMemoryWarning  = "memory_warning"  //
 	ActionSlowAnimations = "slow_animations" // Value: on or off

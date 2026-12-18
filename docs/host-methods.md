@@ -1252,6 +1252,30 @@ Result:
 - `counter` int
 - `signature` base64 (nullable)
 
+## `host.permissions`
+
+Local only: refused to a paired device.
+
+Params:
+
+- none
+
+Result:
+
+- `permissions` [object{Permission}]
+
+## `host.permissions_ask`
+
+Local only: refused to a paired device.
+
+Params:
+
+- `id` string
+
+Result:
+
+- `ok` bool
+
 ## `hosts.list`
 
 Tool (read): The other environments the user switched on for agents here, reached over SSH: each one's id, and whether it is ready or why it can't be used (offline, SSH sign-in failed, RepoGo not installed, not running or too old). Only the user switches one on, in the app under Other Environments; one that isn't here can't be called, so ask them to switch it on. Looks again when the last look is over two minutes old; refresh looks again now.
@@ -2403,6 +2427,19 @@ Result:
 
 - `path` string
 - `image` object{Image} (omitted when empty) (nullable)
+
+## `screens.desktop.unlock`
+
+Paired devices only: refused at the machine.
+
+Params:
+
+- `screen` string
+- `password` string
+
+Result:
+
+- `status` string
 
 ## `screens.desktop.switch_space`
 

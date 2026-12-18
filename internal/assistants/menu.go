@@ -5,13 +5,20 @@ import (
 	"strings"
 
 	"github.com/repogoapp/host/internal/errkind"
+	"github.com/repogoapp/host/internal/permissions"
 )
 
 // errNoButton is an app showing no button by that description.
 var errNoButton = errors.New("no such button")
 
-// ErrNotTrusted is a menu read or press without the Accessibility permission.
-var ErrNotTrusted = errkind.New(errkind.Denied, "controlling assistants needs Accessibility: allow RepoGo in System Settings › Privacy & Security › Accessibility")
+// errNotTrusted is a read or press macOS refused, for want of permission to
+// control the app. Its message is this Mac's steps, as phones show it.
+func errNotTrusted() error {
+	return errkind.New(errkind.Denied, permissions.AppControl(controlled))
+}
+
+// controlled is the apps assistants need control of, as the steps name them.
+const controlled = "Skydive and ChatGPT"
 
 // menu is one of an app's menu bar menus: each item's title and whether it
 // can be pressed. Assistants with no public control are read and driven

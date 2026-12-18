@@ -45,6 +45,7 @@ import (
 	"github.com/repogoapp/host/internal/mcp"
 	"github.com/repogoapp/host/internal/notify"
 	"github.com/repogoapp/host/internal/passthrough"
+	"github.com/repogoapp/host/internal/permissions"
 	"github.com/repogoapp/host/internal/power"
 	"github.com/repogoapp/host/internal/project"
 	"github.com/repogoapp/host/internal/projectsync"
@@ -61,6 +62,7 @@ import (
 	screensrpc "github.com/repogoapp/host/internal/rpc/screens"
 	"github.com/repogoapp/host/internal/schedule"
 	"github.com/repogoapp/host/internal/screens"
+	"github.com/repogoapp/host/internal/service"
 	"github.com/repogoapp/host/internal/session"
 	"github.com/repogoapp/host/internal/shipping"
 	"github.com/repogoapp/host/internal/stepactivity"
@@ -449,7 +451,17 @@ func (h *Host) openDevices() error {
 	s.Fetcher = forward.NewFetcher(h.log)
 	s.Pipes = forward.NewPipes(h.emitter, h.log)
 	s.Screens = screens.NewManager(h.emitter, h.log)
+	// A permission granted after the host started reaches it only through a
+	// restart: under launchd the host makes it once idle (Busy is set below).
+	s.Permissions = &permissions.Service{Probe: permissions.ExecProbe, Log: h.log}
+	if service.Supervised() {
+		s.Permissions.Restart = h.cfg.Update.Restart
+	}
+	s.Permissions.Enable()
+	h.onClose(s.Permissions.Close)
 	s.Assistants = assistants.New(h.emitter, h.log)
+	s.Assistants.Permissions = s.Permissions
+	s.Permissions.Targets = s.Assistants.ControlTargets
 	// A voice assistant a device started ends once it stops showing the Mac.
 	s.Screens.OnDisplayStreams(s.Assistants.DeviceShows)
 	s.Assistants.WatchDevices(s.Screens.ShowsDisplay)
@@ -614,6 +626,12 @@ func (h *Host) openProjects() error {
 
 	update := h.cfg.Update
 	update.Turns, update.Terminals, update.Actions = h.mgr, terminals.Open, acts.Running
+	h.Services.Permissions.Busy = func() bool {
+		s := &h.Services
+		return h.mgr.ActiveChats()+terminals.Open()+acts.Running() > 0 || s.Assistants.Live() || s.Screens.Recording()
+	}
+	// Held off as an update holds them, so none starts between the idle check and the restart.
+	h.Services.Permissions.Guard = func() error { return h.mgr.GuardUpdate(true, false) }
 
 	schedules, err := schedule.New(schedule.Deps{
 		Self: h.devices.Identity().ID, Store: h.db, Chats: chats, Files: projectFiles, Agents: h.agents.Kinds(),

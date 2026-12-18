@@ -113,10 +113,12 @@ var localOnly = []string{"pair.begin", "pair.status", "pair.reusable", "pair.reu
 // a reason. Anything else new fails TestEveryMethodIsAccountedFor, which is the
 // point: a family added without a case here does not go unnoticed.
 var unchecked = map[string]string{
-	"host.setup":      "shells out to gh and every agent CLI and asks the npm registry for versions; composition covered in internal/hostsetup",
-	"host.update":     "downloads a release and restarts the host; covered in internal/hostupdate",
-	"host.tls_rotate": "replaces the host's TLS key and drops passthrough sockets; covered in internal/hosttls and internal/wsserver remote_test",
-	"catalog.read":    "probes every agent CLI as host.setup does; covered with fakes in the catalog family suite",
+	"host.setup":           "shells out to gh and every agent CLI and asks the npm registry for versions; composition covered in internal/hostsetup",
+	"host.update":          "downloads a release and restarts the host; covered in internal/hostupdate",
+	"host.tls_rotate":      "replaces the host's TLS key and drops passthrough sockets; covered in internal/hosttls and internal/wsserver remote_test",
+	"host.permissions":     "local only; runs a fresh probe of macOS permissions, covered in internal/permissions",
+	"host.permissions_ask": "local only; shows a macOS dialog and opens System Settings, covered in internal/permissions",
+	"catalog.read":         "probes every agent CLI as host.setup does; covered with fakes in the catalog family suite",
 
 	"assistants.list":  "reads the user's assistant apps through Accessibility; covered with a fake driver in internal/assistants",
 	"assistants.get":   "same",
@@ -232,6 +234,7 @@ var unchecked = map[string]string{
 	"screens.launch":                      "opens an app on a running device",
 	"screens.recording.start":             "records a running device",
 	"screens.recording.stop":              "records a running device",
+	"screens.desktop.unlock":              "needs the paired phone's live Mac display",
 	"screens.desktop.switch_space":        "needs the Mac display's live view",
 	"screens.desktop.open_app":            "needs the Mac display's live view",
 	"screens.desktop.quit_app":            "needs the Mac display's live view",

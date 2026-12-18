@@ -30,6 +30,7 @@ import (
 	"github.com/repogoapp/host/internal/hostupdate"
 	"github.com/repogoapp/host/internal/idempotency"
 	mcpcore "github.com/repogoapp/host/internal/mcp"
+	"github.com/repogoapp/host/internal/permissions"
 	pluginscore "github.com/repogoapp/host/internal/plugins"
 	projectcore "github.com/repogoapp/host/internal/project"
 	"github.com/repogoapp/host/internal/projectagent"
@@ -101,6 +102,8 @@ type Config struct {
 
 	// Updates replaces and restarts this host.
 	Updates *hostupdate.Updater
+	// Permissions is the macOS permissions the host needs, for repogo permissions.
+	Permissions *permissions.Service
 	// TLSRotate replaces the TLS key phones pin and returns the new pin.
 	TLSRotate func() (device.SignedPin, error)
 
@@ -195,7 +198,8 @@ func New(cfg Config) (*rpc.Router, error) {
 
 	r := rpc.New(cfg.Log)
 	setup := hostsetup.Sources{Host: cfg.Host, GitHub: cfg.GitHub, Tools: cfg.Tools, Catalog: cfg.AgentCatalog}
-	host.Register(r, host.Deps{Service: cfg.Host, Updates: cfg.Updates, Setup: setup, TLSRotate: cfg.TLSRotate})
+	host.Register(r, host.Deps{Service: cfg.Host, Updates: cfg.Updates, Setup: setup, TLSRotate: cfg.TLSRotate,
+		Permissions: cfg.Permissions})
 	turns.Register(r, turns.Deps{
 		Runner: cfg.Runner, Usage: cfg.AgentUsage, TurnChats: cfg.Store,
 	})

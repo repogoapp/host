@@ -12,7 +12,7 @@ const (
 	SwipeCancelled SwipePhase = 8
 )
 
-// ErrNoSwipe answers a swipe the host can't post (no Accessibility): the
+// ErrNoSwipe answers a swipe the host can't post (no permission): the
 // caller moves a whole space with Control-arrow once it ends instead.
 var ErrNoSwipe = errors.New("swipe with Control-arrow")
 
@@ -22,7 +22,7 @@ var ErrNoSwipe = errors.New("swipe with Control-arrow")
 // swipe's direction to finish the move; below that it, and a cancel, slide
 // back. The events are undocumented: a macOS update can stop them working.
 func Swipe(phase SwipePhase, progress, velocity float64) error {
-	if !trusted() {
+	if !canPost() {
 		return ErrNoSwipe
 	}
 	swipe(int(phase), progress, velocity)

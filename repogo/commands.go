@@ -60,6 +60,8 @@ func table() []command {
 		}, run: keysCommand},
 		{name: "tls", args: "[rotate [--yes]]", summary: "Show the TLS key phones pin, or make a new one", flags: withYes, run: tlsCommand},
 		{name: "keep-awake", args: "[status|enable|disable]", summary: "Keep a Mac awake with its lid closed", run: keepAwakeCommand},
+		{name: "permissions", summary: "Show the macOS permissions RepoGo uses, and ask for any that are off",
+			run: permissionsCommand},
 		{name: "voice", args: "[on|off]", summary: "Make a phone's mic in Remote Desktop this Mac's default input, for voice apps",
 			flags: voiceFlags, run: voiceCommand},
 		{name: "assistants", args: "[list | get|start|stop <id>] [--json]", summary: "List voice assistants like Skydive and what they're doing; start or stop one",
@@ -213,6 +215,7 @@ func setup(name string) func(context.Context, *flag.FlagSet, []string) error {
 		}
 		// Hosts paired before RepoGo Mic was asked about it here, once.
 		offerVoice(ctx)
+		offerPermissions(ctx)
 		return nil
 	}
 }
@@ -360,6 +363,7 @@ func runUpdate(ctx context.Context, fs *flag.FlagSet, args []string) error {
 		return err
 	}
 	offerVoice(ctx)
+	offerPermissions(ctx)
 	return nil
 }
 

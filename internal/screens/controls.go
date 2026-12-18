@@ -38,6 +38,9 @@ type Manager struct {
 	mu          sync.Mutex
 	controllers map[string]*controller
 
+	// Every view unlocks the same console session.
+	unlockMu sync.Mutex
+
 	// displays counts each device's open streams of this Mac's own screen,
 	// two while a reconnect overlaps; displaysChanged hears a device's first
 	// opening and its last closing.
@@ -267,6 +270,8 @@ type controller struct {
 
 // liveView is one open /stream: forward writes to its device's input path.
 type liveView struct {
+	phone   string
+	done    <-chan struct{}
 	forward func(capture.Input) error
 }
 
@@ -394,7 +399,10 @@ func sameJSON(a, b any) bool {
 
 // open adds a live view whose input path is forward; close takes it away.
 func (c *controller) open(forward func(capture.Input) error) (close func()) {
-	v := &liveView{forward: forward}
+	return c.openView(&liveView{forward: forward})
+}
+
+func (c *controller) openView(v *liveView) func() {
 	c.mu.Lock()
 	c.views = append(c.views, v)
 	turn := c.turnInput()
@@ -404,7 +412,7 @@ func (c *controller) open(forward func(capture.Input) error) (close func()) {
 	guessed := c.displayed || c.rotation == 0
 	c.mu.Unlock()
 	if c.d.Platform == PlatformIOS && c.d.Kind == KindSimulator && !guessed {
-		forward(turn)
+		v.forward(turn)
 	}
 	return func() {
 		c.mu.Lock()

@@ -67,6 +67,16 @@ type ScreenshotResult struct {
 	Image []byte `json:"image"` // JPEG
 }
 
+type UnlockParams struct {
+	Screen   string `json:"screen"`
+	Password string `json:"password"`
+}
+
+type UnlockResult struct {
+	// Status is already_unlocked, unlocked, wrong_password, not_ready or timed_out.
+	Status string `json:"status"`
+}
+
 type SwitchSpaceParams struct {
 	Screen string `json:"screen"`
 	Space  string `json:"space"`
@@ -268,6 +278,7 @@ func Register(r *rpc.Router, d Deps) {
 		"PNG and answer its path; to an agent it also answers the picture itself, to look at. Password fields "+
 		"are blacked out."+toolScreen), rpc.Write)
 	// The Mac's desktop. Moves need its live view open; launchpad and icons don't.
+	rpc.Add(r, "screens.desktop.unlock", d.unlock, rpc.Paired)
 	rpc.Add(r, "screens.desktop.switch_space", d.switchSpace)
 	rpc.Add(r, "screens.desktop.open_app", d.openApp)
 	rpc.Add(r, "screens.desktop.quit_app", d.quitApp)
@@ -404,6 +415,11 @@ func (d Deps) saveScreenshot(ctx context.Context, c rpc.Caller, p ScreenParams) 
 		return SavedScreenshot{Path: path}, nil
 	}
 	return SavedScreenshot{Path: path, Image: &Image{MimeType: "image/jpeg", Data: shot}}, nil
+}
+
+func (d Deps) unlock(ctx context.Context, c rpc.Caller, p UnlockParams) (UnlockResult, error) {
+	status, err := d.Screens.DesktopUnlock(ctx, string(c.Device), p.Screen, p.Password)
+	return UnlockResult{Status: status}, err
 }
 
 func (d Deps) switchSpace(ctx context.Context, _ rpc.Caller, p SwitchSpaceParams) (rpc.Ack, error) {

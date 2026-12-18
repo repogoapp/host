@@ -200,3 +200,22 @@ func (c *controller) recordAndroid(ctx context.Context, path string) (*recording
 	}
 	return &recording{path: path, end: end}, nil
 }
+
+// Recording is whether any screen is being recorded.
+func (m *Manager) Recording() bool {
+	m.mu.Lock()
+	controllers := make([]*controller, 0, len(m.controllers))
+	for _, c := range m.controllers {
+		controllers = append(controllers, c)
+	}
+	m.mu.Unlock()
+	for _, c := range controllers {
+		c.mu.Lock()
+		busy := c.agent.recording != nil
+		c.mu.Unlock()
+		if busy {
+			return true
+		}
+	}
+	return false
+}

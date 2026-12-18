@@ -4,6 +4,7 @@ package desktop
 
 func locked() bool                        { return false }
 func trusted() bool                       { return false }
+func canPost() bool                       { return false }
 func scrollEdge() (int, [4]float64, bool) { return -1, [4]float64{}, false }
 func read() ([]Space, int, []rawWindow)   { return nil, 0, nil }
 func focusOf(int) *Focus                  { return nil }

@@ -336,6 +336,7 @@ func (m *Manager) Stream(ctx context.Context, req StreamRequest, phone Phone, se
 	}
 	sayReady := func() error { return reply(StreamMessage{Type: "ready", Ready: &ready}) }
 	queue := newInputQueue()
+	queue.phone = phone.ID
 	// Each stream's bitrate starts at its kind of screen's start: one
 	// learned on 3G and kept would start fast Wi-Fi at 0.5 Mbps.
 	pace := newPacer()
@@ -517,6 +518,7 @@ func (c *controller) button(b HardwareButton) []item {
 // drops a press, a lift or a key: under pressure only a finger's or the
 // cursor's moves fold into the latest.
 type inputQueue struct {
+	phone string
 	mu    sync.Mutex
 	items []item
 	// buttons are the cursor's buttons as the last pointer queued left them.
@@ -833,7 +835,24 @@ func runChild(ctx context.Context, c *controller, send func([]byte) error, pace 
 		defer mu.Unlock()
 		return lines.Encode(in)
 	}
-	defer c.open(toChild)()
+	if c.d.Platform == PlatformMacOS {
+		// Only a frame proves Screen Sharing accepted this phone's password.
+		var closeView func()
+		defer func() {
+			if closeView != nil {
+				closeView()
+			}
+		}()
+		frame := send
+		send = func(b []byte) error {
+			if closeView == nil {
+				closeView = c.openView(&liveView{phone: input.phone, done: run.Done(), forward: toChild})
+			}
+			return frame(b)
+		}
+	} else {
+		defer c.open(toChild)()
+	}
 	served := make(chan struct{})
 	go func() {
 		defer close(served)

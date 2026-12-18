@@ -15,6 +15,7 @@ import (
 	"github.com/repogoapp/host/internal/agents"
 	"github.com/repogoapp/host/internal/devlog"
 	"github.com/repogoapp/host/internal/notify"
+	"github.com/repogoapp/host/internal/permissions"
 	"github.com/repogoapp/host/internal/remotehost"
 )
 
@@ -24,6 +25,17 @@ const defaultRelay = "h.repogo.app:443"
 const defaultPairHost = "https://repogo.app"
 
 func main() {
+	// The host's own fresh look at its macOS permissions (permissions.ExecProbe).
+	if len(os.Args) >= 2 && len(os.Args) <= 3 && os.Args[1] == permissions.ProbeArg {
+		targets := ""
+		if len(os.Args) == 3 {
+			targets = os.Args[2]
+		}
+		if err := permissions.PrintProbe(targets); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := dispatch(ctx, os.Args[1:]); err != nil {

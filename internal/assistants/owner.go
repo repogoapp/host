@@ -63,8 +63,12 @@ func (s *Service) OnOwnerLeft(fn func(Left)) {
 }
 
 // DeviceShows hears a device open this Mac's screen or close its last
-// stream of it: closing starts the wait on its sessions, opening ends it.
+// stream of it: closing starts the wait on its sessions, opening ends it,
+// and asks macOS for access an assistant lacks (askAccess).
 func (s *Service) DeviceShows(device string, open bool) {
+	if open {
+		s.askAccess(context.Background())
+	}
 	o := &s.owned
 	o.mu.Lock()
 	defer o.mu.Unlock()

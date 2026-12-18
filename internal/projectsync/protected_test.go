@@ -1,6 +1,7 @@
 package projectsync
 
 import (
+	"io/fs"
 	"log/slog"
 	"testing"
 	"time"
@@ -54,6 +55,29 @@ func TestAFolderWaitingOnAPromptIsSkippedUntilItAnswers(t *testing.T) {
 	}
 	close(answer)
 	testwait.For(t, "the folder after the prompt answered", func() bool { return p.readable("/Users/me/Desktop/game") })
+}
+
+func TestAFolderMacOSRefusedIsReported(t *testing.T) {
+	p := newProtected("darwin", "/Users/me")
+	p.open = func(path string) error {
+		if path == "/Users/me/Documents" {
+			return &fs.PathError{Op: "open", Path: path, Err: fs.ErrPermission}
+		}
+		return fs.ErrNotExist
+	}
+	denied := make(chan string, 2)
+	p.denied = func(root string) { denied <- root }
+
+	p.readable("/Users/me/Downloads/app")
+	p.readable("/Users/me/Documents/app")
+	if got := <-denied; got != "/Users/me/Documents" {
+		t.Fatalf("denied %q", got)
+	}
+	select {
+	case got := <-denied:
+		t.Fatalf("a missing folder read as refused: %q", got)
+	default:
+	}
 }
 
 type storedRows struct {

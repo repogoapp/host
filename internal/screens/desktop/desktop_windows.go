@@ -186,6 +186,7 @@ func openApps(context.Context) ([]openApp, string, error) {
 
 func locked() bool  { return C.wd_locked() != 0 }
 func trusted() bool { return true }
+func canPost() bool { return true }
 
 func scrollEdge() (int, [4]float64, bool) { return -1, [4]float64{}, false }
 

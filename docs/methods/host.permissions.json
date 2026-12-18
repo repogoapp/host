@@ -1,0 +1,9 @@
+{
+  "permissions": [
+    {
+      "id": "id",
+      "granted": true,
+      "steps": "steps"
+    }
+  ]
+}

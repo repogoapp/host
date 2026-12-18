@@ -66,6 +66,9 @@ func New(list Lister, db Cache, icons Icons, home string, changed func(store.Pro
 	access.stuck = func(root string) {
 		log.Warn("projectsync: not reading inside a folder until macOS allows it", "folder", root)
 	}
+	access.denied = func(root string) {
+		log.Warn("projectsync: macOS refused reading a folder; its projects stay missing until it's allowed", "folder", root)
+	}
 	return &Syncer{
 		list: list, db: db, icons: icons, access: access,
 		changed: changed, nudge: make(chan struct{}, 1), log: log,

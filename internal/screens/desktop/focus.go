@@ -3,6 +3,8 @@ package desktop
 import (
 	"context"
 	"errors"
+
+	"github.com/repogoapp/host/internal/permissions"
 )
 
 // Focus is the front app's focused window, as its title bar shows it.
@@ -85,7 +87,7 @@ func Tile(ctx context.Context, tile string) error {
 		return errors.New("unknown tile " + tile)
 	}
 	if !trusted() {
-		return errors.New("Moving windows needs Accessibility for RepoGo on the Mac.")
+		return errors.New(permissions.AppControl("windows"))
 	}
 	pid, err := frontPID(ctx)
 	if err != nil {
