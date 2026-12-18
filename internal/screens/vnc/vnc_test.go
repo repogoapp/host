@@ -1,10 +1,17 @@
 package vnc
 
 import (
+	"bufio"
+	"context"
 	"crypto/aes"
 	"crypto/md5"
+	"errors"
+	"io"
 	"math/big"
+	"net"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestCopyRectMovesPixels(t *testing.T) {
@@ -38,5 +45,83 @@ func TestAppleCredentialsReachTheServer(t *testing.T) {
 	}
 	if string(plain[:7]) != "server\x00" || string(plain[64:69]) != "pass\x00" {
 		t.Fatalf("decrypted %q / %q", plain[:7], plain[64:69])
+	}
+}
+
+// A server that takes the connection but never greets is ErrNotResponding,
+// after one more try.
+func TestASilentServerIsNotResponding(t *testing.T) {
+	wait, retry := greetWait, greetRetry
+	greetWait, greetRetry = 50*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { greetWait, greetRetry = wait, retry })
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	var accepted atomic.Int32
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			accepted.Add(1)
+			defer conn.Close()
+		}
+	}()
+	_, err = Dial(t.Context(), l.Addr().String(), "me", "pw")
+	if !errors.Is(err, ErrNotResponding) {
+		t.Fatalf("err %v", err)
+	}
+	if n := accepted.Load(); n != 2 {
+		t.Fatalf("tried %d times, want 2", n)
+	}
+}
+
+// Ending a session stops writing, so the server reads EOF, and Run drains
+// what's still coming before it returns.
+func TestASessionFinishesCleanly(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		conn, err := l.Accept()
+		if err == nil {
+			accepted <- conn
+		}
+	}()
+	conn, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{conn: conn, r: bufio.NewReader(conn), Width: 1, Height: 1}
+	peer := <-accepted
+	defer peer.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- c.Run(ctx, func() {}) }()
+	// The first full-screen request arrives, then the session ends.
+	request := make([]byte, 10)
+	if _, err := io.ReadFull(peer, request); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	// The server sees the client stop writing...
+	if _, err := io.ReadAll(peer); err != nil {
+		t.Fatalf("server read: %v", err)
+	}
+	// ...and can still send while Run drains, which returns without error.
+	_, _ = peer.Write([]byte{msgBell})
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("run: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("run never returned")
 	}
 }

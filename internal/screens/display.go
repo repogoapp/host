@@ -64,6 +64,11 @@ func streamDisplay(ctx context.Context, c *controller, password string, ready fu
 		refusedMu.Unlock()
 		return newError(errkind.Denied, ErrorAuthRejected, vnc.ErrRefused.Error())
 	}
+	if err != nil && err.Error() == vnc.ErrNotResponding.Error() {
+		// Not running, to phones: trying again won't help until it's
+		// restarted, so they stop retrying and say how.
+		return newError(errkind.Unavailable, ErrorNotRunning, notResponding)
+	}
 	return err
 }
 
@@ -75,3 +80,7 @@ var (
 )
 
 const refusalWait = 3 * time.Second
+
+// notResponding is what a phone shows when Screen Sharing is stuck.
+const notResponding = "Screen Sharing on this Mac stopped responding. Restart it in RepoGo's Terminal on the Mac: " +
+	"sudo launchctl kickstart -k system/com.apple.screensharing, then try again."

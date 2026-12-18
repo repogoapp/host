@@ -61,37 +61,89 @@ const (
 	msgPointer      = 5
 )
 
-// ErrNoSignIn is a server that doesn't offer Apple's account sign-in, and
-// ErrRefused one that refused the user and password.
+// ErrNoSignIn is a server that doesn't offer Apple's account sign-in,
+// ErrRefused one that refused the user and password, and ErrNotResponding
+// one that takes connections but never greets: Apple's Screen Sharing gets
+// stuck that way, and only restarting it on the Mac helps.
 var (
-	ErrNoSignIn = errors.New("Screen Sharing doesn't offer sign-in with a Mac account")
-	ErrRefused  = errors.New("Screen Sharing refused the password")
+	ErrNoSignIn      = errors.New("Screen Sharing doesn't offer sign-in with a Mac account")
+	ErrRefused       = errors.New("Screen Sharing refused the password")
+	ErrNotResponding = errors.New("Screen Sharing on this Mac isn't responding")
+)
+
+// How long the server has to greet, tried twice a little apart: Screen
+// Sharing starts on demand, so a cold first greeting can be slow. And how
+// long a closing session drains what the server still sends.
+var (
+	greetWait  = 3 * time.Second
+	greetRetry = time.Second
+	drainFor   = 250 * time.Millisecond
 )
 
 // Dial connects to addr and signs in as the Mac account user with password.
 func Dial(ctx context.Context, addr, user, password string) (*Client, error) {
+	c, err := greet(ctx, addr)
+	if errors.Is(err, ErrNotResponding) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(greetRetry):
+		}
+		c, err = greet(ctx, addr)
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.conn.SetDeadline(time.Now().Add(10 * time.Second))
+	if err := c.handshake(user, password); err != nil {
+		c.conn.Close()
+		return nil, err
+	}
+	c.conn.SetDeadline(time.Time{})
+	return c, nil
+}
+
+// greet connects and reads the server's version greeting; a server that
+// takes the connection but sends nothing in greetWait is ErrNotResponding.
+func greet(ctx context.Context, addr string) (*Client, error) {
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
 	}
 	c := &Client{conn: conn, r: bufio.NewReaderSize(conn, 1<<20)}
-	conn.SetDeadline(time.Now().Add(10 * time.Second))
-	if err := c.handshake(user, password); err != nil {
+	conn.SetReadDeadline(time.Now().Add(greetWait))
+	version := make([]byte, 12)
+	if _, err := io.ReadFull(c.r, version); err != nil {
 		conn.Close()
-		return nil, err
+		var timeout net.Error
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			return nil, ErrNotResponding
+		}
+		return nil, fmt.Errorf("vnc: version: %w", err)
 	}
-	conn.SetDeadline(time.Time{})
 	return c, nil
 }
 
 func (c *Client) Close() error { return c.conn.Close() }
 
-func (c *Client) handshake(user, password string) error {
-	version := make([]byte, 12)
-	if _, err := io.ReadFull(c.r, version); err != nil {
-		return fmt.Errorf("vnc: version: %w", err)
+// finish ends the session the way well-behaved viewers do, rather than
+// dropping the connection mid-update: no more writes (Run stops asking for
+// updates), then Run drains what the server still sends for drainFor
+// before the caller closes. Screen Sharing gets to finish its side.
+func (c *Client) finish() {
+	tcp, ok := c.conn.(*net.TCPConn)
+	if !ok {
+		c.conn.Close()
+		return
 	}
+	c.writeM.Lock()
+	_ = tcp.CloseWrite()
+	c.writeM.Unlock()
+	_ = c.conn.SetReadDeadline(time.Now().Add(drainFor))
+}
+
+func (c *Client) handshake(user, password string) error {
 	if _, err := c.conn.Write([]byte(versionReply)); err != nil {
 		return err
 	}
@@ -206,8 +258,10 @@ func AppleCredentials(generator uint16, prime, serverKey []byte, user, password 
 
 // Run keeps the screen current, calling frame after each update until ctx
 // ends or the connection fails. frame runs on Run's goroutine.
+// When ctx ends the session finishes cleanly (finish): Run reads on until
+// the server closes or the drain runs out, then returns nil.
 func (c *Client) Run(ctx context.Context, frame func()) error {
-	stop := context.AfterFunc(ctx, func() { c.conn.Close() })
+	stop := context.AfterFunc(ctx, c.finish)
 	defer stop()
 	if err := c.request(false); err != nil {
 		return err
@@ -221,6 +275,10 @@ func (c *Client) Run(ctx context.Context, frame func()) error {
 		case msgUpdate:
 			if err := c.update(); err != nil {
 				return c.ended(ctx, err)
+			}
+			if ctx.Err() != nil {
+				// Draining: no frame and no new request.
+				continue
 			}
 			frame()
 			if err := c.request(true); err != nil {
@@ -250,7 +308,7 @@ func (c *Client) Run(ctx context.Context, frame func()) error {
 				return c.ended(ctx, err)
 			}
 		default:
-			return fmt.Errorf("vnc: unknown message %d", kind)
+			return c.ended(ctx, fmt.Errorf("vnc: unknown message %d", kind))
 		}
 	}
 }

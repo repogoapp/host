@@ -2,11 +2,12 @@ package screens
 
 import (
 	"context"
-	"net"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -17,17 +18,12 @@ const (
 	displayNeedsPassword = true
 )
 
-// screenSharing is where Apple's Screen Sharing serves VNC on this Mac.
-const screenSharing = "127.0.0.1:5900"
-
-// thisDisplay is the Mac's own screen, while Screen Sharing listens on
-// loopback for the host to read it through.
+// thisDisplay is the Mac's own screen, while Screen Sharing is on for the
+// host to read it through.
 func thisDisplay(ctx context.Context) (Screen, bool) {
-	conn, err := (&net.Dialer{Timeout: 300 * time.Millisecond}).DialContext(ctx, "tcp", screenSharing)
-	if err != nil {
+	if !sharingOn(ctx) {
 		return Screen{}, false
 	}
-	conn.Close()
 	name, _ := run(ctx, "scutil", "--get", "ComputerName")
 	version, _ := run(ctx, "sw_vers", "-productVersion")
 	account, _ := user.Current()
@@ -59,4 +55,35 @@ func displayScreenshot(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	return os.ReadFile(file)
+}
+
+// sharingOn is whether Screen Sharing is on: its launchd service is loaded
+// while the setting is on, and launchd starts it on demand. Asked of launchd
+// rather than by connecting: every connection is a new viewer to Screen
+// Sharing, and churning them makes it likelier to get stuck. Remembered for
+// sharingFor, one look shared by callers that ask at once.
+func sharingOn(ctx context.Context) bool {
+	sharing.mu.Lock()
+	defer sharing.mu.Unlock()
+	if time.Since(sharing.at) < sharingFor {
+		return sharing.on
+	}
+	// Its own deadline: a caller that goes mustn't leave "off" remembered.
+	look, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	on := exec.CommandContext(look, "launchctl", "print", "system/com.apple.screensharing").Run() == nil
+	if look.Err() != nil {
+		// No answer in time: not one to remember.
+		return sharing.on
+	}
+	sharing.on, sharing.at = on, time.Now()
+	return on
+}
+
+const sharingFor = 30 * time.Second
+
+var sharing struct {
+	mu sync.Mutex
+	on bool
+	at time.Time
 }
