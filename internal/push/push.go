@@ -452,6 +452,9 @@ type NeedsYou struct {
 	ChatID, Agent, Project string
 	// CWD is the chat's folder, which names the project icon the phone shows.
 	CWD string
+	// RootCommit is the project's first commit, which groups its alerts
+	// (projectGroup); empty for a folder.
+	RootCommit string
 	// Sender is the device that sent the turn, empty for none.
 	Sender device.ID
 	// Prompt is the chat's last user message; Title the chat's.
@@ -474,7 +477,7 @@ func (n *Notifier) NeedsYouAlert(ctx context.Context, w NeedsYou) {
 		title:    clip(cmp.Or(oneLine(w.Title), oneLine(w.Prompt), fallback), 80),
 		subtitle: who(w.Agent, what, w.Project),
 		body:     clip(cmp.Or(oneLine(w.Ask), fallback), 240),
-		thread:   w.ChatID, collapse: w.ChatID,
+		thread:   projectGroup(w.RootCommit, n.hostID(), w.CWD, w.ChatID), collapse: w.ChatID,
 		fields: map[string]string{"host_id": n.hostID(), "chat_id": w.ChatID, "kind": "needs_you", "project": w.CWD},
 		urgent: true,
 	})
@@ -525,6 +528,9 @@ type TurnEnd struct {
 	ChatID, Agent, Project string
 	// CWD is the chat's folder, which names the project icon the phone shows.
 	CWD string
+	// RootCommit is the project's first commit, which groups its alerts
+	// (projectGroup); empty for a folder.
+	RootCommit string
 	// Sender is the device that sent the turn, empty for none.
 	Sender device.ID
 	// Kind is finished, failed or stopped (chatlive's attention kinds).
@@ -573,12 +579,28 @@ func (t TurnEnd) note(hostID string) note {
 		title:    clip(title, 80),
 		subtitle: clip(prompt, 120),
 		body:     clip(body, 240),
-		thread:   t.ChatID, collapse: "end:" + t.ChatID,
+		thread:   projectGroup(t.RootCommit, hostID, t.CWD, t.ChatID), collapse: "end:" + t.ChatID,
 		// header is who ended where, for Android's line beside the app's name.
 		fields: map[string]string{"host_id": hostID, "chat_id": t.ChatID, "kind": "turn_end", "header": ended, "project": t.CWD},
 		// The app fetches the chat's new rows, so a tap opens on the reply.
 		wake:  true,
 		reply: t.Reply,
+	}
+}
+
+// projectGroup is the stack a chat's alerts join on the phone (iOS's
+// thread-id, Android's group): one per project, so a project's chats share a
+// stack while each keeps its own alert (collapse). A repository is named by
+// its first commit, the same on every environment and every checkout; a
+// folder by its path on this host; a chat with no folder by itself.
+func projectGroup(rootCommit, hostID, cwd, chatID string) string {
+	switch {
+	case rootCommit != "":
+		return "project:" + rootCommit
+	case cwd != "":
+		return "folder:" + hostID + ":" + cwd
+	default:
+		return chatID
 	}
 }
 

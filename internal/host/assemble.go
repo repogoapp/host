@@ -766,11 +766,11 @@ func (h *Host) attention(at chatlive.Attention) {
 	// The project as every surface names it (the user's rename, else the
 	// repository, else the folder); a chat outside a listed project keeps
 	// its folder's name.
-	project := ""
+	project, root := "", ""
 	if row.CWD != "" {
 		project = filepath.Base(row.CWD)
-		if p, err := h.db.Project(row.CWD); err == nil && p.DisplayName != "" {
-			project = p.DisplayName
+		if p, err := h.db.Project(row.CWD); err == nil {
+			project, root = cmp.Or(p.DisplayName, project), p.RootCommit
 		}
 	}
 	// The phone that sent the turn gets the push; a turn the manager doesn't
@@ -784,13 +784,13 @@ func (h *Host) attention(at chatlive.Attention) {
 	if at.Kind == chatlive.AttentionApproval {
 		ask, question := push.AskOf(at.Approval)
 		go h.alerts.NeedsYouAlert(h.ctx, push.NeedsYou{
-			ChatID: at.ChatID, Agent: row.Agent, Project: project, CWD: row.CWD, Sender: sender,
+			ChatID: at.ChatID, Agent: row.Agent, Project: project, CWD: row.CWD, RootCommit: root, Sender: sender,
 			Prompt: row.LastUserMessagePreview, Title: row.Title, Question: question, Ask: ask,
 		})
 		return
 	}
 	end := push.TurnEnd{
-		ChatID: at.ChatID, Agent: row.Agent, Project: project, CWD: row.CWD, Sender: sender, Kind: at.Kind,
+		ChatID: at.ChatID, Agent: row.Agent, Project: project, CWD: row.CWD, RootCommit: root, Sender: sender, Kind: at.Kind,
 		Prompt: row.LastUserMessagePreview, Title: row.Title, Summary: at.Summary, Error: at.Error,
 	}
 	// The alert waits for the turn's rows to be saved (turnReply).

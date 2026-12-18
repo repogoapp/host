@@ -502,3 +502,39 @@ func TestPluginKeyTellsTheOthers(t *testing.T) {
 		t.Fatalf("the phone that revoked it was told: %+v", sender.Calls)
 	}
 }
+
+func TestChatAlertsStackByProject(t *testing.T) {
+	store, _ := storeWithPhones(t)
+	host := string(store.Identity().ID)
+	cases := []struct {
+		name string
+		end  TurnEnd
+		want string
+	}{
+		{"repository", TurnEnd{ChatID: "claude:s1", CWD: "/w/web", RootCommit: "abc123"}, "project:abc123"},
+		{"folder", TurnEnd{ChatID: "claude:s1", CWD: "/w/notes"}, "folder:" + host + ":/w/notes"},
+		{"no folder", TurnEnd{ChatID: "claude:s1"}, "claude:s1"},
+	}
+	for _, c := range cases {
+		sender := &pushtest.Sender{}
+		n := New(store, sender, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		n.TurnEnded(context.Background(), c.end)
+		if len(sender.Calls) != 1 {
+			t.Fatalf("%s: sent %d pushes", c.name, len(sender.Calls))
+		}
+		// Each chat still replaces only its own alert.
+		if got := opened(t, store, sender.Calls[0].Payload).Thread; got != c.want {
+			t.Errorf("%s: thread = %q, want %q", c.name, got, c.want)
+		}
+		if sender.Calls[0].CollapseID != pushseal.CollapseID(testKey, "end:claude:s1") {
+			t.Errorf("%s: collapse = %q", c.name, sender.Calls[0].CollapseID)
+		}
+	}
+
+	sender := &pushtest.Sender{}
+	New(store, sender, slog.New(slog.NewTextHandler(io.Discard, nil))).
+		NeedsYouAlert(context.Background(), NeedsYou{ChatID: "claude:s2", CWD: "/w/web", RootCommit: "abc123", Ask: "Bash: ls"})
+	if got := opened(t, store, sender.Calls[0].Payload).Thread; got != "project:abc123" {
+		t.Errorf("needs you: thread = %q", got)
+	}
+}
