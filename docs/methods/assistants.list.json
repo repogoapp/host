@@ -4,6 +4,7 @@
       "id": "id",
       "name": "name",
       "state": "state",
+      "company": "company",
       "problem": "problem",
       "action": "action",
       "message": "message",

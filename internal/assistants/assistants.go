@@ -36,9 +36,10 @@ func (s State) Active() bool { return s == Muted || s == Listening }
 
 // Assistant is one assistant and what it's doing.
 type Assistant struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	State State  `json:"state"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	State   State  `json:"state"`
+	Company string `json:"company,omitempty"`
 	// Problem is why it's Unavailable.
 	Problem string `json:"problem,omitempty"`
 	// During a session, each kept until the next: Action is what the
@@ -60,6 +61,7 @@ type lines struct {
 type driver interface {
 	id() string
 	name() string
+	company() string
 	status(context.Context) (State, error)
 	lines(context.Context) lines
 	start(context.Context) error
@@ -252,7 +254,7 @@ func (s *Service) find(id string) (driver, error) {
 // read is an assistant as it is now; one that can't be read is Unavailable.
 // During a session its lines are the latest it showed, kept once they fade.
 func (s *Service) read(ctx context.Context, d driver) Assistant {
-	a := Assistant{ID: d.id(), Name: d.name()}
+	a := Assistant{ID: d.id(), Name: d.name(), Company: d.company()}
 	st, err := d.status(ctx)
 	switch {
 	case err != nil:

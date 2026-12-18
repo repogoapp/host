@@ -161,6 +161,7 @@ Result:
 - `id` string
 - `name` string
 - `state` string
+- `company` string (omitted when empty)
 - `problem` string (omitted when empty)
 - `action` string (omitted when empty)
 - `message` string (omitted when empty)
@@ -181,6 +182,7 @@ Result:
 - `id` string
 - `name` string
 - `state` string
+- `company` string (omitted when empty)
 - `problem` string (omitted when empty)
 - `action` string (omitted when empty)
 - `message` string (omitted when empty)
@@ -202,6 +204,7 @@ Result:
 - `id` string
 - `name` string
 - `state` string
+- `company` string (omitted when empty)
 - `problem` string (omitted when empty)
 - `action` string (omitted when empty)
 - `message` string (omitted when empty)

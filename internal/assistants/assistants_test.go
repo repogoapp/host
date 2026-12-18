@@ -22,8 +22,9 @@ type fake struct {
 	starts int
 }
 
-func (*fake) id() string   { return "fake" }
-func (*fake) name() string { return "Fake" }
+func (*fake) company() string { return "example" }
+func (*fake) id() string      { return "fake" }
+func (*fake) name() string    { return "Fake" }
 
 func (f *fake) status(context.Context) (State, error) {
 	f.mu.Lock()
@@ -56,6 +57,24 @@ type sink struct{ sent []emit.Event }
 
 func (s *sink) To(device.ID, emit.Event) error { return nil }
 func (s *sink) All(ev emit.Event)              { s.sent = append(s.sent, ev) }
+
+func TestAssistantCompany(t *testing.T) {
+	if got := (skydive{}).company(); got != "openai" {
+		t.Fatalf("Skydive company = %q", got)
+	}
+	events := &sink{}
+	s := New(events, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s.drivers = []driver{&fake{state: Closed}}
+	ctx := t.Context()
+	got, err := s.Get(ctx, "fake")
+	if err != nil || got.Company != "example" {
+		t.Fatalf("get: %+v, %v", got, err)
+	}
+	list := s.publish(ctx)
+	if list[0].Company != got.Company || events.sent[0].(Changed).Assistants[0].Company != got.Company {
+		t.Fatal("list and change must identify the same company as get")
+	}
+}
 
 func TestStartStop(t *testing.T) {
 	f, events := &fake{state: Closed}, &sink{}

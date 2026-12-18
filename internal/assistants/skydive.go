@@ -44,8 +44,9 @@ var (
 	errSkydiveMenu   = errkind.New(errkind.Unavailable, "Skydive's Session menu has changed; RepoGo can't read it")
 )
 
-func (skydive) id() string   { return "skydive" }
-func (skydive) name() string { return "Skydive" }
+func (skydive) company() string { return "openai" }
+func (skydive) id() string      { return "skydive" }
+func (skydive) name() string    { return "Skydive" }
 
 func (skydive) status(context.Context) (State, error) {
 	if _, err := os.Stat(skydiveApp()); errors.Is(err, os.ErrNotExist) {
