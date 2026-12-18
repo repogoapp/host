@@ -107,6 +107,20 @@ func (s *liveSession) send(ctx context.Context, req agent.TurnRequest, io agent.
 	return s.wait(ctx, outcome)
 }
 
+// steer writes req to Claude while turnID runs. The turn still ends on its
+// own prompt's result: Claude folds the message into it rather than
+// answering it with a result of its own. A message that lands just as the
+// turn ends starts one Claude runs by itself, which the Manager adopts.
+func (s *liveSession) steer(ctx context.Context, turnID string, req agent.TurnRequest) error {
+	s.mu.Lock()
+	running := !s.closed && s.io != nil && s.outcome != nil && s.promptSent && s.io.TurnID == turnID
+	s.mu.Unlock()
+	if !running {
+		return errors.New("no Claude turn to steer")
+	}
+	return s.client.Send(ctx, userMessage(req, s.id))
+}
+
 // join runs the turn Claude started by itself as the host's: it ends with
 // Claude's result or idle, the process exiting, or a stop.
 func (s *liveSession) join(ctx context.Context, io agent.TurnIO) (agent.Result, error) {

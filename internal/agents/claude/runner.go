@@ -65,6 +65,18 @@ func (r *runner) Send(ctx context.Context, req agent.TurnRequest, io agent.TurnI
 	return result, err
 }
 
+// Steer writes req into the chat's running turn turnID. Claude reads it once
+// its current step ends and answers it in the same turn. An error means it
+// was not written, so the Manager queues it instead.
+func (r *runner) Steer(ctx context.Context, turnID string, req agent.TurnRequest) error {
+	s, ok := r.pool.Get(req.ChatID)
+	if !ok {
+		return errors.New("no Claude session for the chat")
+	}
+	defer r.pool.Release(req.ChatID, s)
+	return s.steer(ctx, turnID, req)
+}
+
 func (r *runner) OwnTurns(adopt func(chatID, cwd string)) { r.adopt = adopt }
 
 // Join runs the turn Claude started by itself in chatID's process, between

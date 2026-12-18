@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -42,7 +43,7 @@ func fakeRunner() {
 			session = os.Args[i+1]
 		}
 	}
-	var pending string
+	var pending, held string
 	for scanner.Scan() {
 		var frame struct {
 			Type      string `json:"type"`
@@ -70,11 +71,25 @@ func fakeRunner() {
 				_ = encoder.Encode(map[string]any{"type": "result", "subtype": "success", "session_id": session, "user_message_uuid": pending})
 			}
 		case "user":
-			pending = frame.UUID
 			_ = encoder.Encode(json.RawMessage(scanner.Bytes()))
 			prompt := ""
 			for _, block := range frame.Message.Content {
 				prompt += block.Text
+			}
+			// A message written while "hold" runs joins that turn, which ends
+			// on hold's own result, as Claude folds a mid-turn message in.
+			if held != "" {
+				_ = encoder.Encode(map[string]any{"type": "assistant", "session_id": session, "message": map[string]any{"id": frame.UUID, "content": []map[string]string{{"type": "text", "text": " also " + prompt}}}})
+				_ = encoder.Encode(map[string]any{"type": "result", "subtype": "success", "session_id": session, "user_message_uuid": held})
+				_ = encoder.Encode(map[string]any{"type": "system", "subtype": "session_state_changed", "state": "idle"})
+				held = ""
+				continue
+			}
+			pending = frame.UUID
+			if prompt == "hold" {
+				held = frame.UUID
+				_ = encoder.Encode(map[string]any{"type": "assistant", "session_id": session, "message": map[string]any{"id": held, "content": []map[string]string{{"type": "text", "text": "working"}}}})
+				continue
 			}
 			if prompt == "die" {
 				os.Exit(17)
@@ -543,5 +558,50 @@ func TestProviderRunsClaudeDirectly(t *testing.T) {
 	}
 	if result.SessionID == "" || text.String() != "hello" {
 		t.Fatalf("result %#v, text %q", result, text.String())
+	}
+}
+
+// A message steered into a running turn reaches Claude mid-turn, and the turn
+// ends once, on its own prompt's result; a steer for any other turn is refused.
+func TestSteerJoinsTheRunningTurn(t *testing.T) {
+	r := directTestRunner(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var mu sync.Mutex
+	var text strings.Builder
+	chatID := make(chan string, 1)
+	io := agent.TurnIO{TurnID: "turn",
+		Session: func(id, _ string) {
+			select {
+			case chatID <- agent.ChatID(agent.KindClaude, id):
+			default:
+			}
+		},
+		Emit: func(e agent.Event) { mu.Lock(); text.WriteString(e.Text); mu.Unlock() }}
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.Send(ctx, agent.TurnRequest{ChatID: "new", Cwd: t.TempDir(), Prompt: "hold"}, io)
+		done <- err
+	}()
+	id := <-chatID
+	testwait.For(t, "the turn to start", func() bool { mu.Lock(); defer mu.Unlock(); return text.String() == "working" })
+
+	if err := r.Steer(ctx, "other", agent.TurnRequest{ChatID: id, Prompt: "nope"}); err == nil {
+		t.Fatal("a steer for another turn was taken")
+	}
+	if err := r.Steer(ctx, "turn", agent.TurnRequest{ChatID: id, Prompt: "how's it going?"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	got := text.String()
+	mu.Unlock()
+	if got != "working also how's it going?" {
+		t.Fatalf("turn text %q", got)
+	}
+	if err := r.Steer(ctx, "turn", agent.TurnRequest{ChatID: id, Prompt: "late"}); err == nil {
+		t.Fatal("a steer after the turn ended was taken")
 	}
 }

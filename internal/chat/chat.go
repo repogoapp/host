@@ -241,6 +241,18 @@ func CapConfig(cfg *agent.TurnConfig, caller agent.TurnConfig) error {
 	return nil
 }
 
+// sideQuestion is prompt without a leading /btw, and whether it had one. A
+// device's /btw goes into the running turn instead of the queue (the apps
+// queue whatever is typed mid-turn), as plain text: agents run /btw only in
+// their own terminal, and between turns, so the prefix would only be refused.
+func sideQuestion(prompt string) (string, bool) {
+	rest, ok := strings.CutPrefix(strings.TrimLeft(prompt, " \t\r\n"), "/btw")
+	if !ok || rest != "" && !strings.ContainsAny(rest[:1], " \t\r\n") {
+		return prompt, false
+	}
+	return strings.TrimSpace(rest), true
+}
+
 // enqueue saves the attachments and queues req with this turn's settings,
 // or steers it into the chat's running turn.
 func (s *Service) enqueue(t Turn, req agent.TurnRequest, steer bool) (agent.TurnStatus, bool, error) {
@@ -298,6 +310,10 @@ func (s *Service) Stop(id store.ChatID) error {
 }
 
 func (s *Service) send(id store.ChatID, t Turn, steer bool) (agent.TurnStatus, bool, error) {
+	if text, ok := sideQuestion(t.Prompt); ok {
+		t.Prompt = text
+		steer = steer || t.From == nil
+	}
 	if err := t.check(); err != nil {
 		return agent.TurnStatus{}, false, err
 	}

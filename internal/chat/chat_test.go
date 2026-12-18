@@ -459,3 +459,33 @@ func TestSendToAChildCarriesItsParent(t *testing.T) {
 		t.Fatalf("queued parent %q, want codex:parent", rec.last.Parent)
 	}
 }
+
+// A device's /btw goes into the running turn as plain text rather than the
+// queue; an agent's loses the prefix but still only sends.
+func TestBtwSteersWithoutThePrefix(t *testing.T) {
+	svc, rec, _ := newService(t, agent.KindClaude)
+	if _, err := svc.Send("claude:sess-1", chat.Turn{Prompt: "  /btw how's it going?"}); err != nil {
+		t.Fatal(err)
+	}
+	if rec.steers != 1 || rec.last.Prompt != "how's it going?" {
+		t.Fatalf("device /btw: %d steers, prompt %q", rec.steers, rec.last.Prompt)
+	}
+	from := &chat.Caller{ChatID: "claude:other", Config: agent.TurnConfig{PermissionMode: agent.PermissionApprovalRequired}}
+	if _, err := svc.Send("claude:sess-1", chat.Turn{Prompt: "/btw\nstatus?", From: from}); err != nil {
+		t.Fatal(err)
+	}
+	if rec.steers != 1 || rec.last.Prompt != "status?" {
+		t.Fatalf("agent /btw: %d steers, prompt %q", rec.steers, rec.last.Prompt)
+	}
+	for _, prompt := range []string{"/btwx", "say /btw hi"} {
+		if _, err := svc.Send("claude:sess-1", chat.Turn{Prompt: prompt}); err != nil {
+			t.Fatal(err)
+		}
+		if rec.steers != 1 || rec.last.Prompt != prompt {
+			t.Fatalf("%q: %d steers, prompt %q", prompt, rec.steers, rec.last.Prompt)
+		}
+	}
+	if _, err := svc.Send("claude:sess-1", chat.Turn{Prompt: "/btw"}); err == nil {
+		t.Fatal("an empty /btw was sent")
+	}
+}
