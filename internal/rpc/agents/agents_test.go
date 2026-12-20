@@ -7,16 +7,8 @@ import (
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/agentcatalog"
 	"github.com/repogoapp/host/internal/clitool"
-	"github.com/repogoapp/host/internal/files"
-	"github.com/repogoapp/host/internal/projectagent"
 	"github.com/repogoapp/host/internal/rpc"
 )
-
-type listed []projectagent.ProjectAgent
-
-func (l listed) ProjectAgents(string) ([]projectagent.ProjectAgent, error) { return l, nil }
-
-func (l listed) ProjectAgentIcon(string, string) string { return "" }
 
 type catalogs map[agent.Kind]agentcatalog.Catalog
 
@@ -25,18 +17,16 @@ func (c catalogs) Last(kind agent.Kind) (agentcatalog.Catalog, bool) {
 	return catalog, ok
 }
 
-// The picker gets one list: the environment's agents, then the project's,
-// each in the shape chats.start takes. An environment agent's options are its
-// cached catalog's; one not read yet lists none.
-func TestListIsTheEnvironmentsAgentsThenTheProjects(t *testing.T) {
-	dir := t.TempDir()
+// The picker gets one list: the environment's agents, each in the shape
+// chats.start takes. An agent's options are its cached catalog's; one not read
+// yet lists none. It's the same with no project and with the one a shipped
+// app still sends.
+func TestListIsTheEnvironmentsAgents(t *testing.T) {
 	d := Deps{
-		Files: files.New(files.Config{Roots: files.StaticRoots{dir}}),
 		Environment: agent.Providers{
 			{Tool: clitool.Tool{Kind: "claude", Name: "Claude"}},
 			{Tool: clitool.Tool{Kind: "codex", Name: "Codex"}},
 		},
-		Project: listed{{ID: "helper", Name: "Helper", Models: []projectagent.ProjectAgentModel{{ID: "s", Name: "Sonnet"}}, Model: "s"}},
 		Catalog: catalogs{"claude": {
 			Models: []agentcatalog.Model{
 				{ID: "opus", Name: "Opus", Efforts: []string{"high", "max"}, DefaultEffort: "high"},
@@ -45,9 +35,13 @@ func TestListIsTheEnvironmentsAgentsThenTheProjects(t *testing.T) {
 			DefaultModel: "opus",
 		}},
 	}
-	got, err := d.list(t.Context(), rpc.Caller{}, ListParams{Project: dir})
+	got, err := d.list(t.Context(), rpc.Caller{}, ListParams{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	old, err := d.list(t.Context(), rpc.Caller{}, ListParams{Project: "/not/a/root"})
+	if err != nil || !reflect.DeepEqual(old, got) {
+		t.Fatalf("a project changes the list: %+v, %v", old.Agents, err)
 	}
 	want := []AgentChoice{
 		{Agent: "claude", Name: "Claude",
@@ -55,8 +49,6 @@ func TestListIsTheEnvironmentsAgentsThenTheProjects(t *testing.T) {
 			Model:  "opus", Modes: []string{"agent", "plan"},
 			PermissionModes: []string{"approval-required", "auto-accept-edits", "full-access"}},
 		{Agent: "codex", Name: "Codex"},
-		{Agent: string(agent.KindProject), ProjectAgent: "helper", Name: "Helper",
-			Models: []AgentModel{{ID: "s", Name: "Sonnet"}}, Model: "s"},
 	}
 	if !reflect.DeepEqual(got.Agents, want) {
 		t.Fatalf("got %+v", got.Agents)

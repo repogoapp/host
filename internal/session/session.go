@@ -66,10 +66,6 @@ type Meta struct {
 	// itself; empty leaves it to the agent's catalog.
 	ModelLabel string `json:"model_label,omitempty"`
 
-	// ProjectAgent is which of the project's agents (its own or global) the
-	// session ran; empty for every other agent.
-	ProjectAgent string `json:"project_agent,omitempty"`
-
 	// Settings is what the newest turn ran with, as the transcript records it.
 	Settings Settings `json:"settings"`
 }

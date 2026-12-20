@@ -40,7 +40,6 @@ Signal: not replayed; a missed one is recovered by refetching.
 - `events` [object{Message}]
 - `cwd` string
 - `agent` string
-- `project_agent` string (omitted when empty)
 - `generation` int
 - `cache_epoch` string (omitted when empty)
 - `event_count` int
@@ -98,8 +97,6 @@ Signal: not replayed; a missed one is recovered by refetching.
 - `context_size` int (omitted when empty)
 - `model` string (omitted when empty)
 - `model_label` string (omitted when empty)
-- `project_agent` string (omitted when empty)
-- `project_agent_icon` string (omitted when empty)
 - `permission_mode` string (omitted when empty)
 - `mode` string (omitted when empty)
 - `reasoning_level` string (omitted when empty)

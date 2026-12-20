@@ -153,8 +153,6 @@ type StartParams struct {
 	Cwd   string    `json:"cwd" doc:"The project's folder"`
 	Agent string    `json:"agent" doc:"claude or codex"`
 	Title string    `json:"title" doc:"The chat's name; empty has its agent name it after the start"`
-	// ProjectAgent names one of the project's own agents when Agent is acp.
-	ProjectAgent string `json:"project_agent,omitempty"`
 	// Child is for an agent starting a chat: unset or true starts one under
 	// the calling chat, out of the drawer; false opens one for the user.
 	Child *bool `json:"child,omitempty" doc:"For an agent: false opens a normal chat for the user; omit to start one under this chat"`

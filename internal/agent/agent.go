@@ -101,10 +101,6 @@ type TurnRequest struct {
 	// Empty leaves the chat to the prompt's opening words.
 	Title string `json:"title,omitempty"`
 
-	// ProjectAgent is the plugin folder in ~/.repogo/plugins whose agent a new
-	// ACP chat runs; an existing chat knows its own.
-	ProjectAgent string `json:"project_agent,omitempty"`
-
 	// Provider-side conversation to continue. Empty starts fresh. This is the
 	// provider's own id, not ours — we do not reimplement conversation state
 	// the CLI already keeps.

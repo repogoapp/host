@@ -17,7 +17,6 @@ import (
 	"github.com/repogoapp/host/internal/hostsetup"
 	mcpcore "github.com/repogoapp/host/internal/mcp"
 	pluginscore "github.com/repogoapp/host/internal/plugins"
-	"github.com/repogoapp/host/internal/projectagent"
 	"github.com/repogoapp/host/internal/rpc"
 	catalogrpc "github.com/repogoapp/host/internal/rpc/catalog"
 )
@@ -27,7 +26,7 @@ type readResult struct {
 }
 
 // TestEnvironmentReadListsFromHome is the environment alone: its agents, and
-// the plugins and servers read at home, with no project agents or host tools.
+// the plugins and servers read at home, with no host tools.
 func TestEnvironmentReadListsFromHome(t *testing.T) {
 	f := newFixture(t)
 	text := f.read(t, map[string]any{})
@@ -36,7 +35,7 @@ func TestEnvironmentReadListsFromHome(t *testing.T) {
 			t.Errorf("read missing %q:\n%s", want, text)
 		}
 	}
-	for _, unwanted := range []string{"Project agents:", "RepoGo:"} {
+	for _, unwanted := range []string{"RepoGo:"} {
 		if strings.Contains(text, unwanted) {
 			t.Errorf("an environment's read has %q:\n%s", unwanted, text)
 		}
@@ -46,12 +45,12 @@ func TestEnvironmentReadListsFromHome(t *testing.T) {
 	}
 }
 
-// TestProjectReadAddsItsAgentsAndHostTools reads the project's folder, its
-// own agents and the router's Tool methods.
-func TestProjectReadAddsItsAgentsAndHostTools(t *testing.T) {
+// TestProjectReadAddsHostTools reads the project's folder and the router's
+// Tool methods.
+func TestProjectReadAddsHostTools(t *testing.T) {
 	f := newFixture(t)
 	text := f.read(t, map[string]any{"project": f.project})
-	for _, want := range []string{"Project agents:\n- Helper (helper): ready.", "RepoGo:\n- repogo:t.status(): A test read."} {
+	for _, want := range []string{"RepoGo:\n- repogo:t.status(): A test read."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("read missing %q:\n%s", want, text)
 		}
@@ -122,8 +121,8 @@ func newFixture(t *testing.T) *fixture {
 		rpc.Tool("A test read."), rpc.Read)
 	catalogrpc.Register(f.router, catalogrpc.Deps{
 		Files: files.New(files.Config{Roots: files.StaticRoots{root}}), Home: f.home,
-		Setup:         hostsetup.Sources{Tools: f.tools, Catalog: fakeCatalog{}},
-		ProjectAgents: fakeProjectAgents{}, Plugins: f.plugins, MCP: f.mcp, Wait: 200 * time.Millisecond,
+		Setup:   hostsetup.Sources{Tools: f.tools, Catalog: fakeCatalog{}},
+		Plugins: f.plugins, MCP: f.mcp, Wait: 200 * time.Millisecond,
 	})
 	return f
 }
@@ -221,11 +220,3 @@ type fakeCatalog struct{}
 func (fakeCatalog) One(context.Context, agent.Kind, agentcatalog.Install, bool) agentcatalog.Catalog {
 	return agentcatalog.Catalog{Name: "Claude", Models: []agentcatalog.Model{{ID: "opus", Name: "Opus"}}}
 }
-
-type fakeProjectAgents struct{}
-
-func (fakeProjectAgents) ProjectAgents(string) ([]projectagent.ProjectAgent, error) {
-	return []projectagent.ProjectAgent{{ID: "helper", Name: "Helper"}}, nil
-}
-
-func (fakeProjectAgents) ProjectAgentIcon(string, string) string { return "" }

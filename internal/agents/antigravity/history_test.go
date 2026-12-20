@@ -174,7 +174,7 @@ func TestDesktopAppChatsAreListedAndRead(t *testing.T) {
 	if cwd, ok := p.adoptable("desk"); !ok || cwd != work {
 		t.Fatalf("adoptable %q %v", cwd, ok)
 	}
-	base := manifest(work)
+	base := launch(work)
 	if m := p.process(base, "desk"); m.Args[0] != "--app_data_dir=app" || m.Key() == base.Key() || m.Fingerprint == base.Fingerprint {
 		t.Fatalf("app process %+v", m)
 	}

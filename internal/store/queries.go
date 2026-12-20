@@ -22,8 +22,8 @@ package store
 // Writes 2 and 3 above. The generation bump is a parameter: it means "the
 // history you hold is gone", so an append, which a reader keeps, must not bump it.
 const sessionUpsert = `
-INSERT INTO sessions (agent, session_id, cwd, title, summary, path, created_at, updated_at, size_bytes, event_count, content_hash, generation, synced_at, context_used, context_size, model, model_label, model_at, project_agent, permission_mode, mode, reasoning_level, fast_mode, last_message_at, rev)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?)
+INSERT INTO sessions (agent, session_id, cwd, title, summary, path, created_at, updated_at, size_bytes, event_count, content_hash, generation, synced_at, context_used, context_size, model, model_label, model_at, permission_mode, mode, reasoning_level, fast_mode, last_message_at, rev)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(agent, session_id) DO UPDATE SET
   cwd = excluded.cwd, summary = excluded.summary, path = excluded.path,
   -- The agent's own title (a rename, its generated one) always wins. Opening
@@ -42,7 +42,6 @@ ON CONFLICT(agent, session_id) DO UPDATE SET
   model = CASE WHEN excluded.model != '' AND excluded.model_at >= sessions.model_at THEN excluded.model ELSE sessions.model END,
   model_label = CASE WHEN excluded.model != '' AND excluded.model_at >= sessions.model_at THEN excluded.model_label ELSE sessions.model_label END,
   model_at = CASE WHEN excluded.model != '' AND excluded.model_at >= sessions.model_at THEN excluded.model_at ELSE sessions.model_at END,
-  project_agent = excluded.project_agent,
   permission_mode = CASE WHEN excluded.permission_mode != '' THEN excluded.permission_mode ELSE sessions.permission_mode END,
   mode = CASE WHEN excluded.mode != '' THEN excluded.mode ELSE sessions.mode END,
   reasoning_level = CASE WHEN excluded.reasoning_level != '' THEN excluded.reasoning_level ELSE sessions.reasoning_level END,

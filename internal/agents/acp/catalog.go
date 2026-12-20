@@ -3,8 +3,6 @@ package acp
 import (
 	"context"
 	"errors"
-
-	"github.com/repogoapp/host/internal/projectagent"
 )
 
 // ModelChoice is one model a shipped agent's sessions offer: its id as the
@@ -22,11 +20,11 @@ type ModelChoice struct {
 // option's category). Opening a session records
 // no conversation until it is prompted.
 func (p *Provider) Models(ctx context.Context, cwd, effort string) ([]ModelChoice, error) {
-	m, err := p.cfg.Find(cwd, "")
+	m, err := p.cfg.Find(cwd)
 	if err != nil {
 		return nil, err
 	}
-	proc, err := p.start(ctx, m, "")
+	proc, err := p.start(ctx, m)
 	if err != nil {
 		return nil, err
 	}
@@ -61,6 +59,3 @@ func (p *Provider) Models(ctx context.Context, cwd, effort string) ([]ModelChoic
 	}
 	return out, nil
 }
-
-// Manifest is the agent a chat in cwd runs, for a caller that names it.
-func (p *Provider) Manifest(cwd string) (projectagent.Manifest, error) { return p.cfg.Find(cwd, "") }

@@ -14,7 +14,6 @@ import (
 	"github.com/repogoapp/host/internal/hostsetup"
 	mcpcore "github.com/repogoapp/host/internal/mcp"
 	pluginscore "github.com/repogoapp/host/internal/plugins"
-	"github.com/repogoapp/host/internal/projectagent"
 	"github.com/repogoapp/host/internal/rpc"
 )
 
@@ -26,10 +25,9 @@ type Deps struct {
 	Files *files.Service
 	// Home is where an environment's read lists from: its own plugins and the
 	// MCP servers on everywhere.
-	Home          string
-	Setup         hostsetup.Sources
-	ProjectAgents projectagent.Lister
-	Plugins       interface {
+	Home    string
+	Setup   hostsetup.Sources
+	Plugins interface {
 		Plugins(ctx context.Context, path string) ([]pluginscore.Listed, error)
 	}
 	MCP interface {
@@ -56,8 +54,8 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "catalog.read", d.read)
 }
 
-// read is the environment's agents, plugins and MCP servers, or with a project
-// its own agents and the host's tools too; with a name, that one in full.
+// read is the environment's agents, plugins and MCP servers,
+// with a project the host's tools too; with a name, that one in full.
 func (d Deps) read(ctx context.Context, _ rpc.Caller, p ReadParams) (ReadResult, error) {
 	path := d.Home
 	if p.Project != "" {
@@ -72,9 +70,6 @@ func (d Deps) read(ctx context.Context, _ rpc.Caller, p ReadParams) (ReadResult,
 	plugins := startIf(whole || !server, func() ([]pluginscore.Listed, error) { return d.plugins(ctx, path) })
 	servers := startIf(whole || server, func() ([]mcpcore.ServerTools, error) { return d.MCP.Tools(ctx, path, true), nil })
 	agents := startIf(whole, func() ([]hostsetup.Agent, error) { return hostsetup.Agents(ctx, d.Setup, false), nil })
-	projectAgents := startIf(whole && p.Project != "", func() ([]projectagent.ProjectAgent, error) {
-		return d.ProjectAgents.ProjectAgents(path)
-	})
 
 	wait, cancel := context.WithTimeout(ctx, d.Wait)
 	defer cancel()
@@ -86,7 +81,6 @@ func (d Deps) read(ctx context.Context, _ rpc.Caller, p ReadParams) (ReadResult,
 		return ReadResult{Text: text}, err
 	}
 	parts.Agents, parts.AgentsErr = await(wait, agents)
-	parts.ProjectAgents, parts.ProjectAgentsErr = await(wait, projectAgents)
 	if p.Project != "" {
 		parts.HostTools = d.hostTools()
 	}

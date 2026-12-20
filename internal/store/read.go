@@ -109,13 +109,6 @@ type Chat struct {
 	// What a phone shows for Model; see Stamp.
 	ModelLabel string `json:"model_label,omitempty"`
 
-	// Which of the project's own agents the chat runs, for agents and cards
-	// reading the list; omitted for every other agent.
-	ProjectAgent string `json:"project_agent,omitempty"`
-	// ProjectAgentIcon is that agent's icon from its agent.json, as
-	// agents.list sends it; see Stamp.
-	ProjectAgentIcon string `json:"project_agent_icon,omitempty"`
-
 	// What the newest turn ran with, read from the transcript; omitted when
 	// unknown. The same names and values chats.send takes.
 	PermissionMode string `json:"permission_mode,omitempty"`
@@ -144,16 +137,13 @@ type Chat struct {
 }
 
 // Stamp adds what the cache does not store, for a row leaving this host: the
-// host it lives on, what a phone shows for its model when the agent did not
-// name it, and a project agent's icon, read now so an edit shows at once.
-func (c *Chat) Stamp(host string, modelLabel func(agent.Kind, string) string, agentIcon func(cwd, projectAgent string) string) {
+// host it lives on, and what a phone shows for its model when the agent did
+// not name it.
+func (c *Chat) Stamp(host string, modelLabel func(agent.Kind, string) string) {
 	c.HostID = host
 	// A label saved as the CLI wrote it (an Antigravity chat's "Orchestrator
 	// (Neon)") reads as the picker's row does.
 	c.ModelLabel = modelname.Display(cmp.Or(c.ModelLabel, modelLabel(agent.Kind(c.Agent), c.Model)))
-	if c.ProjectAgent != "" {
-		c.ProjectAgentIcon = agentIcon(c.CWD, c.ProjectAgent)
-	}
 }
 
 // Message is one normalized event.
@@ -177,8 +167,6 @@ type Page struct {
 	// Where the conversation is happening.
 	Cwd   string `json:"cwd"`
 	Agent string `json:"agent"`
-	// ProjectAgent is which of the project's own agents the chat runs; see Chat.
-	ProjectAgent string `json:"project_agent,omitempty"`
 
 	// Generation the rows came from. A client whose held generation differs
 	// must drop everything it has for this chat and refetch from index 0.
@@ -266,7 +254,7 @@ type ChatPage struct {
 // numbers, the queue's count and version), for queryChats.
 const chatSelect = `
 SELECT 0 AS search_rank, s.agent, s.session_id, s.title, s.summary,
-  COALESCE((SELECT e.text FROM events e WHERE e.sid = s.sid AND e.kind = 'user_message' ORDER BY e.idx DESC LIMIT 1), ''), s.cwd, s.created_at, s.updated_at, s.activity_at, s.context_used, s.context_size, s.model, s.model_label, s.project_agent, s.permission_mode, s.mode, s.reasoning_level, s.fast_mode, s.status, s.status_at, s.last_turn_started_at, s.last_turn_finished_at, m.resolved_at, m.pinned_at, COALESCE(m.parent_id, ''), s.rev, COALESCE(v.number, 0),
+  COALESCE((SELECT e.text FROM events e WHERE e.sid = s.sid AND e.kind = 'user_message' ORDER BY e.idx DESC LIMIT 1), ''), s.cwd, s.created_at, s.updated_at, s.activity_at, s.context_used, s.context_size, s.model, s.model_label, s.permission_mode, s.mode, s.reasoning_level, s.fast_mode, s.status, s.status_at, s.last_turn_started_at, s.last_turn_finished_at, m.resolved_at, m.pinned_at, COALESCE(m.parent_id, ''), s.rev, COALESCE(v.number, 0),
   (SELECT COUNT(*) FROM state.queued_turns t WHERE t.chat_id = s.agent || ':' || s.session_id), COALESCE(q.rev, 0)
 FROM sessions s LEFT JOIN state.chat_marks m ON m.agent = s.agent AND m.session_id = s.session_id
 LEFT JOIN state.voice_numbers v ON v.agent = s.agent AND v.session_id = s.session_id
@@ -289,7 +277,7 @@ func readChats(db querier, query string, args ...any) ([]Chat, error) {
 		var c Chat
 		var agent, sessionID string
 		if err := rows.Scan(&c.SearchRank, &agent, &sessionID, &c.Title, &c.Summary, &c.LastUserMessagePreview, &c.CWD,
-			&c.CreatedAt, &c.UpdatedAt, &c.ActivityAt, &c.ContextUsed, &c.ContextSize, &c.Model, &c.ModelLabel, &c.ProjectAgent, &c.PermissionMode, &c.Mode, &c.ReasoningLevel, &c.FastMode, &c.Status, &c.StatusAt,
+			&c.CreatedAt, &c.UpdatedAt, &c.ActivityAt, &c.ContextUsed, &c.ContextSize, &c.Model, &c.ModelLabel, &c.PermissionMode, &c.Mode, &c.ReasoningLevel, &c.FastMode, &c.Status, &c.StatusAt,
 			&c.LastTurnStartedAt, &c.LastTurnFinishedAt, &c.ResolvedAt, &c.PinnedAt, &c.ParentID, &c.Revision, &c.VoiceNumber,
 			&c.QueuedCount, &c.QueueRevision); err != nil {
 			return nil, err
@@ -666,8 +654,8 @@ func header(r reader, id ChatID) (Page, int64, error) {
 	page := Page{ChatID: id, Agent: agent}
 	var sid int64
 	err = r.QueryRow(
-		`SELECT sid, generation, event_count, cwd, project_agent FROM sessions WHERE agent = ? AND session_id = ?`,
-		agent, sessionID).Scan(&sid, &page.Generation, &page.EventCount, &page.Cwd, &page.ProjectAgent)
+		`SELECT sid, generation, event_count, cwd FROM sessions WHERE agent = ? AND session_id = ?`,
+		agent, sessionID).Scan(&sid, &page.Generation, &page.EventCount, &page.Cwd)
 	if err == sql.ErrNoRows {
 		return Page{}, 0, fmt.Errorf("%w: chat %q", ErrNotFound, id)
 	}

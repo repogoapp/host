@@ -51,21 +51,12 @@ func (s *Sessions) List() ([]session.Meta, error) {
 		}
 		out = append(out, session.Meta{
 			ID: strings.TrimSuffix(filepath.Base(f.Path), ".jsonl"), Agent: s.kind,
-			Cwd: infos[i].Cwd, Title: infos[i].Title, Path: f.Path, ProjectAgent: s.projectAgent(infos[i].Agent),
+			Cwd: infos[i].Cwd, Title: infos[i].Title, Path: f.Path,
 			Model: infos[i].Model, ModelLabel: infos[i].ModelName, ModelAt: infos[i].ModelAt,
 			UpdatedAt: f.Info.ModTime(), SizeBytes: f.Info.Size(),
 		})
 	}
 	return out, nil
-}
-
-// projectAgent is which of the environment's agents a chat runs; a shipped
-// agent's chats name none.
-func (s *Sessions) projectAgent(recorded string) string {
-	if s.kind != agent.KindProject {
-		return ""
-	}
-	return recorded
 }
 
 func (s *Sessions) peek(path string, info os.FileInfo) chatInfo {

@@ -8,18 +8,12 @@ import (
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/agentcatalog"
-	"github.com/repogoapp/host/internal/files"
-	"github.com/repogoapp/host/internal/modelname"
-	"github.com/repogoapp/host/internal/projectagent"
 	"github.com/repogoapp/host/internal/rpc"
 )
 
 type Deps struct {
-	Files *files.Service
 	// Environment is the agents this host installs and signs in.
 	Environment agent.Providers
-	// Project lists each project's own agents.
-	Project projectagent.Lister
 	// Catalog is what each environment agent's CLI last said it offers.
 	Catalog interface {
 		Last(kind agent.Kind) (agentcatalog.Catalog, bool)
@@ -27,8 +21,10 @@ type Deps struct {
 }
 
 type ListParams struct {
-	// Project is the project's folder on this host.
-	Project string `json:"project" doc:"The project's folder"`
+	// Project is ignored: every project offers the same agents. Hosts before 0.1.59
+	// require it, so apps and agents still send it to an environment that
+	// may be older; drop the field once those are gone.
+	Project string `json:"project,omitempty" doc:"A project's folder. Ignored here, the list is the same for every project, but send one when calling another environment, which may run an older host that requires it"`
 }
 
 type ListResult struct {
@@ -37,13 +33,10 @@ type ListResult struct {
 
 // AgentChoice is one agent the picker offers, as chats.start takes it: Model
 // is the default of Models; Modes and PermissionModes are the values its
-// config's mode and permission_mode accept. Icon is an https image or a logo name.
+// config's mode and permission_mode accept.
 type AgentChoice struct {
 	Agent           string       `json:"agent"`
-	ProjectAgent    string       `json:"project_agent,omitempty"`
 	Name            string       `json:"name"`
-	Icon            string       `json:"icon,omitempty"`
-	Error           string       `json:"error,omitempty"`
 	Models          []AgentModel `json:"models,omitempty"`
 	Model           string       `json:"model,omitempty"`
 	Modes           []string     `json:"modes,omitempty"`
@@ -52,34 +45,25 @@ type AgentChoice struct {
 
 // AgentModel is one model: ID as chats.start's config takes it, and the
 // efforts its reasoning_level accepts, DefaultEffort when none is set.
-// Icon is as AgentChoice's.
 type AgentModel struct {
 	ID            string   `json:"id"`
 	Name          string   `json:"name"`
-	Icon          string   `json:"icon,omitempty"`
 	Efforts       []string `json:"efforts,omitempty"`
 	DefaultEffort string   `json:"default_effort,omitempty"`
 }
 
 func Register(r *rpc.Router, d Deps) {
-	rpc.Add(r, "agents.list", d.list, rpc.MCP, rpc.Tool("The agents a chat in a project can start with, "+
+	rpc.Add(r, "agents.list", d.list, rpc.MCP, rpc.Tool("The agents a chat can start with, "+
 		"for chats.start: each one's models, default model, the efforts (reasoning_level) each "+
-		"model accepts, and its modes and permission modes."), rpc.Read)
+		"model accepts, and its modes and permission modes. The same in every project; pass a "+
+		"project folder anyway when calling another environment, whose host may be older."), rpc.Read)
 }
 
-// list is the environment's agents, in the host's order, then the
-// project's own by folder name. An environment agent's options are its cached
-// catalog, so listing never waits on a CLI; one not read yet has none.
-func (d Deps) list(_ context.Context, _ rpc.Caller, p ListParams) (ListResult, error) {
-	path, err := d.Files.Contain(p.Project)
-	if err != nil {
-		return ListResult{}, err
-	}
-	project, err := d.Project.ProjectAgents(path)
-	if err != nil {
-		return ListResult{}, err
-	}
-	out := make([]AgentChoice, 0, len(d.Environment)+len(project))
+// list is the environment's agents, in the host's order. An agent's options
+// are its cached catalog, so listing never waits on a CLI; one not read yet
+// has none. The list is the same for every project, so p.Project isn't read.
+func (d Deps) list(_ context.Context, _ rpc.Caller, _ ListParams) (ListResult, error) {
+	out := make([]AgentChoice, 0, len(d.Environment))
 	for _, a := range d.Environment {
 		choice := AgentChoice{Agent: string(a.Kind()), Name: a.Tool.Name}
 		if catalog, ok := d.Catalog.Last(a.Kind()); ok {
@@ -88,12 +72,6 @@ func (d Deps) list(_ context.Context, _ rpc.Caller, p ListParams) (ListResult, e
 			choice.Modes, choice.PermissionModes = turnModes, turnPermissions
 		}
 		out = append(out, choice)
-	}
-	for _, a := range project {
-		out = append(out, AgentChoice{
-			Agent: string(agent.KindProject), ProjectAgent: a.ID, Name: a.Name, Icon: a.Icon,
-			Error: a.Error, Models: projectModels(a.Models), Model: a.Model,
-		})
 	}
 	return ListResult{Agents: out}, nil
 }
@@ -115,21 +93,6 @@ func catalogModels(models []agentcatalog.Model) []AgentModel {
 			continue
 		}
 		out = append(out, AgentModel{ID: m.ID, Name: m.Name, Efforts: m.Efforts, DefaultEffort: m.DefaultEffort})
-	}
-	return out
-}
-
-// projectModels is a project agent's models, named like an environment
-// agent's: its manifest and a list saved off an earlier session carry the
-// names as written.
-func projectModels(models []projectagent.ProjectAgentModel) []AgentModel {
-	named := make([]modelname.Model, len(models))
-	for i, m := range models {
-		named[i] = modelname.Model{ID: m.ID, Name: m.Name}
-	}
-	var out []AgentModel
-	for i, name := range modelname.Unique(named) {
-		out = append(out, AgentModel{ID: models[i].ID, Name: name, Icon: models[i].Icon})
 	}
 	return out
 }

@@ -90,13 +90,13 @@
   {
     "name": "agents_list",
     "method": "agents.list",
-    "description": "The agents a chat in a project can start with, for chats.start: each one's models, default model, the efforts (reasoning_level) each model accepts, and its modes and permission modes.",
+    "description": "The agents a chat can start with, for chats.start: each one's models, default model, the efforts (reasoning_level) each model accepts, and its modes and permission modes. The same in every project; pass a project folder anyway when calling another environment, whose host may be older.",
     "read_only": true,
     "mcp": true,
     "input_schema": {
       "properties": {
         "project": {
-          "description": "The project's folder",
+          "description": "A project's folder. Ignored here, the list is the same for every project, but send one when calling another environment, which may run an older host that requires it",
           "type": "string"
         }
       },
@@ -365,9 +365,6 @@
         },
         "cwd": {
           "description": "The project's folder",
-          "type": "string"
-        },
-        "project_agent": {
           "type": "string"
         },
         "title": {

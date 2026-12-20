@@ -33,7 +33,6 @@ import (
 	"github.com/repogoapp/host/internal/permissions"
 	pluginscore "github.com/repogoapp/host/internal/plugins"
 	projectcore "github.com/repogoapp/host/internal/project"
-	"github.com/repogoapp/host/internal/projectagent"
 	"github.com/repogoapp/host/internal/projectsync"
 	"github.com/repogoapp/host/internal/reminder"
 	"github.com/repogoapp/host/internal/remotehost"
@@ -111,8 +110,6 @@ type Config struct {
 	Tools *clitool.Inventory
 	// Agents is each agent's definition, for its resume command.
 	Agents agent.Providers
-	// ProjectAgents lists each project's own agents, models included.
-	ProjectAgents projectagent.Lister
 
 	// Chats is every chat workflow; Live streams one to the devices watching.
 	Chats *chat.Service
@@ -224,10 +221,10 @@ func New(cfg Config) (*rpc.Router, error) {
 	portsrpc.Register(r)
 	screensrpc.Register(r, screensrpc.Deps{Screens: cfg.Screens})
 	agentsrpc.Register(r, agentsrpc.Deps{
-		Files: cfg.Files, Environment: cfg.Agents, Project: cfg.ProjectAgents, Catalog: cfg.AgentCatalog,
+		Environment: cfg.Agents, Catalog: cfg.AgentCatalog,
 	})
 	catalogrpc.Register(r, catalogrpc.Deps{
-		Files: cfg.Files, Home: cfg.Home, Setup: setup, ProjectAgents: cfg.ProjectAgents,
+		Files: cfg.Files, Home: cfg.Home, Setup: setup,
 		Plugins: cfg.Plugins, MCP: cfg.MCP, Wait: catalogrpc.Wait,
 	})
 	forwardrpc.Register(r, forwardrpc.Deps{Fetcher: cfg.Fetcher, Pipes: cfg.Pipes})

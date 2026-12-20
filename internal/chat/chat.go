@@ -44,8 +44,6 @@ type Deps struct {
 
 	// ModelLabel names a row's model for the phone, from the agent's catalog.
 	ModelLabel func(agent.Kind, string) string
-	// AgentIcon is a project agent's icon for its chats' rows.
-	AgentIcon func(cwd, projectAgent string) string
 
 	// Cache is not the copy of record, the provider files are, so every
 	// method here tolerates it being stale.
@@ -126,7 +124,7 @@ func (s *Service) Sync(ctx context.Context, req store.SyncParams) (store.SyncRes
 func (s *Service) stamp(c *store.Chat) { s.Stamp(c) }
 
 // Stamp fills in what a chat row carries beyond the cache, as chats.info sends it.
-func (s *Service) Stamp(c *store.Chat) { c.Stamp(string(s.d.Self), s.d.ModelLabel, s.d.AgentIcon) }
+func (s *Service) Stamp(c *store.Chat) { c.Stamp(string(s.d.Self), s.d.ModelLabel) }
 
 // Queue is one chat's queued turns, read from state.db, where the Manager
 // saves every change to them.
@@ -356,8 +354,6 @@ type Start struct {
 	// Title names the chat. Empty has its agent name it after the start, on
 	// the turn's model (see nameLater); until then it shows the prompt's opening words.
 	Title string
-	// ProjectAgent is the project's own agent an acp chat runs.
-	ProjectAgent string
 	// Parent is the chat whose agent starts this one; empty for the user's.
 	Parent string
 }
@@ -382,7 +378,7 @@ func (s *Service) Start(where Start, t Turn) (agent.TurnStatus, error) {
 	// No chat id yet: the Manager queues the turn under a placeholder and
 	// renames it once the provider opens the session.
 	status, _, err := s.enqueue(t, agent.TurnRequest{
-		Cwd: path, Agent: agent.Kind(where.Agent), Title: title, ProjectAgent: where.ProjectAgent, Parent: where.Parent,
+		Cwd: path, Agent: agent.Kind(where.Agent), Title: title, Parent: where.Parent,
 	}, false)
 	if err == nil && title == "" && strings.TrimSpace(t.Prompt) != "" {
 		go s.nameLater(status.TurnID, agent.Kind(where.Agent), t.Config.Model, t.Prompt)

@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/repogoapp/host/internal/agent"
-	"github.com/repogoapp/host/internal/projectagent"
 )
 
 // shipped is a runner for a shipped agent, the fake one, configured by cfg.
@@ -27,8 +26,8 @@ func shipped(t *testing.T, cfg Config, env ...string) (*Provider, string) {
 	}
 	dir := t.TempDir()
 	cfg.Kind, cfg.Name, cfg.Home = "shipped", "Shipped", "shipped"
-	cfg.Find = func(cwd, _ string) (projectagent.Manifest, error) {
-		return projectagent.Manifest{ID: "shipped", Name: "Shipped", Command: executable,
+	cfg.Find = func(cwd string) (Launch, error) {
+		return Launch{ID: "shipped", Name: "Shipped", Command: executable,
 			Dir: filepath.Dir(executable), Project: cwd, Fingerprint: executable}, nil
 	}
 	p := NewWith(agent.Dependencies{Root: t.TempDir(), Context: t.Context(), Env: append([]string{"REPOGO_FAKE_ACP=1"}, env...),
@@ -146,7 +145,7 @@ func TestEditsAreNamedByTheirFile(t *testing.T) {
 func TestTheAgentsTitleNamesTheChatOnce(t *testing.T) {
 	dir, root := project(t)
 	p := provider(t, root)
-	first := send(t, p, agent.TurnRequest{Cwd: dir, ProjectAgent: "fake", Prompt: "hello"}, allowAll)
+	first := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "hello"}, allowAll)
 	metas, _ := p.Sessions().List()
 	if first.err != nil || len(metas) != 1 || metas[0].Title != "Greeting" {
 		t.Fatalf("err %v metas %+v", first.err, metas)

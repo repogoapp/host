@@ -8,15 +8,14 @@ import (
 	"sync"
 
 	"github.com/repogoapp/host/internal/modelname"
-	"github.com/repogoapp/host/internal/projectagent"
 )
 
 // agentModels is the model option an agent reported for its sessions: the
 // option's id, to set it, its value, and the choices.
 type agentModels struct {
-	ConfigID string                           `json:"config_id"`
-	Current  string                           `json:"current"`
-	Models   []projectagent.ProjectAgentModel `json:"models"`
+	ConfigID string  `json:"config_id"`
+	Current  string  `json:"current"`
+	Models   []Model `json:"models"`
 }
 
 // modelOption finds the option that picks the model among a session's
@@ -57,26 +56,26 @@ func selectModels(o configOption) (agentModels, bool) {
 }
 
 // choices flattens a select's options, grouped or not, into models.
-func choices(raw json.RawMessage) []projectagent.ProjectAgentModel {
+func choices(raw json.RawMessage) []Model {
 	var list []configChoice
 	if json.Unmarshal(raw, &list) != nil {
 		return nil
 	}
-	var out []projectagent.ProjectAgentModel
+	var out []Model
 	for _, c := range list {
 		if c.Value != "" {
-			out = append(out, projectagent.ProjectAgentModel{ID: c.Value, Name: c.Name})
+			out = append(out, Model{ID: c.Value, Name: c.Name})
 		}
 		for _, inner := range c.Options {
 			if inner.Value != "" {
-				out = append(out, projectagent.ProjectAgentModel{ID: inner.Value, Name: inner.Name})
+				out = append(out, Model{ID: inner.Value, Name: inner.Name})
 			}
 		}
 	}
 	return out
 }
 
-// reported keeps the models each agent reported, by manifest fingerprint,
+// reported keeps the models each agent reported, by launch fingerprint,
 // so the picker lists them before a chat starts its process.
 type reported struct {
 	mu   sync.Mutex

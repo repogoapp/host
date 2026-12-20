@@ -170,7 +170,7 @@ export class Runtime {
     for (const entry of entries) {
       if (!entry.isDirectory() || !pluginName.test(entry.name)) continue;
       if (only && !only.includes(entry.name)) continue;
-      // A folder with only an agent.json is an agent, not a plugin.
+      // A folder with no app.ts has no code to load: pages or data only.
       if (!existsSync(join(pluginsDir, entry.name, "app.ts"))) continue;
       // One plugin failing to load leaves it out with its error; the rest still load.
       try {

@@ -16,22 +16,19 @@ import (
 	"github.com/repogoapp/host/internal/hostsetup"
 	"github.com/repogoapp/host/internal/mcp"
 	"github.com/repogoapp/host/internal/plugins"
-	"github.com/repogoapp/host/internal/projectagent"
 	"github.com/repogoapp/host/internal/rpc"
 )
 
 // Parts is what one read gathered, each part by its own helper. An Err is why
 // a part is missing: it failed, or didn't answer in time.
 type Parts struct {
-	Agents           []hostsetup.Agent
-	AgentsErr        error
-	ProjectAgents    []projectagent.ProjectAgent
-	ProjectAgentsErr error
-	Plugins          []plugins.Listed
-	PluginsErr       error
-	Servers          []mcp.ServerTools
-	ServersErr       error
-	HostTools        []rpc.ToolDef
+	Agents     []hostsetup.Agent
+	AgentsErr  error
+	Plugins    []plugins.Listed
+	PluginsErr error
+	Servers    []mcp.ServerTools
+	ServersErr error
+	HostTools  []rpc.ToolDef
 }
 
 // inlineTools is the most tools a server lists in the summary; a bigger one
@@ -49,7 +46,6 @@ const modelsPerAgent = 12
 func Render(p Parts) string {
 	var b strings.Builder
 	agentsSection(&b, "Agents", p.Agents, p.AgentsErr)
-	projectAgentsSection(&b, p.ProjectAgents, p.ProjectAgentsErr)
 	pluginsSection(&b, p.Plugins, p.PluginsErr)
 	serversSection(&b, p.Servers, p.ServersErr)
 	hostToolsSection(&b, p.HostTools)
@@ -107,28 +103,6 @@ func agentsSection(b *strings.Builder, heading string, agents []hostsetup.Agent,
 			b.WriteString(modelsText(environmentModels(a.Catalog), a.Catalog.DefaultModel))
 		}
 		b.WriteString("\n")
-	}
-}
-
-func projectAgentsSection(b *strings.Builder, agents []projectagent.ProjectAgent, err error) {
-	if len(agents) == 0 && err == nil {
-		return
-	}
-	b.WriteString("Project agents:\n")
-	if err != nil {
-		fmt.Fprintf(b, "- Couldn't list them: %s\n", err)
-		return
-	}
-	for _, a := range agents {
-		if a.Error != "" {
-			fmt.Fprintf(b, "- %s (%s): broken: %s\n", a.Name, a.ID, a.Error)
-			continue
-		}
-		var models []model
-		for _, m := range a.Models {
-			models = append(models, model{id: m.ID, name: m.Name})
-		}
-		fmt.Fprintf(b, "- %s (%s): ready.%s\n", a.Name, a.ID, modelsText(models, a.Model))
 	}
 }
 

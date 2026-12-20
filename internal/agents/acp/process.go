@@ -9,14 +9,12 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/repogoapp/host/internal/agent"
-	"github.com/repogoapp/host/internal/projectagent"
 	"github.com/repogoapp/host/internal/stdiorpc"
 	"github.com/repogoapp/host/internal/toollabel"
 )
@@ -44,9 +42,6 @@ type agentProcess struct {
 	workdir     string
 	client      *stdiorpc.Client
 	caps        agentCapabilities
-	// model is the manifest model the process was started with, through
-	// its modelEnv; "" for an agent that sets its model per session.
-	model string
 	// report keeps the models an agent says its sessions offer.
 	report func(agentModels)
 
@@ -83,19 +78,15 @@ type chatSession struct {
 }
 
 // start runs the agent and agrees on the protocol; sessions open per chat.
-// model is the manifest model it runs, handed over in its modelEnv.
-func (p *Provider) start(ctx context.Context, m projectagent.Manifest, model string) (*agentProcess, error) {
+func (p *Provider) start(ctx context.Context, m Launch) (*agentProcess, error) {
 	proc := &agentProcess{
-		key: m.Key(), fingerprint: m.Fingerprint, name: m.Name, workdir: m.Workdir(), model: model,
+		key: m.Key(), fingerprint: m.Fingerprint, name: m.Name, workdir: m.Project,
 		chats: map[string]*chatSession{}, bySession: map[string]*chatSession{}, lastUsed: time.Now(),
 		report: func(models agentModels) { _ = p.reported.put(m.Fingerprint, models) },
 	}
 	env := append(agent.ChildEnv(), p.deps.Env...)
-	if model != "" {
-		env = append(env, m.ModelEnv+"="+model)
-	}
 	client, err := stdiorpc.Start(p.deps.Context, stdiorpc.Options{
-		Executable: executable(m), Args: m.Args, Cwd: m.Workdir(), Env: env, Version: "2.0", LogLines: true,
+		Executable: m.Command, Args: m.Args, Cwd: m.Project, Env: env, Version: "2.0", LogLines: true,
 	}, stdiorpc.Handlers{Request: proc.request, Notification: proc.notify})
 	if err != nil {
 		p.deps.Log.Info("ACP agent failed", "agent", m.ID, "step", "start", "error", err)
@@ -115,14 +106,6 @@ func (p *Provider) start(ctx context.Context, m projectagent.Manifest, model str
 	}
 	proc.caps = init.AgentCapabilities
 	return proc, nil
-}
-
-// executable is the manifest's command; a relative path is the agent's own file.
-func executable(m projectagent.Manifest) string {
-	if strings.HasPrefix(m.Command, "./") || strings.HasPrefix(m.Command, "../") {
-		return filepath.Join(m.Dir, m.Command)
-	}
-	return m.Command
 }
 
 // session is the chat's session in this process, opening one when it has
@@ -210,12 +193,12 @@ func (proc *agentProcess) setOptions(cs *chatSession, options []configOption) {
 }
 
 // useModel switches a session to the model a turn asks for, when the agent
-// offers it per session; a manifest model was set when the process started.
+// offers it per session.
 func (proc *agentProcess) useModel(ctx context.Context, cs *chatSession, model string, keep bool) error {
 	proc.mu.Lock()
 	current, started := cs.models, cs.started
 	proc.mu.Unlock()
-	if proc.model != "" || current.ConfigID == "" {
+	if current.ConfigID == "" {
 		return nil
 	}
 	// The app names no model when the user picks the default; an agent's
@@ -226,7 +209,7 @@ func (proc *agentProcess) useModel(ctx context.Context, cs *chatSession, model s
 	if model == "" || model == current.Current {
 		return nil
 	}
-	if !slices.ContainsFunc(current.Models, func(m projectagent.ProjectAgentModel) bool { return m.ID == model }) {
+	if !slices.ContainsFunc(current.Models, func(m Model) bool { return m.ID == model }) {
 		return fmt.Errorf("%s doesn't offer %s", proc.name, model)
 	}
 	var set sessionResult
@@ -255,7 +238,7 @@ func (proc *agentProcess) useSettings(ctx context.Context, cs *chatSession, want
 		}
 		offered := choices(option.Options)
 		i := slices.IndexFunc(want[category], func(v string) bool {
-			return v != "" && slices.ContainsFunc(offered, func(m projectagent.ProjectAgentModel) bool { return m.ID == v })
+			return v != "" && slices.ContainsFunc(offered, func(m Model) bool { return m.ID == v })
 		})
 		if i < 0 || option.CurrentValue == want[category][i] {
 			continue
@@ -288,15 +271,11 @@ func optionIn(options []configOption, category string) (configOption, bool) {
 }
 
 // modelInUse is the model a session's next turn runs on and its display
-// name: the manifest's for the process, else the session's own option.
-func (proc *agentProcess) modelInUse(cs *chatSession, m projectagent.Manifest) (id, name string) {
-	models := m.Models
-	id = proc.model
-	if id == "" {
-		proc.mu.Lock()
-		id, models = cs.models.Current, cs.models.Models
-		proc.mu.Unlock()
-	}
+// name: the session's own model option.
+func (proc *agentProcess) modelInUse(cs *chatSession) (id, name string) {
+	proc.mu.Lock()
+	id, models := cs.models.Current, cs.models.Models
+	proc.mu.Unlock()
 	for _, model := range models {
 		if model.ID == id {
 			return id, model.Name
@@ -341,7 +320,7 @@ func (p *Provider) servers(ctx context.Context, c chat, proc *agentProcess, req 
 		}
 		var list []agent.MCPServer
 		if p.deps.MCP != nil {
-			list = p.deps.MCP(ctx, c.manifest.Project)
+			list = p.deps.MCP(ctx, c.launch.Project)
 		}
 		if p.cfg.OwnTools && p.deps.Tools != nil && p.deps.Tools.On(req.Cwd) {
 			entry, release := p.deps.Tools.Attach(cs, req, "")

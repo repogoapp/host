@@ -1,9 +1,7 @@
-// Package acp runs agents that speak the Agent Client Protocol over stdio:
-// the environment's own, named by an agent.json in a plugin folder of
-// ~/.repogo/plugins (a repo's own agent.json never runs), and ones the host
-// ships, such as Antigravity, through a Config of their own. The host keeps
-// each chat's transcript itself, so history never depends on what the agent
-// remembers.
+// Package acp runs agents the host ships that speak the Agent Client
+// Protocol over stdio, such as Antigravity, each through a Config of its own.
+// The host keeps each chat's transcript itself, so history never depends on
+// what the agent remembers.
 package acp
 
 import (
@@ -20,22 +18,20 @@ import (
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/apphome"
-	"github.com/repogoapp/host/internal/projectagent"
 	"github.com/repogoapp/host/internal/session"
 	"github.com/repogoapp/host/internal/toollabel"
 )
 
 // Config is one kind of agent this runner serves: what differs between the
-// environment's own agents and one the host ships.
+// agents the host ships.
 type Config struct {
 	Kind agent.Kind
 	Name string
 	// Home is its folder in the host's state: chat transcripts and the
 	// models its agents reported.
 	Home string
-	// Find is the agent a chat in cwd runs; id names one of the environment's
-	// own agents, and is empty for a shipped agent.
-	Find func(cwd, id string) (projectagent.Manifest, error)
+	// Find is how a chat in cwd starts the agent.
+	Find func(cwd string) (Launch, error)
 
 	// Settings is what a turn sets before its prompt, by session option
 	// category (mode, thought_level): RepoGo's config in the agent's words,
@@ -73,8 +69,8 @@ type Config struct {
 	Adopt func(session string) (cwd string, ok bool)
 	// Process picks the process a chat's turns run on from the agent's
 	// session id, for an agent that keeps sessions in more than one place.
-	// Nil runs every chat on the manifest Find gives.
-	Process func(m projectagent.Manifest, session string) projectagent.Manifest
+	// Nil runs every chat on the launch Find gives.
+	Process func(m Launch, session string) Launch
 	// Trust runs before each turn, once the chat has its id: an error stops
 	// the turn before the agent starts in the folder. Nil runs every turn.
 	Trust func(ctx context.Context, cwd, chatID string, io agent.TurnIO) error
@@ -84,7 +80,7 @@ type Config struct {
 type Provider struct {
 	deps agent.Dependencies
 	cfg  Config
-	// pool is each agent's process by its manifest's Key; starting holds one
+	// pool is each agent's process by its launch's Key; starting holds one
 	// start per Key at a time, since a second instance would refuse to run.
 	pool     agent.SessionPool[*agentProcess]
 	starting sync.Map
@@ -92,30 +88,6 @@ type Provider struct {
 	live     sync.Map
 	sessions *Sessions
 	reported *reported
-	// plugins is the environment's plugins folder, whose agents every
-	// project is offered; a repo's own are never read.
-	plugins string
-}
-
-// home is the environment agents' folder in the host's state.
-const home = "acp"
-
-// New builds this host's runner for the environment's own agents. A Root in
-// deps (tests, the hermetic test host) keeps its files under it.
-func New(deps agent.Dependencies) *Provider {
-	plugins := filepath.Join(deps.Root, projectagent.PluginsFolder)
-	if deps.Root == "" {
-		plugins, _ = apphome.Path(projectagent.PluginsFolder)
-	}
-	p := NewWith(deps, Config{Kind: agent.KindProject, Name: "Project agent", Home: home,
-		Find: func(cwd, id string) (projectagent.Manifest, error) {
-			if id == "" {
-				return projectagent.Manifest{}, errors.New("choose one of the project's agents")
-			}
-			return projectagent.Find(cwd, plugins, id)
-		}})
-	p.plugins = plugins
-	return p
 }
 
 // NewWith builds a runner for one kind of agent.
@@ -154,9 +126,9 @@ func (p *Provider) Close() { p.pool.Close() }
 
 // chat is the one a turn runs in: its id, agent and transcript.
 type chat struct {
-	id       string
-	manifest projectagent.Manifest
-	file     *transcript
+	id     string
+	launch Launch
+	file   *transcript
 	// session is the agent's own id from an earlier process, if any.
 	session string
 	kind    agent.Kind
@@ -180,7 +152,7 @@ func (p *Provider) Send(ctx context.Context, req agent.TurnRequest, io agent.Tur
 	// failed turn with its reason, which the phone shows.
 	var result agent.Result
 	if p.cfg.Trust != nil {
-		err = p.cfg.Trust(ctx, c.manifest.Workdir(), c.id, io)
+		err = p.cfg.Trust(ctx, c.launch.Project, c.id, io)
 	}
 	if err == nil {
 		result, err = p.run(ctx, c, req, io)
@@ -197,7 +169,7 @@ func (p *Provider) Send(ctx context.Context, req agent.TurnRequest, io agent.Tur
 }
 
 func (p *Provider) run(ctx context.Context, c chat, req agent.TurnRequest, io agent.TurnIO) (agent.Result, error) {
-	proc, err := p.acquire(ctx, c.manifest, c.manifest.DefaultModel(req.Config.Model), io)
+	proc, err := p.acquire(ctx, c.launch, io)
 	if err != nil {
 		return agent.Result{}, err
 	}
@@ -208,7 +180,7 @@ func (p *Provider) run(ctx context.Context, c chat, req agent.TurnRequest, io ag
 	if err != nil {
 		var f failure
 		if errors.As(err, &f) {
-			p.deps.Log.Info("ACP agent failed", "agent", c.manifest.ID, "step", f.step, "error", detail(err, proc.client))
+			p.deps.Log.Info("ACP agent failed", "agent", c.launch.ID, "step", f.step, "error", detail(err, proc.client))
 		}
 		if proc.exited() {
 			p.pool.Retire(proc.key, proc)
@@ -232,7 +204,7 @@ func (p *Provider) turn(ctx context.Context, proc *agentProcess, c chat, req age
 			return agent.Result{}, err
 		}
 	}
-	if id, name := proc.modelInUse(cs, c.manifest); id != "" {
+	if id, name := proc.modelInUse(cs); id != "" {
 		_ = c.file.append(line{Type: lineModel, Model: id, ModelName: name})
 		if io.Session != nil {
 			io.Session(c.id, id)
@@ -269,7 +241,7 @@ func (p *Provider) open(req agent.TurnRequest, io agent.TurnIO) (chat, error) {
 		if err != nil {
 			return chat{}, fmt.Errorf("open chat: %w", err)
 		}
-		m, err := p.cfg.Find(info.Cwd, p.agentID(info.Agent))
+		m, err := p.cfg.Find(info.Cwd)
 		if err != nil {
 			return chat{}, err
 		}
@@ -280,9 +252,9 @@ func (p *Provider) open(req agent.TurnRequest, io agent.TurnIO) (chat, error) {
 		if io.Session != nil {
 			io.Session(req.SessionID, "")
 		}
-		return chat{id: req.SessionID, manifest: m, file: &transcript{path: path}, session: info.Session, kind: p.cfg.Kind}, nil
+		return chat{id: req.SessionID, launch: m, file: &transcript{path: path}, session: info.Session, kind: p.cfg.Kind}, nil
 	}
-	m, err := p.cfg.Find(req.Cwd, req.ProjectAgent)
+	m, err := p.cfg.Find(req.Cwd)
 	if err != nil {
 		return chat{}, err
 	}
@@ -294,7 +266,7 @@ func (p *Provider) open(req agent.TurnRequest, io agent.TurnIO) (chat, error) {
 	if io.Session != nil {
 		io.Session(id, "")
 	}
-	return chat{id: id, manifest: m, file: file, kind: p.cfg.Kind}, nil
+	return chat{id: id, launch: m, file: file, kind: p.cfg.Kind}, nil
 }
 
 // adopt starts the host's file for a chat the agent began on its own, under
@@ -306,36 +278,22 @@ func (p *Provider) adopt(session, cwd string) (chatInfo, error) {
 	return readInfo(p.sessions.path(session))
 }
 
-// agentID is the agent a chat's file names, as Find takes it: a shipped
-// agent's Find takes none.
-func (p *Provider) agentID(recorded string) string {
-	if p.cfg.Kind != agent.KindProject {
-		return ""
-	}
-	return recorded
-}
-
 // acquire returns the agent's running process, or starts one: it outlives
-// the turn, so each chat's session keeps its context between messages. A
-// manifest model is the whole process's, so another one restarts it.
-func (p *Provider) acquire(ctx context.Context, m projectagent.Manifest, model string, io agent.TurnIO) (*agentProcess, error) {
+// the turn, so each chat's session keeps its context between messages.
+func (p *Provider) acquire(ctx context.Context, m Launch, io agent.TurnIO) (*agentProcess, error) {
 	key := m.Key()
 	lock, _ := p.starting.LoadOrStore(key, &sync.Mutex{})
 	lock.(*sync.Mutex).Lock()
 	defer lock.(*sync.Mutex).Unlock()
 	epoch := p.pool.Epoch()
 	if proc, ok := p.pool.Get(key); ok {
-		if !proc.exited() && proc.fingerprint == m.Fingerprint && proc.model == model {
+		if !proc.exited() && proc.fingerprint == m.Fingerprint {
 			return proc, nil
-		}
-		if !proc.exited() && proc.model != model && proc.busy() {
-			p.pool.Release(key, proc)
-			return nil, fmt.Errorf("%s is answering another chat with %s; send again when it's done", m.Name, proc.model)
 		}
 		p.pool.Release(key, proc)
 		p.pool.Retire(key, proc)
 	}
-	proc, err := p.start(ctx, m, model)
+	proc, err := p.start(ctx, m)
 	if err != nil {
 		return nil, err
 	}
@@ -356,36 +314,4 @@ func (p *Provider) acquire(ctx context.Context, m projectagent.Manifest, model s
 func lastLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	return lines[len(lines)-1]
-}
-
-// ProjectAgents is the project's agents for the picker, each with the models
-// its manifest lists, else the ones it reported when it last ran.
-func (p *Provider) ProjectAgents(path string) ([]projectagent.ProjectAgent, error) {
-	agents, err := projectagent.List(path, p.plugins)
-	if err != nil {
-		return nil, err
-	}
-	for i, a := range agents {
-		if a.Error != "" || len(a.Models) > 0 {
-			continue
-		}
-		m, err := projectagent.Find(path, p.plugins, a.ID)
-		if err != nil {
-			continue
-		}
-		if models, ok := p.reported.get(m.Fingerprint); ok {
-			agents[i].Models, agents[i].Model = models.Models, models.Current
-		}
-	}
-	return agents, nil
-}
-
-// ProjectAgentIcon is the icon in the agent's agent.json; "" when it has none
-// or can't be read.
-func (p *Provider) ProjectAgentIcon(path, name string) string {
-	m, err := projectagent.Find(path, p.plugins, name)
-	if err != nil {
-		return ""
-	}
-	return m.Icon
 }

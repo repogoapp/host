@@ -123,7 +123,6 @@ func (h *Host) openAgents() error {
 
 	s := &h.Services
 	s.Agents = h.agents.Providers
-	s.ProjectAgents = h.agents.ProjectAgents
 	s.AgentUsage = agentusage.New(h.agents.Usage...)
 	s.AgentCatalog = agentcatalog.New(h.log, h.agents.Catalogs...)
 	// Its own database: the chat cache is disposable, and this is history the
@@ -511,7 +510,7 @@ func (h *Host) openChats() error {
 		h.log.Info("settled orphaned turns", "chats", n)
 	}
 
-	h.announcer = chatlive.NewAnnouncer(h.devices, h.emitter, h.db, h.Services.AgentCatalog.ModelLabel, h.agents.ProjectAgentIcon, h.log)
+	h.announcer = chatlive.NewAnnouncer(h.devices, h.emitter, h.db, h.Services.AgentCatalog.ModelLabel, h.log)
 	h.syncer = chatsync.New(h.sessions, h.db, h.log)
 	// h.live streams the manager's turns, so it comes after; no turn runs before New returns.
 	h.mgr = agent.NewManager(h.log, agent.Hooks{
@@ -616,7 +615,7 @@ func (h *Host) openProjects() error {
 	h.Services.GitHub = gh
 
 	h.ChatDeps = chat.Deps{
-		Self: h.devices.Identity().ID, ModelLabel: h.Services.AgentCatalog.ModelLabel, AgentIcon: h.agents.ProjectAgentIcon, Cache: h.db, Sender: h.mgr, Sync: h.syncer,
+		Self: h.devices.Identity().ID, ModelLabel: h.Services.AgentCatalog.ModelLabel, Cache: h.db, Sender: h.mgr, Sync: h.syncer,
 		Transcripts: h.sessions, Files: projectFiles, Log: h.log,
 	}
 	chats, err := chat.New(h.ChatDeps)

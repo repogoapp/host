@@ -189,7 +189,7 @@ func (d Deps) start(ctx context.Context, c rpc.Caller, a StartParams) (StartResu
 	a.IdempotencyKey = ""
 	request := a
 	a.Turn.Device, a.Turn.From = c.Device, from(c)
-	where := chat.Start{Path: a.Cwd, Agent: a.Agent, Title: a.Title, ProjectAgent: a.ProjectAgent}
+	where := chat.Start{Path: a.Cwd, Agent: a.Agent, Title: a.Title}
 	if c.Agent != nil && (a.Child == nil || *a.Child) {
 		where.Parent = c.Agent.ChatID
 	}

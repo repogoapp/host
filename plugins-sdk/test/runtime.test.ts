@@ -455,13 +455,13 @@ test("a folder opened for its schedules imports only the plugins they name", asy
   expect([...runtime.plugins.keys()]).toEqual(["wanted"]);
 });
 
-// A folder holding only an agent.json is an agent: the plugins beside it
-// still load, rather than every plugin failing over one missing app.ts.
-test("an agent's folder in the plugins folder isn't loaded as a plugin", async () => {
+// A folder with no app.ts has no code to load: the plugins beside it still
+// load, rather than every plugin failing over one missing app.ts.
+test("a folder without an app.ts isn't loaded as a plugin", async () => {
   dataDir = await mkdtemp(join(tmpdir(), "repogo-plugins-"));
-  const dir = await mkdtemp(join(tmpdir(), "repogo-agents-"));
+  const dir = await mkdtemp(join(tmpdir(), "repogo-folders-"));
   await Bun.write(join(dir, "notes", "app.ts"), `export default { methods: {} };`);
-  await Bun.write(join(dir, "helper", "agent.json"), `{"command":"npx"}`);
+  await Bun.write(join(dir, "helper", "pages", "index.ui"), `<Text>Hi</Text>`);
   runtime = await Runtime.open({ dataDir, root: dir });
   await runtime.loadDir(dir);
   expect([...runtime.plugins.keys()]).toEqual(["notes"]);

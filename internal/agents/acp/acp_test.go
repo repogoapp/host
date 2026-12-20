@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/repogoapp/host/internal/agent"
-	"github.com/repogoapp/host/internal/projectagent"
 	"github.com/repogoapp/host/internal/session"
 )
 
@@ -194,40 +193,35 @@ func fakeAgent() {
 // project is a checkout holding the fake agent, run from its own folder.
 func project(t *testing.T) (dir, root string) {
 	t.Helper()
-	return projectWith(t, nil)
-}
-
-// projectWith is a project and the host root whose plugins hold the fake
-// agent, with more agent.json fields.
-func projectWith(t *testing.T, fields map[string]any) (dir, root string) {
-	t.Helper()
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	dir, root = t.TempDir(), t.TempDir()
-	agentDir := filepath.Join(root, projectagent.PluginsFolder, "fake")
-	if err := os.MkdirAll(agentDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	m := map[string]any{"name": "Fake", "command": executable, "cwd": "agent"}
-	for k, v := range fields {
-		m[k] = v
-	}
-	manifest, _ := json.Marshal(m)
-	if err := os.WriteFile(filepath.Join(agentDir, "agent.json"), manifest, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return dir, root
 }
 
+// provider is a runner for the fake agent, with its state under root.
+// fingerprint, when set, is the launch's, so a test can change it.
 func provider(t *testing.T, root string, env ...string) *Provider {
 	t.Helper()
-	p := New(agent.Dependencies{Root: root, Context: t.Context(), Env: append([]string{"REPOGO_FAKE_ACP=1"}, env...),
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	return providerWith(t, root, nil, env...)
+}
+
+func providerWith(t *testing.T, root string, fingerprint *string, env ...string) *Provider {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Kind: "fake", Name: "Fake", Home: "fake", Find: func(cwd string) (Launch, error) {
+		fp := executable
+		if fingerprint != nil {
+			fp = *fingerprint
+		}
+		return Launch{ID: "fake", Name: "Fake", Command: executable, Dir: filepath.Dir(executable), Project: cwd, Fingerprint: fp}, nil
+	}}
+	p := NewWith(agent.Dependencies{Root: root, Context: t.Context(), Env: append([]string{"REPOGO_FAKE_ACP=1"}, env...),
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}, cfg)
 	t.Cleanup(p.Close)
 	return p
 }
@@ -336,7 +330,7 @@ func kinds(events []agent.Event) []string {
 func TestNewChatStreamsAndKeepsItsTranscript(t *testing.T) {
 	dir, root := project(t)
 	p := provider(t, root)
-	first := send(t, p, agent.TurnRequest{Cwd: dir, Agent: agent.KindProject, ProjectAgent: "fake", Prompt: "hello"}, allowAll)
+	first := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "hello"}, allowAll)
 	if first.err != nil {
 		t.Fatal(first.err)
 	}
@@ -357,26 +351,19 @@ func TestNewChatStreamsAndKeepsItsTranscript(t *testing.T) {
 
 	// A second chat on a host started afresh is a chat of its own.
 	again := provider(t, root)
-	second := send(t, again, agent.TurnRequest{Cwd: dir, Agent: agent.KindProject, ProjectAgent: "fake", Prompt: "hello"}, allowAll)
+	second := send(t, again, agent.TurnRequest{Cwd: dir, Prompt: "hello"}, allowAll)
 	if second.err != nil || len(second.asked) != 0 || second.chat == first.chat {
 		t.Fatalf("second chat: err %v asked %+v", second.err, second.asked)
 	}
 }
 
-// An edited agent.json may run another command, so the agent restarts with it.
-func TestChangedManifestRestartsTheAgent(t *testing.T) {
+// A changed launch may run another command, so the agent restarts with it.
+func TestChangedLaunchRestartsTheAgent(t *testing.T) {
 	dir, root := project(t)
-	p := provider(t, root)
-	before := send(t, p, agent.TurnRequest{Cwd: dir, ProjectAgent: "fake", Prompt: "pid"}, allowAll)
-	manifest := filepath.Join(root, projectagent.PluginsFolder, "fake", "agent.json")
-	var m map[string]any
-	raw, _ := os.ReadFile(manifest)
-	_ = json.Unmarshal(raw, &m)
-	m["name"] = "Changed"
-	raw, _ = json.Marshal(m)
-	if err := os.WriteFile(manifest, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	fingerprint := "first"
+	p := providerWith(t, root, &fingerprint)
+	before := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "pid"}, allowAll)
+	fingerprint = "second"
 	after := send(t, p, agent.TurnRequest{Cwd: dir, SessionID: before.chat, Prompt: "pid"}, allowAll)
 	if before.err != nil || after.err != nil || before.text == "" || strings.HasSuffix(after.text, before.text) {
 		t.Fatalf("before %q (%v), after %q (%v)", before.text, before.err, after.text, after.err)
@@ -386,7 +373,7 @@ func TestChangedManifestRestartsTheAgent(t *testing.T) {
 func TestToolCallAsksWithTheAgentsOptions(t *testing.T) {
 	dir, root := project(t)
 	p := provider(t, root)
-	got := send(t, p, agent.TurnRequest{Cwd: dir, ProjectAgent: "fake", Prompt: "tool"}, allowAll)
+	got := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "tool"}, allowAll)
 	if got.err != nil {
 		t.Fatal(got.err)
 	}
@@ -418,12 +405,12 @@ func TestToolCallAsksWithTheAgentsOptions(t *testing.T) {
 func TestStopCancelsTheAgentsTurn(t *testing.T) {
 	dir, root := project(t)
 	p := provider(t, root)
-	got := send(t, p, agent.TurnRequest{Cwd: dir, ProjectAgent: "fake", Prompt: "wait"}, allowAll)
+	got := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "wait"}, allowAll)
 	if !errors.Is(got.err, context.Canceled) || got.result.StopReason != stopCancelled {
 		t.Fatalf("err %v stop %q", got.err, got.result.StopReason)
 	}
 	// The process confirmed the cancel, so it is kept for the next message.
-	next := send(t, p, agent.TurnRequest{Cwd: dir, SessionID: got.chat, ProjectAgent: "fake", Prompt: "hello"}, allowAll)
+	next := send(t, p, agent.TurnRequest{Cwd: dir, SessionID: got.chat, Prompt: "hello"}, allowAll)
 	if next.err != nil || next.text != "Hello" {
 		t.Fatalf("after stop: %v %q", next.err, next.text)
 	}
@@ -436,7 +423,7 @@ func TestRestartedAgentGetsTheConversationOrReopensIt(t *testing.T) {
 		if load {
 			env = append(env, "REPOGO_FAKE_ACP_LOAD=1")
 		}
-		first := send(t, provider(t, root, env...), agent.TurnRequest{Cwd: dir, ProjectAgent: "fake", Prompt: "hello"}, allowAll)
+		first := send(t, provider(t, root, env...), agent.TurnRequest{Cwd: dir, Prompt: "hello"}, allowAll)
 		if first.err != nil {
 			t.Fatal(first.err)
 		}
@@ -465,7 +452,7 @@ func TestQuestionsAreAskedAndAnsweredWithTheAgentsValues(t *testing.T) {
 	p := provider(t, root)
 	// The first turn only records what was asked; its answer isn't a form's.
 	var asked agent.Approval
-	got := send(t, p, agent.TurnRequest{Cwd: dir, ProjectAgent: "fake", Prompt: "question"}, func(a agent.Approval) string {
+	got := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "question"}, func(a agent.Approval) string {
 		asked = a
 		return ""
 	})
@@ -487,18 +474,17 @@ func TestQuestionsAreAskedAndAnsweredWithTheAgentsValues(t *testing.T) {
 func TestFailuresReadAsTheAgentsWords(t *testing.T) {
 	dir, root := project(t)
 	p := provider(t, root)
-	got := send(t, p, agent.TurnRequest{Cwd: dir, ProjectAgent: "fake", Prompt: "fail"}, allowAll)
+	got := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "fail"}, allowAll)
 	if got.err == nil || got.err.Error() != "Fake couldn't answer: The model connection is unavailable." {
 		t.Fatalf("err %v", got.err)
 	}
 }
 
-// A chat's row names its project agent and the model its newest turn ran on.
-func TestSessionsNameTheAgentAndModel(t *testing.T) {
-	dir, root := projectWith(t, map[string]any{"modelEnv": "FAKE_MODEL",
-		"models": []any{map[string]string{"id": "sonnet", "name": "Sonnet"}, map[string]string{"id": "haiku", "name": "Haiku"}}})
-	p := provider(t, root)
-	got := send(t, p, agent.TurnRequest{Cwd: dir, ProjectAgent: "fake", Prompt: "hello", Config: agent.TurnConfig{Model: "haiku"}}, allowAll)
+// A chat's row names the model its newest turn ran on.
+func TestSessionsNameTheModel(t *testing.T) {
+	dir, root := project(t)
+	p := provider(t, root, "REPOGO_FAKE_ACP_MODELS=1")
+	got := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "hello", Config: agent.TurnConfig{Model: "smart"}}, allowAll)
 	if got.err != nil {
 		t.Fatal(got.err)
 	}
@@ -506,7 +492,7 @@ func TestSessionsNameTheAgentAndModel(t *testing.T) {
 	if err != nil || len(metas) != 1 {
 		t.Fatalf("metas %+v %v", metas, err)
 	}
-	if m := metas[0]; m.ProjectAgent != "fake" || m.Model != "haiku" || m.ModelLabel != "Haiku" || m.ModelAt.IsZero() {
+	if m := metas[0]; m.Model != "smart" || m.ModelLabel != "Smart" || m.ModelAt.IsZero() {
 		t.Fatalf("meta %+v", m)
 	}
 }
@@ -515,7 +501,7 @@ func TestSessionsNameTheAgentAndModel(t *testing.T) {
 func TestEveryTurnReportsItsChat(t *testing.T) {
 	dir, root := project(t)
 	p := provider(t, root)
-	first := send(t, p, agent.TurnRequest{Cwd: dir, ProjectAgent: "fake", Prompt: "hello"}, allowAll)
+	first := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "hello"}, allowAll)
 	next := send(t, p, agent.TurnRequest{Cwd: dir, SessionID: first.chat, Prompt: "hello"}, allowAll)
 	if next.err != nil || next.chat != first.chat {
 		t.Fatalf("follow-up turn reported %q, want %q (%v)", next.chat, first.chat, next.err)
@@ -527,8 +513,8 @@ func TestEveryTurnReportsItsChat(t *testing.T) {
 func TestChatsWithOneAgentShareItsProcess(t *testing.T) {
 	dir, root := project(t)
 	p := provider(t, root)
-	first := send(t, p, agent.TurnRequest{Cwd: dir, ProjectAgent: "fake", Prompt: "pid"}, allowAll)
-	second := send(t, p, agent.TurnRequest{Cwd: dir, ProjectAgent: "fake", Prompt: "pid"}, allowAll)
+	first := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "pid"}, allowAll)
+	second := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "pid"}, allowAll)
 	if first.err != nil || second.err != nil {
 		t.Fatal(first.err, second.err)
 	}
@@ -542,59 +528,13 @@ func TestChatsWithOneAgentShareItsProcess(t *testing.T) {
 	}
 }
 
-// An environment agent is offered in every project. Working on the project's code,
-// it runs once per project; from its own folder, once for all of them.
-func TestGlobalAgentRunsPerProjectUnlessInItsOwnFolder(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := t.TempDir()
-	for name, cwd := range map[string]string{"coder": "project", "app": "agent"} {
-		dir := filepath.Join(root, projectagent.PluginsFolder, name)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		manifest, _ := json.Marshal(map[string]any{"command": executable, "cwd": cwd})
-		if err := os.WriteFile(filepath.Join(dir, projectagent.ManifestFile), manifest, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	p := provider(t, root)
-	first, second := t.TempDir(), t.TempDir()
-	if agents, err := p.ProjectAgents(first); err != nil || len(agents) != 2 {
-		t.Fatalf("listed %+v %v", agents, err)
-	}
-	pid := func(project, name string) string {
-		got := send(t, p, agent.TurnRequest{Cwd: project, ProjectAgent: name, Prompt: "pid"}, allowAll)
-		if got.err != nil {
-			t.Fatal(got.err)
-		}
-		return got.text
-	}
-	if a, b := pid(first, "coder"), pid(second, "coder"); a == b {
-		t.Fatalf("coder served both projects from process %s", a)
-	}
-	if a, b := pid(first, "app"), pid(second, "app"); a != b {
-		t.Fatalf("app ran twice: %s and %s", a, b)
-	}
-}
-
-// An agent that offers models over ACP is set per chat, and the picker lists
-// what it reported once it ran.
+// An agent that offers models over ACP is set per chat.
 func TestACPModelsAreSetPerChatAndListed(t *testing.T) {
 	dir, root := project(t)
 	p := provider(t, root, "REPOGO_FAKE_ACP_MODELS=1")
-	if agents, _ := p.ProjectAgents(dir); len(agents) != 1 || len(agents[0].Models) != 0 {
-		t.Fatalf("models before a run: %+v", agents)
-	}
-	first := send(t, p, agent.TurnRequest{Cwd: dir, ProjectAgent: "fake", Prompt: "model"}, allowAll)
+	first := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "model"}, allowAll)
 	if first.err != nil || first.text != "fast" {
 		t.Fatalf("default model: %v %q", first.err, first.text)
-	}
-	agents, err := p.ProjectAgents(dir)
-	if err != nil || len(agents[0].Models) != 2 || agents[0].Models[1].Name != "Smart" || agents[0].Model != "fast" {
-		t.Fatalf("listed %+v %v", agents, err)
 	}
 	smart := send(t, p, agent.TurnRequest{Cwd: dir, SessionID: first.chat, Prompt: "model", Config: agent.TurnConfig{Model: "smart"}}, allowAll)
 	if smart.err != nil || smart.text != "smart" {
@@ -606,7 +546,7 @@ func TestACPModelsAreSetPerChatAndListed(t *testing.T) {
 		t.Fatalf("back to the default: %v %q", back.err, back.text)
 	}
 	// Another chat on the same process keeps its own.
-	other := send(t, p, agent.TurnRequest{Cwd: dir, ProjectAgent: "fake", Prompt: "model"}, allowAll)
+	other := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "model"}, allowAll)
 	if other.err != nil || other.text != "fast" {
 		t.Fatalf("other chat: %v %q", other.err, other.text)
 	}
@@ -615,30 +555,10 @@ func TestACPModelsAreSetPerChatAndListed(t *testing.T) {
 	}
 }
 
-// A manifest's models reach the agent in its modelEnv; another model
-// restarts the agent with it.
-func TestManifestModelStartsTheAgentWithIt(t *testing.T) {
-	dir, root := projectWith(t, map[string]any{"modelEnv": "FAKE_MODEL",
-		"models": []any{map[string]string{"id": "sonnet", "name": "Sonnet"}, map[string]string{"id": "haiku", "name": "Haiku"}}})
-	p := provider(t, root)
-	agents, err := p.ProjectAgents(dir)
-	if err != nil || len(agents[0].Models) != 2 || agents[0].Model != "sonnet" {
-		t.Fatalf("listed %+v %v", agents, err)
-	}
-	first := send(t, p, agent.TurnRequest{Cwd: dir, ProjectAgent: "fake", Prompt: "model"}, allowAll)
-	if first.err != nil || first.text != "fastsonnet" {
-		t.Fatalf("default: %v %q", first.err, first.text)
-	}
-	haiku := send(t, p, agent.TurnRequest{Cwd: dir, SessionID: first.chat, Prompt: "model", Config: agent.TurnConfig{Model: "haiku"}}, allowAll)
-	if haiku.err != nil || haiku.text != "fasthaiku" {
-		t.Fatalf("haiku: %v %q", haiku.err, haiku.text)
-	}
-}
-
 func TestRenameKeepsTheNewestTitle(t *testing.T) {
 	dir, root := project(t)
 	p := provider(t, root)
-	got := send(t, p, agent.TurnRequest{Cwd: dir, ProjectAgent: "fake", Prompt: "hello"}, allowAll)
+	got := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "hello"}, allowAll)
 	metas, _ := p.Sessions().List()
 	for _, title := range []string{"First", "Second"} {
 		if err := p.sessions.Rename(metas[0], title); err != nil {

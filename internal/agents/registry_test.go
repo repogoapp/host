@@ -31,10 +31,9 @@ func TestRegistryConstructsIsolatedProviders(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close()
-	// Claude, Codex, Antigravity and ACP run turns and keep history; ACP has
-	// no CLI to install, sign in, or read models, token history and hooks
-	// from.
-	if len(a.Agents) != 4 || len(a.Adapters) != 4 || len(a.Sessions) != 4 || len(a.Providers) != 3 || len(a.Hooks) != 3 || len(a.Catalogs) != 3 || len(a.Usage) != 3 || len(a.Shipping) != 3 {
+	// Claude, Codex and Antigravity each run turns, keep history and have a
+	// CLI to install, sign in, and read models, token history and hooks from.
+	if len(a.Agents) != 3 || len(a.Adapters) != 3 || len(a.Sessions) != 3 || len(a.Providers) != 3 || len(a.Hooks) != 3 || len(a.Catalogs) != 3 || len(a.Usage) != 3 || len(a.Shipping) != 3 {
 		t.Fatalf("incomplete registry: %+v", a)
 	}
 	for i, p := range a.Tools() {
@@ -99,7 +98,7 @@ func TestDirectProviderApprovalStopAndAbsentCapabilities(t *testing.T) {
 	if got := agentcatalog.New(discard(), r.Catalogs...).One(t.Context(), "direct", agentcatalog.Install{}, false); got.Available || got.Agent != "direct" {
 		t.Fatalf("unsupported catalog: %+v", got)
 	}
-	if got := agentusage.New(r.Usage...).One(t.Context(), "direct"); got.Available || got.Agent != "direct" {
+	if got := agentusage.New(r.Usage...).One(t.Context(), "direct", true); got.Available || got.Agent != "direct" {
 		t.Fatalf("unsupported usage: %+v", got)
 	}
 	if _, err := agentusage.New(r.Usage...).Reset(t.Context(), "direct", ""); !errors.Is(err, agentusage.ErrNoResets) {

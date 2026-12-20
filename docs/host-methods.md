@@ -99,11 +99,11 @@ Result:
 
 ## `agents.list`
 
-Tool (read): The agents a chat in a project can start with, for chats.start: each one's models, default model, the efforts (reasoning_level) each model accepts, and its modes and permission modes.
+Tool (read): The agents a chat can start with, for chats.start: each one's models, default model, the efforts (reasoning_level) each model accepts, and its modes and permission modes. The same in every project; pass a project folder anyway when calling another environment, whose host may be older.
 
 Params:
 
-- `project` string: The project's folder
+- `project` string (omitted when empty): A project's folder. Ignored here, the list is the same for every project, but send one when calling another environment, which may run an older host that requires it
 
 Result:
 
@@ -301,8 +301,6 @@ Result:
 - `context_size` int (omitted when empty)
 - `model` string (omitted when empty)
 - `model_label` string (omitted when empty)
-- `project_agent` string (omitted when empty)
-- `project_agent_icon` string (omitted when empty)
 - `permission_mode` string (omitted when empty)
 - `mode` string (omitted when empty)
 - `reasoning_level` string (omitted when empty)
@@ -349,7 +347,6 @@ Result:
 - `events` [object{Message}]
 - `cwd` string
 - `agent` string
-- `project_agent` string (omitted when empty)
 - `generation` int
 - `cache_epoch` string (omitted when empty)
 - `event_count` int
@@ -435,7 +432,6 @@ Params:
 - `cwd` string: The project's folder
 - `agent` string: claude or codex
 - `title` string: The chat's name; empty has its agent name it after the start
-- `project_agent` string (omitted when empty)
 - `child` bool (omitted when empty) (nullable): For an agent: false opens a normal chat for the user; omit to start one under this chat
 - `idempotency_key` string (omitted when empty): The sender's key for this start; a repeat with it within a day gets the first answer
 

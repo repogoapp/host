@@ -47,8 +47,6 @@ CREATE TABLE sessions (
   -- Timestamp of the model-bearing row, so a bounded transcript read cannot
   -- replace a newer model with an older fallback. Zero means unknown.
   model_at INTEGER NOT NULL DEFAULT 0,
-  -- Which of the project's own agents the chat runs, '' for every other agent.
-  project_agent TEXT  NOT NULL DEFAULT '',
   -- What the newest turn ran with (session.Settings), '' or NULL unknown.
   -- Re-derived from the transcript like model.
   permission_mode TEXT NOT NULL DEFAULT '',

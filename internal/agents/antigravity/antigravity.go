@@ -17,7 +17,6 @@ import (
 	"github.com/repogoapp/host/internal/chatwire"
 	"github.com/repogoapp/host/internal/clilogin"
 	"github.com/repogoapp/host/internal/clitool"
-	"github.com/repogoapp/host/internal/projectagent"
 	"github.com/repogoapp/host/internal/session"
 )
 
@@ -88,7 +87,7 @@ func New(deps agent.Dependencies) *Provider {
 	}
 	p.run = acp.NewWith(deps, acp.Config{
 		Kind: agent.KindAntigravity, Name: name, Home: string(agent.KindAntigravity),
-		Find:        p.manifest,
+		Find:        p.launch,
 		Settings:    settings,
 		Allows:      allows,
 		OwnTools:    true,
@@ -163,16 +162,16 @@ func (p *Provider) adoptable(id string) (string, bool) {
 	return c.cwd, true
 }
 
-func (p *Provider) ToolRow(call agent.ToolCall) chatwire.Tool             { return p.run.ToolRow(call) }
-func (p *Provider) Resolve(call agent.ToolCall) agent.ToolCall            { return p.run.Resolve(call) }
-func (p *Provider) Close()                                                { p.run.Close() }
-func (p *Provider) manifest(cwd, _ string) (projectagent.Manifest, error) { return manifest(cwd), nil }
+func (p *Provider) ToolRow(call agent.ToolCall) chatwire.Tool  { return p.run.ToolRow(call) }
+func (p *Provider) Resolve(call agent.ToolCall) agent.ToolCall { return p.run.Resolve(call) }
+func (p *Provider) Close()                                     { p.run.Close() }
+func (p *Provider) launch(cwd string) (acp.Launch, error)      { return launch(cwd), nil }
 
-// manifest runs `agy acp` in the chat's folder, one process per folder: a
+// launch runs `agy acp` in the chat's folder, one process per folder: a
 // session's tools work where the process runs.
-func manifest(cwd string) projectagent.Manifest {
+func launch(cwd string) acp.Launch {
 	bin := executable()
-	return projectagent.Manifest{
+	return acp.Launch{
 		ID: string(agent.KindAntigravity), Name: name,
 		Command: bin, Args: []string{"acp"},
 		Dir: bin, Project: cwd, Fingerprint: bin,
@@ -182,7 +181,7 @@ func manifest(cwd string) projectagent.Manifest {
 // process runs a desktop-app chat on an agy of its own, pointed at the app's
 // folder by agy's --app_data_dir (unlisted in its help; a name under
 // ~/.gemini), so the turn continues the app's conversation in place.
-func (p *Provider) process(m projectagent.Manifest, session string) projectagent.Manifest {
+func (p *Provider) process(m acp.Launch, session string) acp.Launch {
 	if !p.conversations()[session].app {
 		return m
 	}

@@ -15,7 +15,6 @@ import (
 	"github.com/repogoapp/host/internal/hostsetup"
 	"github.com/repogoapp/host/internal/mcp"
 	"github.com/repogoapp/host/internal/plugins"
-	"github.com/repogoapp/host/internal/projectagent"
 	"github.com/repogoapp/host/internal/rpc"
 	"github.com/repogoapp/host/internal/testhost"
 )
@@ -28,10 +27,9 @@ const hint = "run: go test ./internal/catalog -update"
 func TestRendersEachPart(t *testing.T) {
 	full := fixture()
 	failed := catalog.Parts{
-		AgentsErr:        errors.New("it didn't answer in time"),
-		ProjectAgentsErr: errors.New("manifest unreadable"),
-		PluginsErr:       errors.New("plugins: the runtime crashed"),
-		ServersErr:       errors.New("it didn't answer in time"),
+		AgentsErr:  errors.New("it didn't answer in time"),
+		PluginsErr: errors.New("plugins: the runtime crashed"),
+		ServersErr: errors.New("it didn't answer in time"),
 	}
 	plugin, err := catalog.Detail(full, "plans")
 	if err != nil {
@@ -83,10 +81,6 @@ func fixture() catalog.Parts {
 			{Install: clitool.Install{Kind: "codex", Name: "Codex", Installed: true}, Catalog: agentcatalog.Catalog{Name: "Codex"}},
 			{Install: clitool.Install{Kind: "opencode", Name: "OpenCode", Installed: true, Authed: true}, Catalog: agentcatalog.Catalog{Name: "OpenCode", Models: routerModels(14)}},
 			{Install: clitool.Install{Kind: "gemini", Name: "Gemini CLI"}, Catalog: agentcatalog.Catalog{Name: "Gemini CLI"}},
-		},
-		ProjectAgents: []projectagent.ProjectAgent{
-			{ID: "helper", Name: "Helper", Model: "claude-sonnet-5-5", Models: []projectagent.ProjectAgentModel{{ID: "claude-sonnet-5-5", Name: "Sonnet"}}},
-			{ID: "grok", Name: "Grok", Error: "agent.json: no command"},
 		},
 		Plugins: []plugins.Listed{
 			{Name: "plans", Description: "Plans for this project. Kept in its data folder.", Methods: []plugins.ListedMethod{

@@ -3,9 +3,6 @@ Agents:
 - Codex (codex): not signed in.
 - OpenCode (opencode): ready. Models: router/m00, router/m01, router/m02, router/m03, router/m04, router/m05, router/m06, router/m07, router/m08, router/m09, router/m10, router/m11, and 2 more.
 - Gemini CLI (gemini): not installed.
-Project agents:
-- Helper (helper): ready. Models: Sonnet (claude-sonnet-5-5). Default: claude-sonnet-5-5.
-- Grok (grok): broken: agent.json: no command
 Plugins:
 - plans: Plans for this project.
   - plugin:plans.list(): Every plan.
