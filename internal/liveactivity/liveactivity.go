@@ -461,10 +461,10 @@ func (d *Driver) pushPeer(ctx context.Context, peer device.Peer, c card, now tim
 		renewAt := renewalAt(*act)
 		if now.Before(renewAt) {
 			switch d.deliver(ctx, peer, device.PushActivity, *act, "update", c) {
-			case delivered:
+			case push.Delivered:
 				delete(d.startSentAt, peer.ID)
 				return peerResult{nextAt: renewAt}
-			case failed:
+			case push.Failed:
 				return peerResult{retry: true}
 			}
 			// Dead: the user dismissed it or iOS ended it.
@@ -486,11 +486,11 @@ func (d *Driver) startPeer(ctx context.Context, peer device.Peer, c card, now ti
 		return peerResult{}
 	}
 	switch d.deliver(ctx, peer, device.PushToStart, *peer.PushToStart, "start", c) {
-	case delivered:
+	case push.Delivered:
 		d.startSentAt[peer.ID] = now
 		// Then: the card's token, if it came, gets this round's renewal time.
 		return peerResult{nextAt: now.Add(startRetry)}
-	case failed:
+	case push.Failed:
 		return peerResult{retry: true}
 	}
 	return peerResult{}
@@ -503,9 +503,9 @@ func (d *Driver) endPeer(ctx context.Context, peer device.Peer, c card) peerResu
 		return peerResult{}
 	}
 	switch d.deliver(ctx, peer, device.PushActivity, *act, "end", c) {
-	case failed:
+	case push.Failed:
 		return peerResult{retry: true}
-	case delivered:
+	case push.Delivered:
 		d.forget(peer, device.PushActivity, act.Token)
 	}
 	return peerResult{}
@@ -523,28 +523,21 @@ func (d *Driver) pushAndroid(ctx context.Context, peer device.Peer, c card, endi
 		event, urgent = "start", true
 	}
 	host := string(d.devices.Identity().ID)
-	req := push.Request(peer, *peer.PushToStart)
-	sealed, err := push.SealData(push.SealKey(peer), host, push.Data(map[string]any{
-		"kind": "agents", "host_id": host, "event": event,
-		"generation": strconv.FormatInt(d.generation, 10), "revision": strconv.FormatInt(d.revision, 10),
-		"timestamp": strconv.FormatInt(d.now().UnixMilli(), 10), "state": c.Counts, "chats": c.Chats,
-	}))
-	if err != nil {
-		d.log.Error("liveactivity: could not seal", "device", peer.ID, "err", err)
-		return peerResult{retry: true}
-	}
-	req.Payload, req.Priority = sealed, 5
+	priority := 5
 	if urgent {
-		req.Priority = 10
+		priority = 10
 	}
-	isDead, err := push.Try(ctx, d.send, req)
-	switch {
-	case isDead:
-		d.log.Warn("liveactivity: token is dead", "device", peer.ID, "service", "fcm", "err", err)
+	switch d.sendActivity(ctx, peer, *peer.PushToStart, "", priority, func() ([]byte, error) {
+		return push.SealData(push.SealKey(peer), host, push.Data(map[string]any{
+			"kind": "agents", "host_id": host, "event": event,
+			"generation": strconv.FormatInt(d.generation, 10), "revision": strconv.FormatInt(d.revision, 10),
+			"timestamp": strconv.FormatInt(d.now().UnixMilli(), 10), "state": c.Counts, "chats": c.Chats,
+		}))
+	}) {
+	case push.Dead:
 		d.forget(peer, device.PushToStart, peer.PushToStart.Token)
 		return peerResult{}
-	case err != nil:
-		d.log.Debug("liveactivity: not delivered", "device", peer.ID, "service", "fcm", "err", err)
+	case push.Failed:
 		return peerResult{retry: true}
 	}
 	d.androidShown[peer.ID] = true
@@ -597,36 +590,21 @@ func (d *Driver) payload(event string, c card, key []byte) ([]byte, error) {
 	return json.Marshal(map[string]any{"aps": aps})
 }
 
-type outcome int
-
-const (
-	delivered outcome = iota
-	failed            // worth trying again
-	dead              // the push service will never take this token
-)
-
-// deliver sends one event's push and forgets a token Apple says is dead.
+// deliver sends one event's iOS push and forgets a token Apple says is dead.
 // Always high priority: Apple holds low-priority updates while the phone is
-// locked. A push that can't be sealed is a retry, never a dead token.
-func (d *Driver) deliver(ctx context.Context, peer device.Peer, kind string, to device.PushTarget, event string, c card) outcome {
-	payload, err := d.payload(event, c, push.SealKey(peer))
-	if err != nil {
-		d.log.Error("liveactivity: could not seal", "device", peer.ID, "err", err)
-		return failed
-	}
-	req := push.Request(peer, to)
-	req.Payload, req.PushType, req.Priority = payload, pushgate.PushTypeLiveActivity, 10
-	isDead, err := push.Try(ctx, d.send, req)
-	switch {
-	case isDead:
-		d.log.Warn("liveactivity: token is dead", "device", peer.ID, "kind", kind, "environment", to.Environment, "err", err)
+// locked.
+func (d *Driver) deliver(ctx context.Context, peer device.Peer, kind string, to device.PushTarget, event string, c card) push.Outcome {
+	out := push.Activity(ctx, d.send, d.log.With("kind", kind), "liveactivity", peer, to, pushgate.PushTypeLiveActivity, 10, func() ([]byte, error) {
+		return d.payload(event, c, push.SealKey(peer))
+	})
+	if out == push.Dead {
 		d.forget(peer, kind, to.Token)
-		return dead
-	case err != nil:
-		d.log.Debug("liveactivity: not delivered", "device", peer.ID, "kind", kind, "err", err)
-		return failed
 	}
-	return delivered
+	return out
+}
+
+func (d *Driver) sendActivity(ctx context.Context, peer device.Peer, to device.PushTarget, pushType string, priority int, seal func() ([]byte, error)) push.Outcome {
+	return push.Activity(ctx, d.send, d.log, "liveactivity", peer, to, pushType, priority, seal)
 }
 
 func (d *Driver) forget(peer device.Peer, kind, token string) {

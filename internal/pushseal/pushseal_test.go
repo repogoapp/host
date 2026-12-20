@@ -214,7 +214,23 @@ func TestDeflatedVectors(t *testing.T) {
 		}
 		return
 	}
-	if want, err := os.ReadFile(path); err != nil || !bytes.Equal(want, data) {
-		t.Fatalf("deflated vector changed or missing (%v); run: go test ./internal/pushseal -update", err)
+	// The stored box must open to Body, not match a fresh one byte for byte:
+	// DEFLATE output differs between Go releases (1.27 changed it), and the
+	// phones' tests only open what's stored.
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("deflated vector missing (%v); run: go test ./internal/pushseal -update", err)
+	}
+	var stored []vector
+	if err := json.Unmarshal(raw, &stored); err != nil || len(stored) != 1 {
+		t.Fatalf("deflated vector unreadable: %v", err)
+	}
+	v := stored[0]
+	if v.Secret != hex.EncodeToString(key) || v.KID != KeyID(key) || v.Nonce != hex.EncodeToString(nonce) ||
+		v.Host != "Hk3vA9" || v.Purpose != Alert || v.Body != body {
+		t.Fatal("deflated vector's inputs changed; run: go test ./internal/pushseal -update")
+	}
+	if opened, err := Open(key, v.Host, v.Purpose, v.Bind, v.Sealed); err != nil || string(opened) != body {
+		t.Fatalf("stored deflated vector does not open: %v", err)
 	}
 }
