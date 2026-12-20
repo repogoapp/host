@@ -452,7 +452,7 @@ func (h *Host) openDevices() error {
 	s.Screens = screens.NewManager(h.emitter, h.log)
 	// A permission granted after the host started reaches it only through a
 	// restart: under launchd the host makes it once idle (Busy is set below).
-	s.Permissions = &permissions.Service{Probe: permissions.ExecProbe, Log: h.log}
+	s.Permissions = &permissions.Service{Probe: permissions.ExecProbe, AskProbe: permissions.ExecAsk, Log: h.log}
 	if service.Supervised() {
 		s.Permissions.Restart = h.cfg.Update.Restart
 	}

@@ -10,24 +10,31 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+
+	"github.com/repogoapp/host/internal/release"
 )
 
 // restartsItself is whether a Service restarts the host once a missing
 // permission is granted.
 var restartsItself atomic.Bool
 
-// appName is what System Settings calls the release host.
-const appName = "RepoGo Host"
+// The apps macOS lists for a host: the CLI's release, kept in a hidden
+// folder, and the desktop app, which ships the host inside RepoGo.app.
+const (
+	hostApp    = "RepoGo Host"
+	desktopApp = "RepoGo"
+)
 
 // AppControl is the steps for letting the host control apps on this Mac,
 // for what needs it, such as "Skydive and ChatGPT" or "windows". The place
 // comes first: a phone's notice shows only the first few lines.
 func AppControl(what string) string {
-	return appControl(macOSVersion(), bundled(), what) + restartNote()
+	return appControl(macOSVersion(), bundle(), what) + restartNote()
 }
 
-func appControl(version string, bundled bool, what string) string {
-	who := owner(bundled)
+// appControl's app is the app macOS lists for the host, "" for a bare binary.
+func appControl(version, app, what string) string {
+	who := owner(app)
 	major, minor := parseVersion(version)
 	switch {
 	case major > 27 || major == 27 && minor >= 3:
@@ -35,32 +42,35 @@ func appControl(version string, bundled bool, what string) string {
 		return fmt.Sprintf("On the Mac: System Settings › Privacy & Security › System & App Protection Override, "+
 			"click +, choose %s under Recently Requested, and let it control %s.", who, what)
 	case major == 27:
-		return listed("Device Control and Data Access", who, what, bundled)
+		return listed("Device Control and Data Access", who, what, app)
 	default:
-		return listed("Accessibility", who, what, bundled)
+		return listed("Accessibility", who, what, app)
 	}
 }
 
 // listed is the steps for a setting that lists apps with a switch each.
-func listed(setting, who, what string, bundled bool) string {
+func listed(setting, who, what, app string) string {
 	s := fmt.Sprintf("On the Mac: System Settings › Privacy & Security › %s, and turn on %s to control %s.",
 		setting, who, what)
-	if bundled {
+	switch app {
+	case hostApp:
 		// It lives in a hidden folder the + button's picker doesn't show.
-		s += " Not listed? Click +, press ⌘⇧G and open ~/.repogo/" + appName + ".app."
+		s += " Not listed? Click +, press ⌘⇧G and open ~/.repogo/" + hostApp + ".app."
+	case desktopApp:
+		s += " Not listed? Click + and choose " + desktopApp + " in Applications."
 	}
 	return s
 }
 
-// Owner is the app macOS lists for this host: RepoGo Host, or the app that
-// started it from a shell.
-func Owner() string { return owner(bundled()) }
+// Owner is the app macOS lists for this host: RepoGo, RepoGo Host, or the
+// app that started it from a shell.
+func Owner() string { return owner(bundle()) }
 
-// owner is the app macOS lists for the host: RepoGo Host, or what started a
-// host run from a shell, which macOS holds responsible.
-func owner(bundled bool) string {
-	if bundled {
-		return appName
+// owner is the app macOS lists for the host, or for a bare binary what
+// started it from a shell, which macOS holds responsible.
+func owner(app string) string {
+	if app != "" {
+		return app
 	}
 	return "the app you started RepoGo from (such as Terminal)"
 }
@@ -74,17 +84,23 @@ func restartNote() string {
 	return " RepoGo restarts by itself once it's on."
 }
 
-// bundled is whether the host runs from inside RepoGo Host.app, which
-// macOS names in System Settings, rather than as a bare binary.
-func bundled() bool {
+// bundle is the app this host runs inside, which macOS names in System
+// Settings: RepoGo Host, RepoGo, or "" for a bare binary.
+func bundle() string {
 	exe, err := os.Executable()
 	if err != nil {
-		return false
+		return ""
 	}
 	if real, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = real
 	}
-	return strings.Contains(exe, "/"+appName+".app/Contents/MacOS/")
+	if strings.Contains(exe, "/"+hostApp+".app/Contents/MacOS/") {
+		return hostApp
+	}
+	if release.DesktopApp(exe) != "" {
+		return desktopApp
+	}
+	return ""
 }
 
 // parseVersion reads "27.3.1" as 27, 3; 0, 0 when unreadable.

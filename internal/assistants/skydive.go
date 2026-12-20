@@ -59,7 +59,7 @@ func (skydive) status(context.Context) (State, error) {
 	}
 	// Before the running check, so a phone hears it before a start brings
 	// ChatGPT to the front only to fail.
-	if !permissions.MayControl(skydiveApps, false) {
+	if !permissions.Held(skydiveApps) {
 		return "", errNotTrusted()
 	}
 	pid, err := skydivePID()
@@ -76,7 +76,7 @@ func (skydive) status(context.Context) (State, error) {
 // needsAccess is whether Skydive is installed and the host may not control
 // it and ChatGPT.
 func (d skydive) needsAccess() bool {
-	return d.controls() != nil && !permissions.MayControl(skydiveApps, false)
+	return d.controls() != nil && !permissions.Held(skydiveApps)
 }
 
 // controls is Skydive and ChatGPT once Skydive is installed, else none.

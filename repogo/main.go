@@ -25,13 +25,14 @@ const defaultRelay = "h.repogo.app:443"
 const defaultPairHost = "https://repogo.app"
 
 func main() {
-	// The host's own fresh look at its macOS permissions (permissions.ExecProbe).
-	if len(os.Args) >= 2 && len(os.Args) <= 3 && os.Args[1] == permissions.ProbeArg {
+	// The host's own fresh look at its macOS permissions, and asking for them
+	// (permissions.ExecProbe, ExecAsk): never in the serving process.
+	if len(os.Args) >= 2 && len(os.Args) <= 3 && (os.Args[1] == permissions.ProbeArg || os.Args[1] == permissions.AskArg) {
 		targets := ""
 		if len(os.Args) == 3 {
 			targets = os.Args[2]
 		}
-		if err := permissions.PrintProbe(targets); err != nil {
+		if err := permissions.PrintProbe(targets, os.Args[1] == permissions.AskArg); err != nil {
 			os.Exit(1)
 		}
 		return

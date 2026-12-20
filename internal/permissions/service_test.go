@@ -33,7 +33,7 @@ func TestNewlyGrantedIsWhatAFreshProcessHasAndThisOneDoesnt(t *testing.T) {
 func TestWatchRestartsOnceAGrantArrivesAndNothingRuns(t *testing.T) {
 	fastWatch(t)
 	current = func([]string) Granted { return Granted{} }
-	t.Cleanup(func() { current = Now })
+	t.Cleanup(func() { current = heldFirst })
 	var probes, busy atomic.Int32
 	busy.Store(3)
 	restarted := make(chan struct{})
@@ -89,7 +89,7 @@ func TestAskRefusesAnUnknownPermission(t *testing.T) {
 func TestASecondRestartForTheSamePermissionIsNotMade(t *testing.T) {
 	fastWatch(t)
 	current = func([]string) Granted { return Granted{} }
-	t.Cleanup(func() { current = Now })
+	t.Cleanup(func() { current = heldFirst })
 	noteRestart(IDAppControl)
 	restarted := make(chan struct{}, 1)
 	s := &Service{

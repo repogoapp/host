@@ -39,13 +39,15 @@ var ErrUnknown = errkind.New(errkind.Invalid, "unknown permission")
 
 // Now is each permission as this process sees it, app control for the apps
 // in targets (any app with none). macOS settles a process's answer when it
-// starts, so a running host can miss a grant: Probe asks a fresh one.
+// starts, so a running host can miss a grant: Probe asks a fresh one. It
+// asks macOS in this process, which can crash it: only the probe calls it;
+// the host uses Held.
 func Now(targets []string) Granted {
 	return Granted{IDAppControl: MayControl(targets, false)}
 }
 
-// current is Now, replaced in tests.
-var current = Now
+// current is the answer the host started with (heldFirst), replaced in tests.
+var current = heldFirst
 
 // Service watches for a permission the user grants after the host started,
 // and restarts the host to use it.
@@ -53,6 +55,10 @@ type Service struct {
 	// Probe is each permission as a fresh process sees it, app control for
 	// the apps in targets.
 	Probe func(ctx context.Context, targets []string) (Granted, error)
+	// AskProbe is Probe that also asks macOS for what's missing (ExecAsk):
+	// the ask runs in its own process too, as the check can crash the one
+	// that makes it. Nil asks nothing and answers not granted.
+	AskProbe func(ctx context.Context, targets []string) (Granted, error)
 	// Targets is the apps the host needs control of, none for any: on 27.3
 	// and later control is granted app by app, so a grant for one more app
 	// changes nothing "any" would see. Nil is none.
@@ -100,7 +106,7 @@ func (s *Service) List(ctx context.Context) []Permission {
 	granted, err := s.Probe(ctx, s.targets())
 	if err != nil {
 		s.Log.Debug("permissions: probe failed, answering as this process sees it", "err", err)
-		granted = Now(s.targets())
+		granted = heldNow(s.targets())
 	}
 	return []Permission{
 		{ID: IDAppControl, Granted: granted[IDAppControl], Steps: AppControl("apps for Skydive and window controls")},
@@ -114,8 +120,13 @@ func (s *Service) Ask(ctx context.Context, id ID, open bool) error {
 	var page string
 	switch id {
 	case IDAppControl:
-		if MayControl(s.targets(), true) {
-			return nil
+		if s.AskProbe != nil {
+			granted, err := s.AskProbe(ctx, s.targets())
+			if err != nil {
+				s.Log.Debug("permissions: ask probe failed", "err", err)
+			} else if granted[IDAppControl] {
+				return nil
+			}
 		}
 		page = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
 	default:
@@ -135,7 +146,7 @@ func (s *Service) Ask(ctx context.Context, id ID, open bool) error {
 // first needs it: before 27.3 each ask shows the dialog again, and a no is an
 // answer. It then only watches, for a grant made in System Settings.
 func (s *Service) AskOnce(ctx context.Context, id ID) {
-	if Now(s.targets())[id] {
+	if heldNow(s.targets())[id] {
 		return
 	}
 	marker, err := askedMarker(id)
@@ -273,20 +284,33 @@ func restartedFor(id ID) bool {
 	return json.Unmarshal(data, &n) == nil && n.ID == id && time.Since(n.At) < restartLoopWindow
 }
 
-// ProbeArg is the argument that runs the host's binary as a probe.
-const ProbeArg = "--permissions-probe"
+// ProbeArg is the argument that runs the host's binary as a probe, and AskArg
+// as one that also asks macOS for what's missing.
+const (
+	ProbeArg = "--permissions-probe"
+	AskArg   = "--permissions-ask"
+)
 
 // ExecProbe asks the host's own binary, started fresh, for each permission.
 // Started by the host, macOS holds the host responsible for it, so its
 // answer is the host's, including a grant made after the host started.
 func ExecProbe(ctx context.Context, targets []string) (Granted, error) {
+	return execProbe(ctx, ProbeArg, targets)
+}
+
+// ExecAsk is ExecProbe asking macOS for what's missing, as Ask does.
+func ExecAsk(ctx context.Context, targets []string) (Granted, error) {
+	return execProbe(ctx, AskArg, targets)
+}
+
+func execProbe(ctx context.Context, arg string, targets []string) (Granted, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, exe, ProbeArg, strings.Join(targets, ",")).Output()
+	out, err := exec.CommandContext(ctx, exe, arg, strings.Join(targets, ",")).Output()
 	if err != nil {
 		return nil, fmt.Errorf("permissions probe: %w", err)
 	}
@@ -301,11 +325,15 @@ func ExecProbe(ctx context.Context, targets []string) (Granted, error) {
 }
 
 // PrintProbe is the probe's side: each permission, as JSON on stdout, app
-// control for the comma-separated apps in targets.
-func PrintProbe(targets string) error {
+// control for the comma-separated apps in targets. With ask, it asks macOS
+// for what's missing first (AskArg).
+func PrintProbe(targets string, ask bool) error {
 	var ids []string
 	if targets != "" {
 		ids = strings.Split(targets, ",")
+	}
+	if ask {
+		return json.NewEncoder(os.Stdout).Encode(Granted{IDAppControl: MayControl(ids, true)})
 	}
 	return json.NewEncoder(os.Stdout).Encode(Now(ids))
 }
