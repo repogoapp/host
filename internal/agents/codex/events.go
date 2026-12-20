@@ -23,11 +23,19 @@ func (s *liveSession) handle(n codexappserver.Notification) {
 		var d codexappserver.DeltaNotification
 		if json.Unmarshal(n.Params, &d) == nil && d.Delta != "" {
 			s.mu.Lock()
+			text := d.Delta
 			if s.streamed != nil {
-				s.streamed[d.ItemID] = true
+				filter := s.streamed[d.ItemID]
+				if filter == nil {
+					filter = &markerFilter{}
+					s.streamed[d.ItemID] = filter
+				}
+				text = filter.push(d.Delta)
 			}
 			s.mu.Unlock()
-			s.emit(agent.Event{Kind: agent.EventText, Text: d.Delta})
+			if text != "" {
+				s.emit(agent.Event{Kind: agent.EventText, Text: text})
+			}
 		}
 	case codexappserver.MethodReasoningSummaryDelta, codexappserver.MethodReasoningTextDelta:
 		var d codexappserver.DeltaNotification
@@ -65,6 +73,22 @@ func (s *liveSession) handle(n codexappserver.Notification) {
 }
 
 func (s *liveSession) turnCompleted(turn codexappserver.Turn) {
+	// A message the turn ended before completing sends what it held back.
+	s.mu.Lock()
+	var held []string
+	if s.io != nil && (s.turnID == "" || turn.ID == s.turnID) {
+		for id, filter := range s.streamed {
+			if text := filter.flush(); text != "" {
+				held = append(held, text)
+			}
+			delete(s.streamed, id)
+		}
+	}
+	s.mu.Unlock()
+	for _, text := range held {
+		s.emit(agent.Event{Kind: agent.EventText, Text: text})
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
@@ -100,7 +124,7 @@ func (s *liveSession) itemStarted(item codexappserver.Item) {
 }
 
 // itemCompleted ends a tool call, or delivers a message that arrived whole
-// rather than as deltas. An async question's message stays out of the prose:
+// rather than as deltas, or sends what a streamed one held back for markers. An async question's message stays out of the prose:
 // its request_user_input_async call already carries the question.
 func (s *liveSession) itemCompleted(item codexappserver.Item) {
 	if item.Type == "agentMessage" {
@@ -108,10 +132,19 @@ func (s *liveSession) itemCompleted(item codexappserver.Item) {
 			return
 		}
 		s.mu.Lock()
-		streamed := s.streamed != nil && s.streamed[item.ID]
+		filter, streamed := s.streamed[item.ID]
+		delete(s.streamed, item.ID)
 		s.mu.Unlock()
-		if !streamed && item.Text != "" {
-			s.emit(agent.Event{Kind: agent.EventText, Text: item.Text})
+		text := ""
+		switch {
+		case streamed && filter != nil:
+			text = filter.flush()
+		case !streamed:
+			var whole markerFilter
+			text = whole.push(item.Text) + whole.flush()
+		}
+		if text != "" {
+			s.emit(agent.Event{Kind: agent.EventText, Text: text})
 		}
 		return
 	}

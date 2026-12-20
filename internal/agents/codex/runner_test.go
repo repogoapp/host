@@ -157,6 +157,15 @@ func fakeAppServer() {
 				notify("thread/tokenUsage/updated", map[string]any{"threadId": thread, "turnId": turn, "tokenUsage": map[string]any{
 					"last":  map[string]int{"inputTokens": 20, "cachedInputTokens": 5, "outputTokens": 3, "totalTokens": 23},
 					"total": map[string]int{"inputTokens": 20, "cachedInputTokens": 5, "outputTokens": 3, "totalTokens": 23}, "modelContextWindow": 1000}})
+			case "markers":
+				// A marker split across deltas; the turn ends before the last
+				// message completes, as the fake's other turns do.
+				for _, d := range []string{"Done. :codex-follow", `up[Run tests]{prompt="Run`, ` them"}`, "\n::browser-", `complete{title="Checked"}`} {
+					delta(thread, d)
+				}
+				notify("item/completed", map[string]any{"threadId": thread, "turnId": turn, "item": map[string]any{"id": "m1", "type": "agentMessage", "text": "unused"}})
+				notify("item/completed", map[string]any{"threadId": thread, "turnId": turn, "item": map[string]any{"id": "m2", "type": "agentMessage", "text": `::inbox-item{title="t" summary="s"}`}})
+				notify("item/agentMessage/delta", map[string]any{"threadId": thread, "turnId": turn, "itemId": "m3", "delta": "\nEnd:"})
 			case "subagent":
 				delta("child-thread", "theirs")
 				delta(thread, "mine")
@@ -247,6 +256,19 @@ func TestRunnerStreamsReusesAndResumes(t *testing.T) {
 	resumed, _, _, err := turnOf(t, r, req, nil)
 	if err != nil || resumed.SessionID != first.SessionID {
 		t.Fatalf("resume %#v: %v", resumed, err)
+	}
+}
+
+// Codex's app-only markers never reach the chat, even split across deltas,
+// and a follow-up keeps its label.
+func TestLiveTextDropsCodexMarkers(t *testing.T) {
+	r := testRunner(t)
+	_, text, _, err := turnOf(t, r, agent.TurnRequest{ChatID: "new", Cwd: t.TempDir(), Prompt: "markers"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Done. Run tests\n\nEnd:"; text != want {
+		t.Fatalf("said %q, want %q", text, want)
 	}
 }
 

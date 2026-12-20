@@ -63,7 +63,8 @@ type liveSession struct {
 	usage    agent.Usage
 	names    map[string]string
 	own      map[string]bool
-	streamed map[string]bool
+	// Messages streaming as deltas, each with its marker filter.
+	streamed map[string]*markerFilter
 	changes  map[string]json.RawMessage
 }
 
@@ -98,7 +99,7 @@ func (s *liveSession) send(ctx context.Context, req agent.TurnRequest, io agent.
 	s.named = make(chan struct{})
 	s.finished = map[string]codexappserver.Turn{}
 	s.usage = agent.Usage{}
-	s.names, s.own, s.streamed = map[string]string{}, map[string]bool{}, map[string]bool{}
+	s.names, s.own, s.streamed = map[string]string{}, map[string]bool{}, map[string]*markerFilter{}
 	s.changes = map[string]json.RawMessage{}
 	outcome := s.outcome
 	params := s.turnParams(req)

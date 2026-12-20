@@ -215,36 +215,6 @@ func isCodexExternalTag(text string) bool {
 	return strings.HasSuffix(text, "</"+name+">")
 }
 
-// stripCodexDirectives drops remark leaf directives such as
-// `::inbox-item{title="…"}`: markup the Codex app renders as its own UI.
-func stripCodexDirectives(text string) string {
-	if !strings.Contains(text, "::") {
-		return strings.TrimSpace(text)
-	}
-	lines := strings.Split(text, "\n")
-	kept := lines[:0]
-	for _, line := range lines {
-		if !isCodexDirective(strings.TrimSpace(line)) {
-			kept = append(kept, line)
-		}
-	}
-	return strings.TrimSpace(strings.Join(kept, "\n"))
-}
-
-// isCodexDirective reports a line that is one whole `::name{…}` directive.
-func isCodexDirective(line string) bool {
-	name, _, ok := strings.Cut(strings.TrimPrefix(line, "::"), "{")
-	if !ok || name == "" || !strings.HasPrefix(line, "::") || !strings.HasSuffix(line, "}") {
-		return false
-	}
-	for _, r := range name {
-		if (r < 'a' || r > 'z') && r != '-' {
-			return false
-		}
-	}
-	return true
-}
-
 // peek reads until session_meta, Codex's first line, and the first turn's
 // model, then the tail for the newest context reading and model. Cached per
 // (size, mtime), so the tail pass costs once per file per change.
@@ -510,7 +480,7 @@ func parseMessage(l codexLine) []agent.Event {
 			return []agent.Event{{Kind: agent.EventUserMessage, Text: value, TurnID: l.Payload.TurnID}}
 		}
 	case "assistant":
-		if value := stripCodexDirectives(strings.Join(parts, "")); value != "" {
+		if value := cleanCodexText(strings.Join(parts, "")); value != "" {
 			return []agent.Event{{Kind: agent.EventText, Text: value, TurnID: l.Payload.TurnID}}
 		}
 	}
