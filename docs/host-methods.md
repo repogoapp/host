@@ -2947,3 +2947,27 @@ Params:
 Result:
 
 - `skipped` int
+
+## `voice.status`
+
+Params:
+
+- none
+
+Result:
+
+- `state` string
+
+## `voice.install`
+
+Local only: refused to a paired device.
+
+Detached: runs to completion if the caller disconnects.
+
+Params:
+
+- none
+
+Result:
+
+- `state` string

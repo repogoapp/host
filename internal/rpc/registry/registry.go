@@ -69,6 +69,7 @@ import (
 	tunnelsrpc "github.com/repogoapp/host/internal/rpc/tunnels"
 	"github.com/repogoapp/host/internal/rpc/turns"
 	uploadsrpc "github.com/repogoapp/host/internal/rpc/uploads"
+	voicerpc "github.com/repogoapp/host/internal/rpc/voice"
 	"github.com/repogoapp/host/internal/schedule"
 	"github.com/repogoapp/host/internal/screens"
 	"github.com/repogoapp/host/internal/shipping"
@@ -233,6 +234,7 @@ func New(cfg Config) (*rpc.Router, error) {
 	mcprpc.Register(r, mcprpc.Deps{MCP: cfg.MCP, Tokens: cfg.MCPTokens, Server: cfg.AgentTools})
 	approvalsrpc.Register(r, approvalsrpc.Deps{Approvals: cfg.Approvals})
 	assistantsrpc.Register(r, assistantsrpc.Deps{Assistants: cfg.Assistants})
+	voicerpc.Register(r)
 	browserrpc.Register(r, browserrpc.Deps{Browser: cfg.Browser})
 	pluginsrpc.Register(r, pluginsrpc.Deps{Plugins: cfg.Plugins, Uploads: cfg.Uploads, MCPURL: cfg.MCPTokens.PluginURL})
 	envrpc.Register(r, envrpc.Deps{Sources: cfg.EnvSources})

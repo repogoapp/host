@@ -43,7 +43,7 @@ func voiceCommand(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	case "on":
 		fmt.Println("Installing RepoGo Mic. Sound on this Mac, calls and recordings included, stops briefly\n" +
 			"while Core Audio restarts; if a phone's mic is on in Remote Desktop, turn it off and on again after.")
-		if err := micdriver.Install(ctx); err != nil {
+		if err := micdriver.Install(ctx, micdriver.Terminal); err != nil {
 			return err
 		}
 		fmt.Println("RepoGo Mic is installed. When you turn on the mic in Remote Desktop, it becomes this\n" +
@@ -66,13 +66,13 @@ func voiceCommand(ctx context.Context, fs *flag.FlagSet, args []string) error {
 }
 
 func printVoiceStatus(s micdriver.Status) {
-	switch {
-	case !s.Present:
+	switch s.State() {
+	case micdriver.StateUnbundled, micdriver.StateNotInstalled:
 		fmt.Println("RepoGo Mic isn't installed. Run repogo voice on to let your phone's mic be this\n" +
 			"Mac's default input while Remote Desktop's mic is on.")
-	case !s.Loaded:
+	case micdriver.StateRestart:
 		fmt.Println("RepoGo Mic is installed but not loaded; restart the Mac to finish.")
-	case s.Newer():
+	case micdriver.StateUpdate:
 		fmt.Println("This host has a newer RepoGo Mic; run repogo voice on to update it.")
 	default:
 		fmt.Println("RepoGo Mic is installed and ready.")
@@ -101,7 +101,7 @@ func offerVoice(ctx context.Context) {
 		"It installs RepoGo Mic and asks for your password (later: repogo voice on).", false) != nil {
 		return
 	}
-	if err := micdriver.Install(ctx); err != nil {
+	if err := micdriver.Install(ctx, micdriver.Terminal); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return
 	}

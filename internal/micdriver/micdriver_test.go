@@ -47,3 +47,31 @@ func TestNewerComparesBuilds(t *testing.T) {
 		}
 	}
 }
+
+func TestState(t *testing.T) {
+	for _, c := range []struct {
+		s    Status
+		want string
+	}{
+		{Status{}, StateUnbundled},
+		{Status{Bundled: "3"}, StateNotInstalled},
+		{Status{Present: true, Installed: "3", Bundled: "3"}, StateRestart},
+		{Status{Present: true, Installed: "2", Bundled: "3", Loaded: true}, StateUpdate},
+		{Status{Present: true, Installed: "3", Bundled: "3", Loaded: true}, StateReady},
+		{Status{Present: true, Installed: "3", Loaded: true}, StateReady},
+	} {
+		if got := c.s.State(); got != c.want {
+			t.Errorf("%+v: got %s, want %s", c.s, got, c.want)
+		}
+	}
+}
+
+func TestOsascriptError(t *testing.T) {
+	m := osascriptError.FindStringSubmatch("0:142: execution error: RepoGo Mic isn't signed by RepoGo; not installed. (1)")
+	if m == nil || m[1] != "RepoGo Mic isn't signed by RepoGo; not installed." || m[2] != "1" {
+		t.Fatalf("got %q", m)
+	}
+	if m := osascriptError.FindStringSubmatch("0:142: execution error: User canceled. (-128)"); m == nil || m[2] != "-128" {
+		t.Fatalf("cancel: got %q", m)
+	}
+}

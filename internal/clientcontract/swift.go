@@ -625,6 +625,8 @@ var typeFamilies = map[string]string{
 	"github.com/repogoapp/host/internal/rpc/assistants": "assistants",
 	"github.com/repogoapp/host/internal/assistants":     "assistants",
 
+	"github.com/repogoapp/host/internal/rpc/voice": "voice",
+
 	"github.com/repogoapp/host/internal/permissions": "host",
 }
 
