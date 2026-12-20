@@ -7,6 +7,13 @@ import (
 	"github.com/repogoapp/host/internal/agentusage"
 )
 
+// ReadParams' open is the user looking at the limits (the Limits screen, a
+// usage popover, its Refresh). Only then are agents whose read starts a whole
+// CLI session (Antigravity) read; otherwise they answer their last reading.
+type ReadParams struct {
+	Open bool `json:"open,omitempty"`
+}
+
 type UsageResult struct {
 	Agents []agentusage.Usage `json:"agents" wire:"array"`
 }

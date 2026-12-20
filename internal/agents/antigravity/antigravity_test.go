@@ -71,11 +71,12 @@ func TestSignInReadsTheGooglePage(t *testing.T) {
 	}
 }
 
-func TestModelsListMeansSignedIn(t *testing.T) {
-	if !listsModels("Fetching available models...\ngemini-3.8-flash-high\tGemini 3.8 Flash (High)\n") {
-		t.Error("signed in read as out")
+func TestStatusReadsTheAccount(t *testing.T) {
+	email, ok := signedInAs("Signed in as someone@example.com (Google OAuth).\n")
+	if !ok || email != "someone@example.com" {
+		t.Errorf("signed in read as %q %v", email, ok)
 	}
-	if listsModels("Fetching available models...\nError: Please sign in to view available models.\n") {
+	if _, ok := signedInAs("Not signed in. Run `agy login` to sign in.\n"); ok {
 		t.Error("signed out read as in")
 	}
 }

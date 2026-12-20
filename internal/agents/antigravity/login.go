@@ -24,38 +24,44 @@ func loginLine(line string, c *clilogin.Code) bool {
 	return c.URL != ""
 }
 
-// statusTTL is how long a sign-in check stands: `agy models` asks Google, so
-// it takes seconds, and a sign-in clears it at once.
+// statusTTL is how long a sign-in check stands; a sign-in clears it at once.
 const statusTTL = 5 * time.Minute
 
 // statusTimeout bounds one check; agy unpacks itself on every start.
 const statusTimeout = 30 * time.Second
 
 // signIn caches whether agy is signed in. agy keeps its credentials in the
-// system keychain and has no status command, so the answer is whether
-// `agy models` lists models rather than asking to sign in. It names no
-// account.
+// system keychain; `agy login --status` reads them, exits 0 when signed in and
+// 1 when not, and never opens a browser. Asking any other command instead
+// (`agy models`, `agy -p`) starts a session that opens Google's sign-in page
+// when its token doesn't refresh.
 type signIn struct {
-	mu     sync.Mutex
-	at     time.Time
-	authed bool
+	mu      sync.Mutex
+	at      time.Time
+	authed  bool
+	account *clitool.Account
 }
 
 func (s *signIn) probe(ctx context.Context, path string) (bool, string, *clitool.Account) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if time.Since(s.at) < statusTTL {
-		return s.authed, "status", nil
+		return s.authed, "status", s.account
 	}
 	ctx, cancel := context.WithTimeout(ctx, statusTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, path, "models").Output()
+	out, err := exec.CommandContext(ctx, path, "login", "--status").Output()
 	if ctx.Err() != nil {
 		// A check that didn't finish says nothing; keep the last answer.
-		return s.authed, "status", nil
+		return s.authed, "status", s.account
 	}
-	s.authed, s.at = err == nil && listsModels(string(out)), time.Now()
-	return s.authed, "status", nil
+	email, ok := signedInAs(string(out))
+	s.authed, s.at = err == nil && ok, time.Now()
+	s.account = nil
+	if s.authed && email != "" {
+		s.account = &clitool.Account{Email: clitool.MaskEmail(email)}
+	}
+	return s.authed, "status", s.account
 }
 
 func (s *signIn) clear() {
@@ -64,16 +70,16 @@ func (s *signIn) clear() {
 	s.mu.Unlock()
 }
 
-// listsModels reports `agy models` output that lists any: one "id\tname" line,
-// where a signed-out agy prints "Please sign in".
-func listsModels(out string) bool {
-	if strings.Contains(strings.ToLower(out), "sign in") {
-		return false
-	}
+// signedInAs reads `agy login --status`: "Signed in as a@b.com (Google
+// OAuth)." when signed in, with the account's email.
+func signedInAs(out string) (email string, ok bool) {
 	for _, line := range strings.Split(out, "\n") {
-		if id, _, ok := strings.Cut(line, "\t"); ok && id != "" {
-			return true
+		rest, found := strings.CutPrefix(strings.TrimSpace(line), "Signed in as ")
+		if !found {
+			continue
 		}
+		email, _, _ = strings.Cut(rest, " ")
+		return strings.TrimSuffix(email, "."), true
 	}
-	return false
+	return "", false
 }

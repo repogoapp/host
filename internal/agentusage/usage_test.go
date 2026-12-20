@@ -44,18 +44,18 @@ func (f *fixture) Usage(_ context.Context, last Usage) Usage {
 func TestServiceCachesAndKeepsTheLastGoodReading(t *testing.T) {
 	f := &fixture{next: Usage{Available: true, CapturedAtMS: 1, Windows: []Window{{ID: "w"}}}}
 	s := New(f)
-	got := s.One(t.Context(), "fixture")
+	got := s.One(t.Context(), "fixture", false)
 	if got.Agent != "fixture" || got.Name != "Fixture" || f.calls != 1 {
 		t.Fatalf("first = %+v after %d calls", got, f.calls)
 	}
-	s.One(t.Context(), "fixture")
+	s.One(t.Context(), "fixture", false)
 	if f.calls != 1 {
 		t.Fatal("fresh reading not cached")
 	}
 
 	delete(s.fresh, "fixture")
 	f.next = Usage{}
-	if got := s.One(t.Context(), "fixture"); got.Available {
+	if got := s.One(t.Context(), "fixture", false); got.Available {
 		t.Fatalf("failed read = %+v", got)
 	}
 	if f.last.CapturedAtMS != 1 || len(f.last.Windows) != 1 {
@@ -68,7 +68,7 @@ func TestServiceCachesAndKeepsTheLastGoodReading(t *testing.T) {
 func TestServiceAnswersStaleAndRefreshesBehind(t *testing.T) {
 	f := &fixture{next: Usage{Available: true, CapturedAtMS: 1, Windows: []Window{{ID: "w"}}}}
 	s := New(f)
-	s.One(t.Context(), "fixture")
+	s.One(t.Context(), "fixture", false)
 	s.fresh["fixture"] = cached{usage: s.fresh["fixture"].usage, at: time.Now().Add(-2 * ttl)}
 
 	gate, done := make(chan struct{}), make(chan struct{}, 1)
@@ -77,22 +77,22 @@ func TestServiceAnswersStaleAndRefreshesBehind(t *testing.T) {
 	f.gate, f.done = gate, done
 	f.mu.Unlock()
 
-	if got := s.One(t.Context(), "fixture"); got.CapturedAtMS != 1 {
+	if got := s.One(t.Context(), "fixture", false); got.CapturedAtMS != 1 {
 		t.Fatalf("stale call = %+v, want the old reading at once", got)
 	}
-	if got := s.One(t.Context(), "fixture"); got.CapturedAtMS != 1 {
+	if got := s.One(t.Context(), "fixture", false); got.CapturedAtMS != 1 {
 		t.Fatalf("second stale call = %+v", got)
 	}
 	close(gate)
 	<-done
 	// The read stores its answer just after the provider returns.
 	testwait.For(t, "the refreshed reading", func() bool {
-		return s.One(t.Context(), "fixture").CapturedAtMS == 2
+		return s.One(t.Context(), "fixture", false).CapturedAtMS == 2
 	})
 	f.mu.Lock()
 	calls := f.calls
 	f.mu.Unlock()
-	if got := s.One(t.Context(), "fixture"); got.CapturedAtMS != 2 || calls != 2 {
+	if got := s.One(t.Context(), "fixture", false); got.CapturedAtMS != 2 || calls != 2 {
 		t.Fatalf("after refresh = %+v, %d calls, want the new reading from one read", got, calls)
 	}
 }
@@ -105,7 +105,7 @@ func TestServiceDropsAReadOlderThanAReset(t *testing.T) {
 	f.gate, f.done = gate, done
 	returned := make(chan struct{})
 	go func() {
-		s.One(context.Background(), "fixture")
+		s.One(context.Background(), "fixture", false)
 		close(returned)
 	}()
 	testwait.For(t, "the read to start", func() bool {
@@ -126,5 +126,32 @@ func TestServiceDropsAReadOlderThanAReset(t *testing.T) {
 	s.mu.Unlock()
 	if stored {
 		t.Fatal("a read from before the reset was cached")
+	}
+}
+
+// onDemand is a fixture read only when the limits are open.
+type onDemand struct{ fixture }
+
+func (*onDemand) OnDemand() {}
+
+// An on-demand agent is never read behind a chat's ring: only an open read
+// runs it, and that waits for its numbers of now rather than the old ones.
+func TestOnDemandReadsOnlyWhenOpen(t *testing.T) {
+	f := &onDemand{fixture{next: Usage{Available: true, CapturedAtMS: 1, Windows: []Window{{ID: "w"}}}}}
+	s := New(f)
+	if got := s.One(t.Context(), "fixture", false); got.Available || got.Name != "Fixture" || f.calls != 0 {
+		t.Fatalf("closed before any read = %+v after %d calls", got, f.calls)
+	}
+	if got := s.One(t.Context(), "fixture", true); got.CapturedAtMS != 1 || f.calls != 1 {
+		t.Fatalf("open = %+v after %d calls", got, f.calls)
+	}
+
+	s.fresh["fixture"] = cached{usage: s.fresh["fixture"].usage, at: time.Now().Add(-2 * ttl)}
+	f.next = Usage{Available: true, CapturedAtMS: 2, Windows: []Window{{ID: "w"}}}
+	if got := s.One(t.Context(), "fixture", false); got.CapturedAtMS != 1 || f.calls != 1 {
+		t.Fatalf("closed and stale = %+v after %d calls", got, f.calls)
+	}
+	if got := s.One(t.Context(), "fixture", true); got.CapturedAtMS != 2 || f.calls != 2 {
+		t.Fatalf("open and stale = %+v after %d calls", got, f.calls)
 	}
 }

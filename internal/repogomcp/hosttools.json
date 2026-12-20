@@ -643,7 +643,11 @@
     "description": "Each agent's plan and how much of each rate-limit window is used, with when it resets.",
     "read_only": true,
     "input_schema": {
-      "properties": {},
+      "properties": {
+        "open": {
+          "type": "boolean"
+        }
+      },
       "type": "object"
     }
   },

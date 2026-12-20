@@ -1342,7 +1342,7 @@ Tool (read): Each agent's plan and how much of each rate-limit window is used, w
 
 Params:
 
-- none
+- `open` bool (omitted when empty)
 
 Result:
 

@@ -49,8 +49,8 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "turns.send_queued", d.sendQueued)
 }
 
-func (d Deps) usage(ctx context.Context, _ rpc.Caller, _ rpc.None) (UsageResult, error) {
-	return UsageResult{Agents: d.Usage.All(ctx)}, nil
+func (d Deps) usage(ctx context.Context, _ rpc.Caller, a ReadParams) (UsageResult, error) {
+	return UsageResult{Agents: d.Usage.All(ctx, a.Open)}, nil
 }
 
 func (d Deps) reset(ctx context.Context, _ rpc.Caller, a ResetParams) (ResetResult, error) {

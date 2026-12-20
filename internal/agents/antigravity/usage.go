@@ -18,11 +18,19 @@ import (
 // --output-format json: a read-only command that starts no turn, spends no
 // quota and saves no conversation. agy asks Google with its own sign-in.
 
+// OnDemand: agy's /usage is a whole signed-in session, which opens Google's
+// sign-in page when its token doesn't refresh, so it runs only when the user
+// opens the limits.
+func (p *Provider) OnDemand() {}
+
 // Usage is the account's 5-hour and weekly limits per group of models, or
-// last when agy can't answer.
+// last when agy can't answer. It asks only a signed-in agy.
 func (p *Provider) Usage(ctx context.Context, last agentusage.Usage) agentusage.Usage {
 	if p.deps.Root != "" {
 		// A test host never reads the user's own account.
+		return agentusage.Usage{}
+	}
+	if authed, _, _ := p.status.probe(ctx, executable()); !authed {
 		return agentusage.Usage{}
 	}
 	windows, err := p.readUsage(ctx)

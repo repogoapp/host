@@ -143,6 +143,14 @@ type Provider interface {
 	Usage(ctx context.Context, last Usage) Usage
 }
 
+// OnDemand is a Provider whose read starts its CLI as a whole signed-in
+// session (Antigravity's `agy -p /usage`), which can open a browser to sign in
+// again. It is read only when the user opens the limits (All's open); other
+// calls answer its last reading.
+type OnDemand interface {
+	OnDemand()
+}
+
 // Resetter is a Provider whose account has reset credits (see Service.Reset).
 type Resetter interface {
 	Reset(ctx context.Context, creditID string) (outcome string, err error)
@@ -191,21 +199,35 @@ func New(providers ...Provider) *Service {
 }
 
 // All reports every provider concurrently, so a slow one does not hold up the
-// popover.
-func (s *Service) All(ctx context.Context) []Usage {
-	return par.Map(s.providers, 0, func(p Provider) Usage { return s.One(ctx, p.Kind()) })
+// popover. open is the user looking at the limits: only then are OnDemand
+// providers read.
+func (s *Service) All(ctx context.Context, open bool) []Usage {
+	return par.Map(s.providers, 0, func(p Provider) Usage { return s.One(ctx, p.Kind(), open) })
 }
 
 // One reports a single provider: a fresh reading as it is, an old one at once
-// while it is read again behind, and none only after reading it.
-func (s *Service) One(ctx context.Context, kind agent.Kind) Usage {
+// while it is read again behind, and none only after reading it. An OnDemand
+// provider answers its last reading unless open, and when open is read before
+// answering, so the limits the user opened show its numbers of now.
+func (s *Service) One(ctx context.Context, kind agent.Kind, open bool) Usage {
+	onDemand := s.onDemand(kind)
 	s.mu.Lock()
 	hit, ok := s.fresh[kind]
+	if onDemand && !open {
+		defer s.mu.Unlock()
+		if ok {
+			return hit.usage
+		}
+		if last, ok := s.lastGood[kind]; ok {
+			return last
+		}
+		return s.blank(kind)
+	}
 	if ok && time.Since(hit.at) <= ttl {
 		s.mu.Unlock()
 		return hit.usage
 	}
-	if ok {
+	if ok && !onDemand {
 		if !s.refreshing[kind] {
 			s.refreshing[kind] = true
 			go s.read(context.WithoutCancel(ctx), kind)
@@ -215,6 +237,26 @@ func (s *Service) One(ctx context.Context, kind agent.Kind) Usage {
 	}
 	s.mu.Unlock()
 	return s.read(ctx, kind)
+}
+
+func (s *Service) onDemand(kind agent.Kind) bool {
+	p, ok := agent.Find(s.providers, kind, Provider.Kind)
+	if !ok {
+		return false
+	}
+	_, ok = p.(OnDemand)
+	return ok
+}
+
+// blank is a provider not read yet: unavailable, with its name for the row.
+func (s *Service) blank(kind agent.Kind) Usage {
+	usage := Usage{Agent: string(kind)}
+	if p, ok := agent.Find(s.providers, kind, Provider.Kind); ok {
+		if p, ok := p.(agent.Identity); ok {
+			usage.Name = p.Name()
+		}
+	}
+	return usage
 }
 
 // read asks the provider and keeps its answer.
