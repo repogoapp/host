@@ -17,6 +17,7 @@ import (
 	"github.com/repogoapp/host/internal/notify"
 	"github.com/repogoapp/host/internal/permissions"
 	"github.com/repogoapp/host/internal/remotehost"
+	"github.com/repogoapp/host/internal/service"
 )
 
 // defaultRelay is RepoGo's relay: phones reach the host through it over the
@@ -65,6 +66,10 @@ func serveFlags(fs *flag.FlagSet) {
 func runServe(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	if err := noArgs("serve", args); err != nil {
 		return err
+	}
+	// The desktop app's login item: its home, log and PATH come from here.
+	if err := service.DesktopEnvironment(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, "repogo:", err)
 	}
 	level := slog.LevelInfo
 	if flagBool(fs, "v") {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -378,14 +379,22 @@ func runUninstall(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.Uninstall(ctx); err != nil {
+	// Inside RepoGo.app the app owns the login item: the hooks still go.
+	inApp := false
+	if err := s.Uninstall(ctx); errors.Is(err, service.ErrDesktopApp) {
+		inApp = true
+	} else if err != nil {
 		return err
 	}
 	if err := removeHooks(); err != nil {
 		return err
 	}
 	unlinkFromPath()
-	fmt.Println("Background service and agent hooks removed. Pairings and chat data are kept in ~/.repogo.")
+	if inApp {
+		fmt.Println("Agent hooks removed. RepoGo runs the host itself: choose Stop Host on This Mac in its menu, or switch it off in Login Items. Pairings and chat data are kept in ~/.repogo.")
+	} else {
+		fmt.Println("Background service and agent hooks removed. Pairings and chat data are kept in ~/.repogo.")
+	}
 	if _, err := os.Stat(micdriver.Installed); err == nil {
 		fmt.Println("The RepoGo Mic driver stays; remove it with repogo voice off.")
 	}

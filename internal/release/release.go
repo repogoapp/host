@@ -139,6 +139,24 @@ func Root(binary string) string {
 	return binary
 }
 
+// DesktopApp is the app bundle a host runs from when the desktop app ships it,
+// as RepoGo.app/Contents/Resources/bin/repogo, and "" otherwise. That app
+// runs the host as its own login item and updates it along with itself.
+func DesktopApp(binary string) string {
+	if resolved, err := filepath.EvalSymlinks(binary); err == nil {
+		binary = resolved
+	}
+	bin := filepath.Dir(binary)
+	resources := filepath.Dir(bin)
+	contents := filepath.Dir(resources)
+	app := filepath.Dir(contents)
+	if filepath.Base(bin) == "bin" && filepath.Base(resources) == "Resources" &&
+		filepath.Base(contents) == "Contents" && filepath.Ext(app) == ".app" {
+		return app
+	}
+	return ""
+}
+
 // Stage downloads m's release for this platform beside root, on the same
 // filesystem for an atomic rename, and verifies its checksum. An app bundle
 // root gets the unzipped bundle, any other root the bare binary.

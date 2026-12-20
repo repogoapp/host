@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/repogoapp/host/internal/apphome"
+	"github.com/repogoapp/host/internal/release"
 	"github.com/repogoapp/host/internal/syscmd"
 )
 
@@ -25,7 +27,14 @@ type Service struct {
 	path string
 	log  string
 	home string
+	// app is the desktop app this binary runs inside, which registers the
+	// host as its own login item: the CLI never installs a service for it.
+	app string
 }
+
+// ErrDesktopApp is what the CLI's service commands answer inside the
+// desktop app, which starts, stops and removes its own login item.
+var ErrDesktopApp = errors.New("RepoGo runs this host as a login item: open RepoGo to start it, or switch it off in System Settings › General › Login Items")
 
 func New() (*Service, error) {
 	home, err := os.UserHomeDir()
@@ -37,6 +46,9 @@ func New() (*Service, error) {
 	case "darwin":
 		s.path = filepath.Join(home, "Library/LaunchAgents", label+".plist")
 		s.log = filepath.Join(home, "Library/Logs/repogo/host.log")
+		if exe, err := os.Executable(); err == nil {
+			s.app = release.DesktopApp(exe)
+		}
 	case "linux":
 		config, err := os.UserConfigDir()
 		if err != nil {
@@ -76,6 +88,9 @@ func Supervised() bool {
 }
 
 func (s *Service) Installed() (bool, error) {
+	if s.app != "" {
+		return true, nil
+	}
 	_, err := os.Stat(s.path)
 	if os.IsNotExist(err) {
 		return false, nil
@@ -86,6 +101,9 @@ func (s *Service) Installed() (bool, error) {
 // Runs reports whether the installed unit starts binary. A unit left by another
 // copy of repogo, moved or deleted since, would never start and needs reinstalling.
 func (s *Service) Runs(binary string) (bool, error) {
+	if s.app != "" {
+		return true, nil
+	}
 	body, err := os.ReadFile(s.path)
 	if os.IsNotExist(err) {
 		return false, nil
@@ -117,6 +135,9 @@ func Linger(ctx context.Context) error {
 }
 
 func (s *Service) Install(ctx context.Context, binary string) error {
+	if s.app != "" {
+		return nil
+	}
 	if runtime.GOOS == "windows" {
 		if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 			return err
@@ -211,6 +232,9 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	if runtime.GOOS == "darwin" {
 		if !s.loaded(ctx) {
+			if s.app != "" {
+				return ErrDesktopApp
+			}
 			if err := command(ctx, "launchctl", "enable", s.target()); err != nil {
 				return err
 			}
@@ -281,6 +305,9 @@ func (s *Service) Restart(ctx context.Context) error {
 }
 
 func (s *Service) Uninstall(ctx context.Context) error {
+	if s.app != "" {
+		return ErrDesktopApp
+	}
 	installed, err := s.Installed()
 	if err != nil || !installed {
 		return err

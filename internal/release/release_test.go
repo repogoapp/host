@@ -203,3 +203,30 @@ func TestRootIsTheAppHoldingTheBinary(t *testing.T) {
 		t.Errorf("Root(bare) = %s, want itself", got)
 	}
 }
+
+func TestDesktopAppHoldsTheHostInResources(t *testing.T) {
+	dir := t.TempDir()
+	app := filepath.Join(dir, "RepoGo.app")
+	if err := os.MkdirAll(filepath.Join(app, "Contents/Resources/bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(app, "Contents/Resources/bin/repogo")
+	os.WriteFile(inside, nil, 0o755)
+	link := filepath.Join(dir, "repogo")
+	if err := os.Symlink(inside, link); err != nil {
+		t.Fatal(err)
+	}
+	resolvedApp, _ := filepath.EvalSymlinks(app)
+	if got := DesktopApp(inside); got != resolvedApp {
+		t.Errorf("DesktopApp(inside) = %q, want %q", got, resolvedApp)
+	}
+	if got := DesktopApp(link); got != resolvedApp {
+		t.Errorf("DesktopApp(symlink) = %q, want %q", got, resolvedApp)
+	}
+	host := filepath.Join(dir, "RepoGo Host.app/Contents/MacOS")
+	os.MkdirAll(host, 0o755)
+	os.WriteFile(filepath.Join(host, "repogo"), nil, 0o755)
+	if got := DesktopApp(filepath.Join(host, "repogo")); got != "" {
+		t.Errorf("RepoGo Host.app is not the desktop app: %q", got)
+	}
+}
