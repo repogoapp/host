@@ -61,6 +61,11 @@ const (
 	// CapabilityUsageTime is a host that stores devices' screen time
 	// (usage.record_time) and answers usage.time.
 	CapabilityUsageTime = "usage_time"
+	// CapabilityUsageTimeLocal is a host whose usage.record_time takes an
+	// app's on this machine too (the desktop app, with the local token). An
+	// older one takes paired devices' alone, so the desktop sends its own
+	// machine's time only to a host reporting this.
+	CapabilityUsageTimeLocal = "usage_time_local"
 	// CapabilityAgentTime is a host whose usage.time includes agents' work.
 	CapabilityAgentTime = "agent_time"
 	// CapabilityTrash is a host that moves deleted files and projects to the
@@ -191,16 +196,23 @@ const releaseCheckEvery = 10 * time.Minute
 
 // Release checks GitHub at most every releaseCheckEvery and outside the lock;
 // a failed check is reported in the release rather than failing it.
+//
+// A host inside the desktop app carries the app's version and checks the
+// app's feed; host.update hands the update to the app.
 func (s *Service) Release(ctx context.Context) Release {
+	canUpdate, latestOf := release.Version != "dev" && release.Repository != "", release.Latest
+	if release.InApp() != "" {
+		canUpdate, latestOf = release.Version != "dev", release.LatestApp
+	}
 	s.mu.Lock()
-	due := time.Since(s.checked) > releaseCheckEvery && release.Repository != ""
+	due := time.Since(s.checked) > releaseCheckEvery && canUpdate
 	if due {
 		s.checked = time.Now()
 	}
 	s.mu.Unlock()
 	if due {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		latest, err := release.Latest(ctx)
+		latest, err := latestOf(ctx)
 		cancel()
 		s.mu.Lock()
 		if err != nil {
@@ -216,7 +228,7 @@ func (s *Service) Release(ctx context.Context) Release {
 		Version:      release.Version,
 		Latest:       s.latest,
 		Status:       "unknown",
-		CanUpdate:    release.Version != "dev" && release.Repository != "",
+		CanUpdate:    canUpdate,
 		UpdateError:  s.failed,
 		UpdateFailed: s.d.UpdateFailed,
 	}
@@ -281,7 +293,7 @@ func (s *Service) Status() Status {
 		out.Device = &device
 	}
 	out.Capabilities = []string{CapabilityDevices, CapabilityUsage, CapabilityUsageProjects, CapabilityUsageRepos,
-		CapabilityUsageTime, CapabilityAgentTime, CapabilitySubscribeCursor, CapabilityAgentTurnRows, CapabilityPairInvite, CapabilityHosts, CapabilityAskWrites, CapabilityApprovals}
+		CapabilityUsageTime, CapabilityUsageTimeLocal, CapabilityAgentTime, CapabilitySubscribeCursor, CapabilityAgentTurnRows, CapabilityPairInvite, CapabilityHosts, CapabilityAskWrites, CapabilityApprovals}
 	if s.d.Trash {
 		out.Capabilities = append(out.Capabilities, CapabilityTrash)
 	}

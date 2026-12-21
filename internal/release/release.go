@@ -28,6 +28,60 @@ var Repository = ""
 // IsDev reports a host built from a working tree: releases set Version at link time.
 func IsDev() bool { return Version == "dev" }
 
+// AppFeed is the update feed (latest-mac.yml) of the desktop app this host
+// ships inside, set at link time by apps/desktop/scripts/build-host.sh along
+// with Version, which there is the app's. Such a host updates with the app:
+// it reads the app's releases and hands an update to the app rather than
+// replacing itself.
+var AppFeed = ""
+
+// InApp is the app bundle this host ships inside and updates with, or "" for
+// a host that updates itself.
+func InApp() string {
+	if AppFeed == "" {
+		return ""
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return DesktopApp(exe)
+}
+
+// LatestApp is the app's newest release, from the `version:` line of its feed.
+func LatestApp(ctx context.Context) (Manifest, error) {
+	if AppFeed == "" {
+		return Manifest{}, fmt.Errorf("this host has no app feed")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, AppFeed, nil)
+	if err != nil {
+		return Manifest{}, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return Manifest{}, fmt.Errorf("app feed: %s", resp.Status)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return Manifest{}, err
+	}
+	return Manifest{Version: feedVersion(string(body))}, nil
+}
+
+// feedVersion is the top-level `version:` of an electron-builder feed.
+func feedVersion(feed string) string {
+	for _, line := range strings.Split(feed, "\n") {
+		if v, ok := strings.CutPrefix(line, "version:"); ok {
+			return strings.Trim(strings.TrimSpace(v), `'"`)
+		}
+	}
+	return ""
+}
+
 var client = &http.Client{Timeout: 2 * time.Minute}
 
 // publicKey checks manifest.json.sig. The release workflow signs with its

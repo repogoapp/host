@@ -309,3 +309,38 @@ func TestAppBundleThatCannotStartRollsBack(t *testing.T) {
 		t.Fatal("previous bundle left after the rollback")
 	}
 }
+
+// A host inside the desktop app asks the app to update rather than
+// downloading or swapping anything itself; the app restarts it.
+func TestHandoffAsksTheAppAndTouchesNothing(t *testing.T) {
+	f := newFixture(t, "0.1.0", "0.2.0")
+	f.turns.active = 1
+	handed := 0
+	f.u.d.Handoff = func(context.Context) error { handed++; return nil }
+	got, err := f.u.Update(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handed != 1 || got.To != "0.2.0" || got.From != "0.1.0" {
+		t.Fatalf("result %+v after %d handoffs, want one to 0.2.0", got, handed)
+	}
+	if f.turns.stopped != 1 || f.staged != 0 || read(t, f.binary) != "old" {
+		t.Fatalf("stopped %d, staged %d: want work stopped and the binary untouched", f.turns.stopped, f.staged)
+	}
+	select {
+	case <-f.restarted:
+		t.Fatal("the host restarted itself; the app does that")
+	default:
+	}
+}
+
+// Busy work is still asked about before the app is.
+func TestHandoffAsksFirstWhenBusy(t *testing.T) {
+	f := newFixture(t, "0.1.0", "0.2.0")
+	f.turns.active = 1
+	f.u.d.Handoff = func(context.Context) error { t.Fatal("handed off while busy"); return nil }
+	got, err := f.u.Update(context.Background(), false)
+	if err != nil || got.Busy == nil {
+		t.Fatalf("result %+v, err %v: want busy", got, err)
+	}
+}

@@ -230,3 +230,27 @@ func TestDesktopAppHoldsTheHostInResources(t *testing.T) {
 		t.Errorf("RepoGo Host.app is not the desktop app: %q", got)
 	}
 }
+
+func TestFeedVersion(t *testing.T) {
+	feed := "version: 0.2.1\nfiles:\n  - url: RepoGo-0.2.1-arm64-mac.zip\n    sha512: abc\nreleaseDate: '2026-12-20T00:00:00.000Z'\n"
+	if got := feedVersion(feed); got != "0.2.1" {
+		t.Fatalf("feedVersion = %q, want 0.2.1", got)
+	}
+	if got := feedVersion("version: '1.0.0'\n"); got != "1.0.0" {
+		t.Fatalf("quoted feedVersion = %q, want 1.0.0", got)
+	}
+}
+
+func TestLatestAppReadsTheFeed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte("version: 0.3.0\npath: RepoGo-0.3.0-arm64-mac.zip\n"))
+	}))
+	defer srv.Close()
+	saved := AppFeed
+	AppFeed = srv.URL + "/latest-mac.yml"
+	defer func() { AppFeed = saved }()
+	m, err := LatestApp(context.Background())
+	if err != nil || m.Version != "0.3.0" {
+		t.Fatalf("LatestApp = %+v, %v; want 0.3.0", m, err)
+	}
+}

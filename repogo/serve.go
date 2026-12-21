@@ -75,6 +75,9 @@ func run(ctx context.Context, log *slog.Logger, port int, lan bool, relayFlag *s
 		return err
 	}
 	h.Start()
+	if release.InApp() != "" {
+		go watchAppReplaced(ctx, log, self.restart)
+	}
 	// The terminal runs CLIs by name: link them and put ~/.local/bin on its PATH.
 	go h.Services.Tools.FixCommands(ctx)
 	if err := recordHostBin(); err != nil {
@@ -180,10 +183,7 @@ func hostConfig(log *slog.Logger, conf *localConf, lan bool, relay string, self 
 		// Phones on the same tailnet, and with --lan the same network, dial these before the relay.
 		DirectPort: host.DefaultDirectPort, Tailnet: !conf.NoTailscale, LAN: conf.LAN || lan,
 		Gateway: gateway, GatewayPlaintext: gatewayHost == "localhost" || gatewayHost == "127.0.0.1",
-		Update: hostupdate.Deps{
-			Version: release.Version, Root: self.root, Marker: self.marker,
-			Latest: release.Latest, Stage: release.Stage, Restart: self.restart,
-		},
+		Update:       updateDeps(self),
 		UpdateFailed: self.failed,
 		PluginsSDK:   pluginsSDK(),
 		DevicePort:   host.DefaultDevicePort,

@@ -69,6 +69,11 @@ type Deps struct {
 
 	// Restart shuts the host down and starts the new release in its place.
 	Restart func()
+
+	// Handoff, set for a host inside the desktop app, asks the app to install
+	// its newer release in place of Stage, the swap and Restart: the app
+	// replaces itself and this host with it, which then restarts on its own.
+	Handoff func(context.Context) error
 }
 
 type Updater struct {
@@ -110,6 +115,17 @@ func (u *Updater) Update(ctx context.Context, now bool) (Result, error) {
 	if busy.any() && !now {
 		out.Busy = &busy
 		return out, nil
+	}
+	if u.d.Handoff != nil {
+		if now {
+			stopCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			err := u.d.Turns.StopAll(stopCtx)
+			cancel()
+			if err != nil {
+				return out, err
+			}
+		}
+		return out, u.d.Handoff(ctx)
 	}
 	staged, err := u.d.Stage(ctx, latest, u.d.Root)
 	if err != nil {
