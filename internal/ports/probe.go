@@ -3,10 +3,13 @@ package ports
 import (
 	"context"
 	"crypto/tls"
+	"net"
 	"net/http"
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/repogoapp/host/internal/forward"
 )
 
 // A listener shows only once it answers a web request: the Browser tab can
@@ -127,13 +130,21 @@ var probeClient = &http.Client{
 	Transport: &http.Transport{
 		Proxy:             nil,
 		DisableKeepAlives: true,
+		// Loopback only, IPv6 too: a server on [::1] alone is still one to list.
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			_, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			return forward.DialPort(ctx, port, probeTimeout)
+		},
 		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
 	},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-// answersHTTP sends HEAD / over plain HTTP and HTTPS at once, on 127.0.0.1 as
-// the browser's forwarder dials, and passes on any reply Go parses as HTTP,
+// answersHTTP sends HEAD / over plain HTTP and HTTPS at once, on loopback as
+// the browser's forwarder dials (IPv4, then IPv6), and passes on any reply Go parses as HTTP,
 // whatever its status: a 404, a login wall or a 500 is still a web server.
 func answersHTTP(ctx context.Context, port int) bool {
 	ctx, cancel := context.WithCancel(ctx)

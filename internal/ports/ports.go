@@ -31,7 +31,9 @@ type listener struct {
 
 // ListPorts enumerates listening sockets (see ports_*.go) that answer a web
 // request (see probe.go), filtered to servers started inside dir when given.
-// Failure yields an empty list.
+// Servers whose working folder is the home folder itself are left out: those
+// are installed tools and apps started from a bare terminal, not a project's
+// dev server. Failure yields an empty list.
 func ListPorts(ctx context.Context, dir string) []Port {
 	self := os.Getpid()
 	var others []listener
@@ -40,14 +42,19 @@ func ListPorts(ctx context.Context, dir string) []Port {
 			others = append(others, l)
 		}
 	}
-	return ports(others, webProbes.web(ctx, others), portlessRoutes(), dir)
+	home, _ := os.UserHomeDir()
+	return ports(others, webProbes.web(ctx, others), portlessRoutes(), dir, home)
 }
 
-// ports keeps the listeners that serve pages, and those under dir when given.
-func ports(listeners []listener, web map[probeKey]bool, routes map[int]string, dir string) []Port {
+// ports keeps the listeners that serve pages, minus those running in home
+// itself, and those under dir when given.
+func ports(listeners []listener, web map[probeKey]bool, routes map[int]string, dir, home string) []Port {
 	kept := make([]Port, 0, len(listeners))
 	for _, l := range listeners {
 		if !web[probeKey{l.pid, l.port}] || (dir != "" && !files.Within(dir, l.cwd)) {
+			continue
+		}
+		if home != "" && filepath.Clean(l.cwd) == filepath.Clean(home) {
 			continue
 		}
 		kept = append(kept, Port{Port: l.port, Command: l.command, Cwd: l.cwd, Portless: routes[l.port]})

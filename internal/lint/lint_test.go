@@ -24,6 +24,7 @@ var sleeps = map[string]string{
 // backgrounds lets non-main code start a context that no caller owns, keyed
 // "path:Func"; every entry says why the work outlives the request.
 var backgrounds = map[string]string{
+	"internal/forward/pipe.go:Pipes.open":                      "the dial is bounded by dialTimeout, and the pipe it opens outlives the request that asked for it",
 	"internal/assistants/owner.go:Service.DeviceShows":         "a device opening the screen belongs to no request; the ask it starts doesn't wait on it",
 	"internal/permissions/service.go:Service.watch":            "watching for a grant outlives the ask that started it; its timeout and Close end it",
 	"internal/screens/input.go:controller.startHeadless":       "an agent's input view outlives the action that started it; idle or a shutdown ends it",

@@ -44,15 +44,16 @@ func TestPortsKeepsWebServersNamesPortlessAndFiltersByDir(t *testing.T) {
 		{port: 3000, pid: 2, command: "vite", cwd: dir},
 		{port: 8080, pid: 3, command: "nginx", cwd: "/"},
 		{port: 5037, pid: 4, command: "adb", cwd: dir},
+		{port: 4000, pid: 5, command: "tool", cwd: "/home/me/"},
 	}
-	web := map[probeKey]bool{{1, 5000}: true, {2, 3000}: true, {3, 8080}: true}
+	web := map[probeKey]bool{{1, 5000}: true, {2, 3000}: true, {3, 8080}: true, {5, 4000}: true}
 	routes := map[int]string{3000: "web.localhost"}
 
-	all := ports(listeners, web, routes, "")
+	all := ports(listeners, web, routes, "", "/home/me")
 	if len(all) != 3 || all[0].Port != 3000 || all[0].Portless != "web.localhost" || all[2].Port != 8080 {
-		t.Fatalf("ports = %+v, want 3000 (named), 5000 and 8080 without adb's 5037", all)
+		t.Fatalf("ports = %+v, want 3000 (named), 5000 and 8080 without adb's 5037 or home's 4000", all)
 	}
-	mine := ports(listeners, web, routes, dir)
+	mine := ports(listeners, web, routes, dir, "/home/me")
 	if len(mine) != 2 || mine[0].Port != 3000 || mine[1].Port != 5000 {
 		t.Fatalf("ports in %s = %+v, want 3000 and 5000", dir, mine)
 	}

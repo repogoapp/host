@@ -2,6 +2,7 @@ package forward
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -112,10 +113,10 @@ func (p *Pipes) open(caller device.ID, id string, port int, initial []byte) erro
 	p.pipes[id] = pi
 	p.mu.Unlock()
 
-	conn, err := net.DialTimeout("tcp4", "127.0.0.1:"+strconv.Itoa(port), 10*time.Second)
+	conn, err := DialPort(context.Background(), strconv.Itoa(port), dialTimeout)
 	if err != nil {
 		p.forget(id)
-		return fmt.Errorf("forward: dial 127.0.0.1:%d: %w", port, err)
+		return fmt.Errorf("forward: dial localhost:%d: %w", port, err)
 	}
 	p.mu.Lock()
 	closed := pi.closed
