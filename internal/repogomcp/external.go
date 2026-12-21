@@ -19,7 +19,7 @@ const externalInstructions = "RepoGo's own tools, on the environment the user re
 // externalCaller is a signed-in app's: the chats it starts or messages get
 // at most its permission mode, and the router keeps it to agents' tools.
 func externalCaller(tok store.MCPToken) rpc.Caller {
-	return rpc.Caller{Scope: rpc.ScopeToken, Agent: &rpc.AgentCaller{PermissionMode: tok.PermissionMode}}
+	return rpc.Caller{Scope: rpc.ScopeToken, Agent: &rpc.AgentCaller{PermissionMode: tok.PermissionMode, App: tok.ID}}
 }
 
 // ServeExternal is the server for an app outside RepoGo, on the environment's
@@ -46,28 +46,29 @@ func (s *Server) handleExternal(ctx context.Context, tok store.MCPToken, req rpc
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
-		return map[string]any{"tools": s.externalTools(tok)}, nil
+		return map[string]any{"tools": s.appTools(tok, false)}, nil
 	case "tools/call":
 		name, args, rpcErr := toolCall(req)
 		if rpcErr != nil {
 			return nil, rpcErr
 		}
-		return s.callExternal(ctx, tok, name, args), nil
+		return s.callApp(tok, s.externalTurn(ctx, tok), externalCaller(tok), false, name, args), nil
 	}
 	return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "method not found: " + req.Method}
 }
 
-// externalTools is what tok's switches leave on: the plugin tools while a
+// appTools is what tok's switches leave on, for the app itself and for its
+// chats (child for one another chat started): the plugin tools while a
 // plugin is, and the host argument while the other environments are.
-func (s *Server) externalTools(tok store.MCPToken) []tool {
+func (s *Server) appTools(tok store.MCPToken, child bool) []tool {
 	g := grants(tok.Tools)
 	tools := []tool{}
 	if s.withPlugins() && g.anyPlugin() {
 		tools = append(tools, pluginsTool, pluginCallTool)
 	}
 	if s.router() != nil {
-		for _, t := range hostToolList(false, s.hosts() != nil && g.allows(grantHosts)) {
-			if def, _ := hostTool(t.Name); externalOffers(tok, t.Name) && g.allowsMethod(def.Method) {
+		for _, t := range hostToolList(child, s.hosts() != nil && g.allows(grantHosts)) {
+			if def, _ := hostTool(t.Name); externalOffers(tok, t.Name) && g.allowsMethod(def.Method) && !def.NotFromApp {
 				tools = append(tools, t)
 			}
 		}
@@ -131,7 +132,19 @@ func (s *Server) askPhone(ctx context.Context, tok store.MCPToken, a agent.Appro
 	}
 }
 
-func (s *Server) callExternal(ctx context.Context, tok store.MCPToken, name string, args json.RawMessage) toolResult {
+// appCaller is a call from a turn tok sent: that chat's agent, acting for the app.
+func appCaller(tok store.MCPToken, turn agent.RunningTurn, child bool) rpc.Caller {
+	return rpc.Caller{Device: turn.Device, Scope: rpc.ScopeLocal, Agent: &rpc.AgentCaller{
+		ChatID: turn.ChatID, PermissionMode: string(turn.Config.PermissionMode), Mode: turn.Config.Mode, Child: child, App: tok.ID,
+	}}
+}
+
+// callApp runs a tool for an outside app: its own call (the external turn and
+// caller), or one from a turn it sent into a chat (that turn and its caller).
+// Both go through this one body, so they never drift apart: tok's grant, the
+// question a tool asks first, and no other environment's chats, whose host
+// can't tell the app's chats from the user's.
+func (s *Server) callApp(tok store.MCPToken, turn agent.RunningTurn, caller rpc.Caller, child bool, name string, args json.RawMessage) toolResult {
 	g := grants(tok.Tools)
 	switch name {
 	case pluginsTool.Name, pluginCallTool.Name:
@@ -140,9 +153,9 @@ func (s *Server) callExternal(ctx context.Context, tok store.MCPToken, name stri
 			case named && !g.allows(pluginGrant(plugin)):
 				return switchedOff("the " + plugin + " plugin")
 			case !named && !g.all():
-				return s.outsidePluginList(ctx, g)
+				return s.outsidePluginList(turn.Ctx, g)
 			}
-			return pluginsTools(s.cfg.Plugins, s.externalTurn(ctx, tok), name, args)
+			return pluginsTools(s.cfg.Plugins, turn, name, args)
 		}
 	}
 	if def, ok := hostTool(name); ok && s.router() != nil && externalOffers(tok, name) {
@@ -153,18 +166,20 @@ func (s *Server) callExternal(ctx context.Context, tok store.MCPToken, name stri
 		if err != nil {
 			return failed("RepoGo " + def.Method + ": host must be an id from hosts_list")
 		}
-		if host != "" && host != s.selfID() && !g.allows(grantHosts) {
-			return switchedOff("other environments")
+		if refused, ok := askFirst(turn, def, rest); !ok {
+			return refused
 		}
 		if host != "" && host != s.selfID() {
-			// Another environment the user switched on, as an agent reaches it,
-			// at the app's mode.
-			if def.NotRemote {
-				return failed("RepoGo " + def.Method + ": this tool runs only on the environment the app connected to, not " + host)
+			switch {
+			case !g.allows(grantHosts):
+				return switchedOff("other environments")
+			case def.NotRemote || strings.HasPrefix(def.Method, "chats."):
+				return failed("RepoGo " + def.Method + ": an outside app reaches chats only on the environment it connected to, not " + host)
 			}
-			return s.forward(s.externalTurn(ctx, tok), false, def, host, rest)
+			// Another environment the user switched on, as an agent reaches it, at the app's mode.
+			return s.forward(turn, child, def, host, rest)
 		}
-		out, err := runHostTool(ctx, s.router(), externalCaller(tok), def, rest)
+		out, err := runHostTool(turn.Ctx, s.router(), caller, def, rest)
 		if err != nil {
 			return failed("RepoGo " + def.Method + ": " + err.Error())
 		}

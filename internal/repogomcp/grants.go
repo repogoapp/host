@@ -9,6 +9,7 @@ import (
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/device"
+	"github.com/repogoapp/host/internal/errkind"
 	"github.com/repogoapp/host/internal/plugins"
 )
 
@@ -102,14 +103,8 @@ func (s *Server) SignInTools(ctx context.Context, id string) ([]ToolSwitch, erro
 	if err != nil {
 		return nil, err
 	}
-	catalog, err := s.toolCatalog(ctx, pluginScope(signIn.Plugin), agent.PermissionApprovalRequired)
-	if err != nil {
-		return nil, err
-	}
-	for i := range catalog {
-		catalog[i].On = true
-	}
-	return catalog, nil
+	// Every switch starts off: the user opts in to what the app may call.
+	return s.toolCatalog(ctx, pluginScope(signIn.Plugin), agent.PermissionApprovalRequired)
 }
 
 // ApproveSignIn allows sign-in id, its chats at most mode, calling
@@ -124,6 +119,11 @@ func (s *Server) ApproveSignIn(
 	tools, err := s.resolveTools(ctx, pluginScope(signIn.Plugin), mode, all, names)
 	if err != nil {
 		return "", err
+	}
+	// Nothing is on until the user picks it, and an app with nothing on
+	// could only sign in to fail every call.
+	if len(tools) == 0 {
+		return "", errkind.New(errkind.Invalid, "turn on at least one tool before allowing the app")
 	}
 	return s.cfg.Tokens.ApproveSignIn(id, mode, tools, by)
 }
@@ -164,7 +164,7 @@ func (s *Server) toolCatalog(ctx context.Context, scope string, mode agent.Permi
 	}
 	var out []ToolSwitch
 	for _, d := range hostTools {
-		if d.Method == "hosts.list" || !offeredAt(mode, d.Name) {
+		if d.Method == "hosts.list" || d.NotFromApp || !offeredAt(mode, d.Name) {
 			continue
 		}
 		family, _, _ := strings.Cut(d.Method, ".")
@@ -184,7 +184,7 @@ func (s *Server) toolCatalog(ctx context.Context, scope string, mode agent.Permi
 		}
 	}
 	return append(out, ToolSwitch{
-		Name: grantHosts, Group: grantHosts, Description: "The other environments switched on for agents here",
+		Name: grantHosts, Group: grantHosts, Description: "Reach Other Environments",
 	}), nil
 }
 

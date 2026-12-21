@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -155,8 +156,13 @@ func (h *Host) mcpForTurn(ctx context.Context, cwd string) []agent.MCPServer {
 // phones, the address) is opened after it and read only when a turn calls it.
 func (h *Host) openTools() error {
 	browser := repogomcp.NewBrowser(repogomcp.BrowserConfig{
-		Phone: func(d device.ID) bool { _, err := h.devices.Peer(d); return err == nil },
-		Send:  func(d device.ID, req repogomcp.Request) bool { return h.emitter.To(d, req) == nil },
+		// A paired phone, or the desktop app on its local token: unpaired, so
+		// only while its socket is open; a local id can't be woken by push.
+		App: func(d device.ID) bool {
+			_, err := h.devices.Peer(d)
+			return err == nil || h.online(d)
+		},
+		Send: func(d device.ID, req repogomcp.Request) bool { return h.emitter.To(d, req) == nil },
 		Alert: func(d device.ID, req repogomcp.Request) {
 			if h.alerts != nil {
 				h.alerts.BrowserRequest(h.ctx, d, req.RequestID)
@@ -215,6 +221,7 @@ func (h *Host) openTools() error {
 			return "https://" + tunnelwire.EnvLabel(hostID()) + "." + tunnel.Domain + repogomcp.Path
 		},
 		ServesPlugin: h.servesPluginMCP,
+		SignedOut:    h.stopAppTurns,
 	})
 	h.Services.Approvals = approvals.New(approvals.Config{
 		Events: h.emitter,
@@ -502,6 +509,20 @@ func (h *Host) openDevices() error {
 	s.Hosts = remotehost.NewService(discovery)
 	s.AgentTools = h.tools
 	return nil
+}
+
+// stopAppTurns stops what an outside app set going once it's signed out: the
+// running and queued turns it sent, so shell work it asked for doesn't carry
+// on after its tools are gone.
+func (h *Host) stopAppTurns(app string) {
+	for _, st := range h.mgr.List() {
+		if st.App != app || (st.State != agent.StateQueued && st.State != agent.StateRunning) {
+			continue
+		}
+		if err := h.mgr.Stop(st.TurnID); err != nil && !errors.Is(err, agent.ErrNotFound) {
+			h.log.Warn("stopping a signed-out app's turn failed", "turn", st.TurnID, "err", err)
+		}
+	}
 }
 
 // sessionOpened streams a turn once its chat has an id. A chat another chat's

@@ -100,7 +100,14 @@ func update(ctx context.Context, now bool) error {
 			result.To, busyText(*result.Busy))
 	}
 	fmt.Println("Updating repogo " + result.From + " to " + result.To + "…")
-	if err := waitReady(ctx, result.To); err != nil {
+	// A host inside the desktop app waits on the app to download its release
+	// (about 150 MB), install it and restart it; its own swap takes seconds.
+	within := 30 * time.Second
+	if release.InApp() != "" {
+		fmt.Println("RepoGo is downloading the update; the host restarts once it's installed.")
+		within = 5 * time.Minute
+	}
+	if err := waitReadyWithin(ctx, result.To, within); err != nil {
 		return fmt.Errorf("%w; run repogo logs", err)
 	}
 	fmt.Println("Updated repogo to " + result.To + ".")

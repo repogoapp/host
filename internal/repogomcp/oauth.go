@@ -137,6 +137,13 @@ func (t *Tokens) ApproveSignIn(id string, mode agent.PermissionMode, tools []str
 	if err != nil {
 		return "", err
 	}
+	answered := false
+	// After the lock is released: every other device closes its Allow sheet.
+	defer func() {
+		if answered {
+			t.events.All(SignInAnswered{ID: id, Allowed: true, By: string(by)})
+		}
+	}()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.sweepLocked()
@@ -155,6 +162,7 @@ func (t *Tokens) ApproveSignIn(id string, mode agent.PermissionMode, tools []str
 	}
 	s.answered, s.approved, s.mode, s.tools, s.by = true, true, mode, tools, by
 	s.confirm = fmt.Sprintf("%06d", n.Int64())
+	answered = true
 	return s.confirm, nil
 }
 
@@ -162,10 +170,17 @@ func (t *Tokens) ApproveSignIn(id string, mode agent.PermissionMode, tools []str
 // answer stands: closing one phone's sheet can't end a code another phone, or
 // another sheet, is showing. A mistaken Allow ends with its code's wait, or
 // by revoking the app once it's in.
-func (t *Tokens) DenySignIn(id string) error {
+// by is the device that declined, so the others close their sheets.
+func (t *Tokens) DenySignIn(id string, by device.ID) error {
 	if !t.On() {
 		return ErrTokensOff
 	}
+	answered := false
+	defer func() {
+		if answered {
+			t.events.All(SignInAnswered{ID: id, By: string(by)})
+		}
+	}()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.sweepLocked()
@@ -174,6 +189,7 @@ func (t *Tokens) DenySignIn(id string) error {
 		return errNoSignIn
 	}
 	s.answered = true
+	answered = true
 	return nil
 }
 
@@ -226,9 +242,20 @@ type SignInCompleted struct {
 
 func (SignInCompleted) Method() string { return "mcp.sign_in_completed" }
 
+// SignInAnswered tells every device that sign-in ID was allowed or declined,
+// and by which device, so every other device closes its Allow sheet.
+type SignInAnswered struct {
+	ID      string `json:"id"`
+	Allowed bool   `json:"allowed"`
+	By      string `json:"by"`
+}
+
+func (SignInAnswered) Method() string { return "mcp.sign_in_answered" }
+
 func init() {
 	emit.Register(SignInStarted{})
 	emit.Register(SignInCompleted{})
+	emit.Register(SignInAnswered{})
 }
 
 // confirmSignIn takes the code typed into the page: right, it lets the app

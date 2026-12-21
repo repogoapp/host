@@ -44,6 +44,9 @@ type RunningTurn struct {
 	Config TurnConfig
 	// Parent is the chat whose agent started this one; empty for the user's.
 	Parent string
+	// App is the outside app that sent this turn: its tools are that app's
+	// grant. Empty for the user's turns, whatever chat they're in.
+	App string
 	// OutsideApp is a call from an app outside RepoGo (Claude, Cursor), not a
 	// chat: its answers are worded for that app, which can't draw RepoGo's buttons.
 	OutsideApp bool

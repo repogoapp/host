@@ -180,3 +180,55 @@ func TestAChildCantStartOrMessageChats(t *testing.T) {
 		t.Fatalf("a child's other tools: %+v", got)
 	}
 }
+
+// A turn an outside app sent gets that app's grant, not every tool: only what
+// the app may call is listed and runs, as the app; once the app is signed
+// out the turn has no tools. The user's turn in the same chat has them all.
+func TestATurnAnAppSentHasTheAppsGrant(t *testing.T) {
+	calls := map[string]rpc.Caller{}
+	tokens := testTokens(true)
+	s := hostToolsServer(t, hostRouter(t, calls))
+	s.cfg.Tokens = tokens
+	made, err := tokens.create("Claude", agent.PermissionApprovalRequired, "", []string{"chats.pin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := made.Token.ID
+	cwd := t.TempDir()
+	session := &fakeSession{turn: agent.RunningTurn{Ctx: t.Context(), TurnID: "t1", ChatID: "codex:apps", Cwd: cwd, Device: "phone", App: app}}
+	entry, release := s.Attach(session, agent.TurnRequest{Cwd: cwd}, "")
+	defer release()
+	token := strings.TrimPrefix(entry.Headers[0].Value, "Bearer ")
+
+	names := "," + toolNames(t, s, token) + ","
+	if !strings.Contains(names, ",chats_pin,") || strings.Contains(names, ",chats_start,") || strings.Contains(names, ",browser,") {
+		t.Fatalf("an app's chat lists %s", names)
+	}
+	if got := callTool(t, s, token, "chats_start", map[string]any{"chat_id": "claude:other"}); !got.IsError {
+		t.Fatalf("a tool the app may not call ran: %+v", got)
+	}
+	if _, ran := calls["chats.start"]; ran {
+		t.Fatal("chats.start ran for the app's chat")
+	}
+	if got := callTool(t, s, token, "chats_pin", map[string]any{"chat_id": "claude:other", "pinned": true}); got.IsError {
+		t.Fatalf("the app's own tool: %+v", got)
+	}
+	if c := calls["chats.pin"].Agent; c == nil || c.App != app || c.ChatID != "codex:apps" {
+		t.Fatalf("chats.pin ran as %+v, want the chat acting for the app", c)
+	}
+	delete(calls, "chats.pin")
+	if err := tokens.Revoke(app, "phone"); err != nil {
+		t.Fatal(err)
+	}
+	if got := callTool(t, s, token, "chats_pin", map[string]any{"chat_id": "claude:other", "pinned": true}); !got.IsError {
+		t.Fatalf("a signed-out app's turn still ran a tool: %+v", got)
+	}
+	if _, ran := calls["chats.pin"]; ran {
+		t.Fatal("chats.pin ran after the app was signed out")
+	}
+	// The user's next turn on the same session runs as the user.
+	session.turn = agent.RunningTurn{Ctx: t.Context(), TurnID: "t2", ChatID: "codex:apps", Cwd: cwd, Device: "phone"}
+	if names := "," + toolNames(t, s, token) + ","; !strings.Contains(names, ",chats_start,") || !strings.Contains(names, ",browser,") {
+		t.Fatalf("the user's turn lists %s", names)
+	}
+}

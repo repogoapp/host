@@ -8,10 +8,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/repogoapp/host/internal/apphome"
 	"github.com/repogoapp/host/internal/jsonrpc"
@@ -65,7 +67,8 @@ var statusCommand = Repogo("status --json")
 // batch mode.
 func System(self, home string) Deps {
 	return Deps{
-		Self: self,
+		Self:  self,
+		Local: isThisMachine,
 		// The only file RepoGo opens in ~/.ssh, and only once the user asked
 		// for the list: read into memory, never written or moved. It holds
 		// settings, no keys; private keys and known_hosts are never opened,
@@ -95,6 +98,29 @@ func System(self, home string) Deps {
 			}
 		},
 	}
+}
+
+// isThisMachine reports whether name, lowercased, is this machine's host
+// name (with or without its domain or .local) or one of its interfaces' IPs.
+func isThisMachine(name string) bool {
+	if host, err := os.Hostname(); err == nil {
+		host = strings.TrimSuffix(strings.ToLower(host), ".")
+		short, _, _ := strings.Cut(host, ".")
+		if name == host || name == short || name == short+".local" {
+			return true
+		}
+	}
+	ip := net.ParseIP(name)
+	if ip == nil {
+		return false
+	}
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // unshared keeps an SSH call off the user's own shared connection: with

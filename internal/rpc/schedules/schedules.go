@@ -23,7 +23,7 @@ type DeleteParams struct {
 func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "schedules.list", d.list, rpc.MCP, rpc.Tool("The scheduled prompts on this environment, with "+
 		"each one's project, agent and next run."), rpc.Read, rpc.LiveOn("schedules.changed"))
-	rpc.Add(r, "schedules.save", d.save, rpc.MCP, rpc.NotFromChild, rpc.NotRemote, rpc.Tool("Create a "+
+	rpc.Add(r, "schedules.save", d.save, rpc.MCP, rpc.NotFromChild, rpc.NotFromApp, rpc.NotRemote, rpc.Tool("Create a "+
 		"scheduled prompt, or replace one by its id (blank id creates). It starts a new chat with prompt in the "+
 		"project at path, with agent (as agents_list names it) and config, at minute past the hour (hourly), at "+
 		"hour:minute (daily), or on weekday (1 = Sunday … 7) at hour:minute (weekly), in timezone (IANA, such as "+

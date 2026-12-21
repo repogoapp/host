@@ -489,3 +489,23 @@ func TestBtwSteersWithoutThePrefix(t *testing.T) {
 		t.Fatal("an empty /btw was sent")
 	}
 }
+
+// The sender decides: a turn an outside app sends runs as the app, capped at
+// its level, and the user's next turn in the same chat runs as the user.
+func TestATurnRunsAsItsSender(t *testing.T) {
+	svc, rec, _ := newService(t, agent.KindClaude)
+	app := &chat.Caller{App: "app-1", Config: agent.TurnConfig{PermissionMode: agent.PermissionAutoAcceptEdits}}
+	if _, err := svc.Send("claude:sess-1", chat.Turn{Prompt: "check the build", From: app}); err != nil {
+		t.Fatal(err)
+	}
+	if rec.last.App != "app-1" || rec.last.Config.PermissionMode != agent.PermissionAutoAcceptEdits {
+		t.Fatalf("the app's turn: app %q at %q", rec.last.App, rec.last.Config.PermissionMode)
+	}
+	full := agent.TurnConfig{PermissionMode: agent.PermissionFullAccess}
+	if _, err := svc.Send("claude:sess-1", chat.Turn{Prompt: "carry on", Config: full}); err != nil {
+		t.Fatal(err)
+	}
+	if rec.last.App != "" || rec.last.Config.PermissionMode != agent.PermissionFullAccess {
+		t.Fatalf("the user's turn: app %q at %q", rec.last.App, rec.last.Config.PermissionMode)
+	}
+}

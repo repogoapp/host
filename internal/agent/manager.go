@@ -45,6 +45,9 @@ type TurnStatus struct {
 	// The chat whose agent started this one. Off the wire: it is written to
 	// the chat's marks once the chat has its id.
 	Parent string `json:"-"`
+	// The outside app that sent the turn. Off the wire: signing the app out
+	// stops its turns.
+	App string `json:"-"`
 	// The device that sent the turn, empty for one no phone sent (a
 	// schedule, a plugin). Off the wire: its alerts go to that phone alone.
 	Device device.ID `json:"-"`
@@ -426,6 +429,7 @@ func (m *Manager) newTurn(req TurnRequest, turnID string, queuedAt time.Time) *t
 			PermissionMode: req.Config.PermissionMode,
 			Title:          req.Title,
 			Parent:         req.Parent,
+			App:            req.App,
 			Device:         req.Device,
 		},
 	}
@@ -762,6 +766,7 @@ func (m *Manager) execute(t *turn, run func(context.Context, TurnRequest, TurnIO
 		Device:   t.req.Device,
 		Config:   t.req.Config,
 		Parent:   t.req.Parent,
+		App:      t.req.App,
 	})
 	wasCancelled := ctx.Err() != nil
 	cancel()

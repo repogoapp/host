@@ -190,7 +190,7 @@ func TestOAuthDeniedSignIn(t *testing.T) {
 	tokens := oauthTokens()
 	redirect := "https://claude.ai/api/mcp/auth_callback"
 	_, id := startSignIn(t, tokens, register(t, tokens, redirect), redirect)
-	if err := tokens.DenySignIn(id); err != nil {
+	if err := tokens.DenySignIn(id, "phone-1"); err != nil {
 		t.Fatal(err)
 	}
 	st, to := status(t, tokens, id)
@@ -309,7 +309,7 @@ func TestOAuthSignInSlots(t *testing.T) {
 	for i := 0; i < maxSignInsPerAddress; i++ {
 		start("203.0.113.2")
 	}
-	if err := tokens.DenySignIn(waiting(t, tokens)[0].ID); err != nil {
+	if err := tokens.DenySignIn(waiting(t, tokens)[0].ID, "phone-1"); err != nil {
 		t.Fatal(err)
 	}
 	if code := start("203.0.113.2"); code != http.StatusOK {
@@ -395,6 +395,11 @@ func TestOAuthRightCodeSaysWhichSignInFinished(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Every other device hears it was allowed, and by whom, to close its sheet.
+	if len(sent) != 1 || sent[0] != (SignInAnswered{ID: id, Allowed: true, By: "phone-1"}) {
+		t.Fatalf("on Allow, sent %v", sent)
+	}
+	sent = nil
 	if status, _ := tokens.SignInStatus(id); status != "allowed" {
 		t.Fatalf("before the code, status %q", status)
 	}
@@ -451,7 +456,7 @@ func TestOAuthAllowStands(t *testing.T) {
 	redirect := "https://claude.ai/api/mcp/auth_callback"
 	_, id := startSignIn(t, tokens, register(t, tokens, redirect), redirect)
 	code, _ := tokens.ApproveSignIn(id, "", everything, "phone-1")
-	if err := tokens.DenySignIn(id); err == nil {
+	if err := tokens.DenySignIn(id, "phone-1"); err == nil {
 		t.Fatal("a decline ended an Allow")
 	}
 	if st, _ := confirm(t, tokens, id, code); st != "approved" {

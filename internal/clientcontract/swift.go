@@ -1086,6 +1086,7 @@ var EventExports = map[string]string{
 	"assistants.changed":      "Assistants.Changed",
 	"mcp.sign_in_completed":   "MCP.SignInCompleted",
 	"mcp.sign_in_started":     "MCP.SignInStarted",
+	"mcp.sign_in_answered":    "MCP.SignInAnswered",
 	"tools.accounts_changed":  "Tools.AccountsChanged",
 	"tunnels.changed":         "Tunnels.Changed",
 	"devices.changed":         "Devices.Changed",

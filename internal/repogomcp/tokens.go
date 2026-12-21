@@ -74,6 +74,8 @@ type Tokens struct {
 	on     func() bool
 	events emit.Sink
 	alerts AppAlerts
+	// signedOut hears each app whose tokens went, however they went.
+	signedOut func(app string)
 	// hostID is this host's, for the phone's link to a sign-in.
 	hostID func() string
 	// url is the server's public address, which an app adds as an MCP server.
@@ -109,6 +111,10 @@ type TokensConfig struct {
 	URL func() string
 	// ServesPlugin reports whether a plugin serves itself as an MCP server.
 	ServesPlugin func(plugin string) bool
+	// SignedOut hears each app whose tokens went (a phone's revoke, a copied
+	// refresh token, a sign-in undone), after the fact and off the lock, so
+	// its chats' work can stop; nil hears nothing.
+	SignedOut func(app string)
 }
 
 func NewTokens(cfg TokensConfig) *Tokens {
@@ -116,7 +122,7 @@ func NewTokens(cfg TokensConfig) *Tokens {
 		cfg.On = func() bool { return false }
 	}
 	return &Tokens{
-		store: cfg.Store, on: cfg.On, events: cfg.Events, alerts: cfg.Alerts,
+		store: cfg.Store, on: cfg.On, events: cfg.Events, alerts: cfg.Alerts, signedOut: cfg.SignedOut,
 		hostID: cfg.HostID, url: cfg.URL, servesPlugin: cfg.ServesPlugin,
 		now: time.Now, touched: map[string]time.Time{}, signIns: map[string]*SignIn{},
 		finished: map[string]time.Time{},
@@ -266,7 +272,13 @@ func (t *Tokens) signOut(id string) (string, error) {
 
 func (t *Tokens) revokeLocked(id string) error {
 	delete(t.touched, id)
-	return t.store.DeleteMCPToken(id)
+	if err := t.store.DeleteMCPToken(id); err != nil {
+		return err
+	}
+	if t.signedOut != nil {
+		go t.signedOut(id)
+	}
+	return nil
 }
 
 // Check finds the app an access token belongs to. The lookup is by hash, so

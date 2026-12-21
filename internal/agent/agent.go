@@ -118,6 +118,11 @@ type TurnRequest struct {
 	// session or the chat's marks and never from params. A child's own tools
 	// can't start or message chats.
 	Parent string `json:"parent,omitempty"`
+
+	// App is the outside app (Connected Apps) that sent this turn, from the
+	// caller and never from params: the turn's tools are that app's grant. A
+	// user's turn has none. Kept on a queued turn, so a restart can't drop it.
+	App string `json:"app,omitempty"`
 }
 
 // Attachment is one file that came with a prompt. The bytes are read back
@@ -309,6 +314,8 @@ type TurnIO struct {
 	// on what RepoGo's tools let it start or message.
 	Config TurnConfig
 	Parent string
+	// App is the outside app that sent the turn; its tools are that app's grant.
+	App string
 }
 
 // Adapter is one coding agent. Implementations own their CLI's protocol and

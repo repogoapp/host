@@ -135,8 +135,9 @@ type Screenshot struct {
 }
 
 type BrowserConfig struct {
-	// Phone reports a paired device: a turn from the host itself has none.
-	Phone func(device.ID) bool
+	// App reports a device with a browser to drive: a paired phone, or the
+	// desktop app connected on this machine. A turn from the host itself has none.
+	App func(device.ID) bool
 	// Send delivers a request to its device and reports whether it went out.
 	Send func(device.ID, Request) bool
 	// Alert wakes a device that was not connected.
@@ -166,7 +167,7 @@ func NewBrowser(cfg BrowserConfig) *Browser {
 
 // errNoPhone, errNoAnswer and errNoWake are the agent's to read.
 const (
-	errNoPhone  = "RepoGo: this turn did not come from a phone, so there is no browser to control. Send it from the RepoGo app."
+	errNoPhone  = "RepoGo: this turn did not come from the RepoGo app, so there is no browser to control. Send it from the RepoGo app on a phone or the desktop."
 	errNoAnswer = "RepoGo: the phone did not answer. Open RepoGo on it, keep the browser open, and try again."
 	errNoWake   = "RepoGo: the phone that sent this turn is not connected, and did not wake. Open RepoGo on it and try again."
 )
@@ -174,7 +175,7 @@ const (
 // Do sends one action to the turn's phone and waits for its answer, the
 // action's own timeout, or the turn.
 func (b *Browser) Do(t agent.RunningTurn, a Action) (Result, string) {
-	if t.Device == "" || !b.cfg.Phone(t.Device) {
+	if t.Device == "" || !b.cfg.App(t.Device) {
 		return Result{}, errNoPhone
 	}
 	answer := time.Duration(a.TimeoutMS)*time.Millisecond + answerGrace

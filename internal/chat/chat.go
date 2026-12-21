@@ -193,6 +193,8 @@ type Turn struct {
 type Caller struct {
 	ChatID string
 	Config agent.TurnConfig
+	// App is the outside app the caller acts for; what it sends or starts runs as that app.
+	App string
 }
 
 // check runs before the turn is queued, so an empty prompt never reaches an
@@ -237,6 +239,14 @@ func CapConfig(cfg *agent.TurnConfig, caller agent.TurnConfig) error {
 		}
 	}
 	return nil
+}
+
+// senderApp is the outside app t is sent for; "" for the user and their agents.
+func senderApp(t Turn) string {
+	if t.From == nil {
+		return ""
+	}
+	return t.From.App
 }
 
 // sideQuestion is prompt without a leading /btw, and whether it had one. A
@@ -334,6 +344,8 @@ func (s *Service) send(id store.ChatID, t Turn, steer bool) (agent.TurnStatus, b
 		SessionID: id.SessionID(),
 		// A child stays one, whoever sends: its tools stay limited.
 		Parent: string(info.ParentID),
+		// An outside app's send runs as the app; anyone else's as them.
+		App: senderApp(t),
 	}, steer)
 	if err != nil {
 		return agent.TurnStatus{}, false, err
@@ -378,7 +390,7 @@ func (s *Service) Start(where Start, t Turn) (agent.TurnStatus, error) {
 	// No chat id yet: the Manager queues the turn under a placeholder and
 	// renames it once the provider opens the session.
 	status, _, err := s.enqueue(t, agent.TurnRequest{
-		Cwd: path, Agent: agent.Kind(where.Agent), Title: title, Parent: where.Parent,
+		Cwd: path, Agent: agent.Kind(where.Agent), Title: title, Parent: where.Parent, App: senderApp(t),
 	}, false)
 	if err == nil && title == "" && strings.TrimSpace(t.Prompt) != "" {
 		go s.nameLater(status.TurnID, agent.Kind(where.Agent), t.Config.Model, t.Prompt)

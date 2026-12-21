@@ -135,7 +135,8 @@ func listedTools(t *testing.T, s *Server, access string) []string {
 }
 
 // What's picked with Allow is what the app's token may call, less what the
-// server doesn't offer; the sheet picks from everything, all on.
+// server doesn't offer; the sheet picks from everything, all off, and an
+// Allow with nothing on is refused.
 func TestSignInPicksTools(t *testing.T) {
 	tokens := testTokens(true)
 	s := externalServer(t, hostRouter(t, map[string]rpc.Caller{}), tokens)
@@ -148,8 +149,12 @@ func TestSignInPicksTools(t *testing.T) {
 	id := waiting(t, tokens)[0].ID
 
 	offered, err := s.SignInTools(t.Context(), id)
-	if err != nil || !slices.ContainsFunc(offered, func(sw ToolSwitch) bool { return sw.Name == "chats.pin" && sw.On }) {
-		t.Fatalf("offered %+v %v", offered, err)
+	if err != nil || !slices.ContainsFunc(offered, func(sw ToolSwitch) bool { return sw.Name == "chats.pin" && !sw.On }) ||
+		slices.ContainsFunc(offered, func(sw ToolSwitch) bool { return sw.On }) {
+		t.Fatalf("offered %+v %v, want chats.pin and every switch off", offered, err)
+	}
+	if _, err := s.ApproveSignIn(t.Context(), id, agent.PermissionApprovalRequired, false, []string{"lab.nope"}, "phone-1"); err == nil {
+		t.Fatal("an Allow with nothing on was let in")
 	}
 	code, err := s.ApproveSignIn(t.Context(), id, agent.PermissionApprovalRequired, false, []string{"chats.pin", "lab.nope"}, "phone-1")
 	if err != nil {

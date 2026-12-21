@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -63,6 +64,10 @@ const checkTimeout = 5 * time.Second
 type Deps struct {
 	// Self is this host's ID: a name that reaches it is marked Self.
 	Self string
+	// Local reports whether name, lowercased, is this machine's own name or
+	// one of its IPs: a name that is, is marked Self without being dialed.
+	// Nil knows only loopback.
+	Local func(name string) bool
 	// SSHConfig is ~/.ssh/config's contents, read only; empty when there is
 	// none. Called only once the user asked for the list.
 	SSHConfig func() []byte
@@ -106,6 +111,10 @@ func Discover(ctx context.Context, d Deps, on func(alias string) bool) []Host {
 	found := make([]Host, len(cands))
 	var wg sync.WaitGroup
 	for i, c := range cands {
+		if isLocal(d, c) {
+			found[i] = Host{ID: c.id, Address: c.address, State: Self, Reason: selfReason}
+			continue
+		}
 		if !on(c.id) {
 			found[i] = Host{ID: c.id, Address: c.address, State: Off}
 			continue
@@ -141,9 +150,30 @@ func check(ctx context.Context, d Deps, c candidate) Host {
 	case "":
 		h.Version, h.State, h.Reason = "", TooOld, "update RepoGo there"
 	case d.Self:
-		h.State, h.Reason = Self, "this is the environment you're on"
+		h.State, h.Reason = Self, selfReason
 	}
 	return h
+}
+
+const selfReason = "this is the environment you're on"
+
+// isLocal reports whether c reaches this machine, read without dialing it:
+// its address, or its alias when the file gives none, is loopback, this
+// machine's name or one of its IPs. One that reaches it another way (a DNS
+// name, a jump host) shows as Self once switched on and checked.
+func isLocal(d Deps, c candidate) bool {
+	at := c.address
+	if at == "" {
+		at = c.id
+	}
+	at = strings.TrimSuffix(strings.ToLower(strings.Trim(at, "[]")), ".")
+	if at == "localhost" || strings.HasSuffix(at, ".localhost") {
+		return true
+	}
+	if ip := net.ParseIP(at); ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
+		return true
+	}
+	return d.Local != nil && d.Local(at)
 }
 
 // classify reads an SSH call's exit code and stderr: 255 is SSH's own

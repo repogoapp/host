@@ -181,6 +181,14 @@ func (s *Server) handle(ctx context.Context, session attached, req rpcRequest) (
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
+		// A turn an outside app sent lists what that app may call.
+		if turn, ok := session.session.Running(); ok && turn.App != "" {
+			tok, err := s.cfg.Tokens.get(turn.App)
+			if err != nil {
+				return map[string]any{"tools": []tool{}}, nil
+			}
+			return map[string]any{"tools": s.appTools(tok, session.child)}, nil
+		}
 		tools := []tool{browserTool}
 		if s.withPlugins() {
 			tools = append(tools, pluginsTool, pluginCallTool)
@@ -274,6 +282,16 @@ func (s *Server) call(ctx context.Context, session attached, name string, args j
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
 	turn.Ctx = callCtx
+
+	// The turn's sender decides: a turn an outside app sent runs within that
+	// app's grant, read now, so a revoke or a narrower grant holds mid-turn.
+	if turn.App != "" {
+		tok, err := s.cfg.Tokens.get(turn.App)
+		if err != nil {
+			return failed("RepoGo: an outside app sent this turn, and that app was removed or Connected Apps is off, so its tools are too")
+		}
+		return s.callApp(tok, turn, appCaller(tok, turn, session.child || turn.Parent != ""), session.child || turn.Parent != "", name, args)
+	}
 
 	switch name {
 	case browserTool.Name:

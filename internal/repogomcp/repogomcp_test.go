@@ -36,7 +36,7 @@ type fakePhone struct {
 func newFakePhone(connected bool, answer func(Request) Result) *fakePhone {
 	p := &fakePhone{connected: connected, answer: answer}
 	p.browser = NewBrowser(BrowserConfig{
-		Phone: func(d device.ID) bool { return d == "phone" || d == "other" },
+		App: func(d device.ID) bool { return d == "phone" || d == "other" },
 		Send: func(d device.ID, req Request) bool {
 			p.mu.Lock()
 			defer p.mu.Unlock()

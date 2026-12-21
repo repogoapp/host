@@ -171,7 +171,7 @@ func (cs *chatSession) Running() (agent.RunningTurn, bool) {
 		return agent.RunningTurn{}, false
 	}
 	return agent.RunningTurn{Ctx: t.ctx, TurnID: t.io.TurnID, ChatID: cs.key, Cwd: cs.proc.workdir,
-		Device: t.io.Device, Config: t.io.Config, Parent: t.io.Parent, Ask: t.io.Ask}, true
+		Device: t.io.Device, Config: t.io.Config, Parent: t.io.Parent, App: t.io.App, Ask: t.io.Ask}, true
 }
 
 // setOptions takes a session's options as the agent reported them, keeping

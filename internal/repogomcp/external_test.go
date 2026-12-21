@@ -323,9 +323,9 @@ func TestExternalPluginsCreateNeedsFullAccess(t *testing.T) {
 	}
 }
 
-// Without other environments linked, a call naming one says so rather than
-// running here.
-func TestExternalHostArgNeedsLinkedEnvironments(t *testing.T) {
+// An outside app never reaches another environment's chats, whose host can't
+// tell the app's chats from the user's; the call is refused, not run here.
+func TestExternalNeverReachesOtherEnvironmentsChats(t *testing.T) {
 	calls := map[string]rpc.Caller{}
 	tokens := testTokens(true)
 	s := externalServer(t, hostRouter(t, calls), tokens)
@@ -336,7 +336,7 @@ func TestExternalHostArgNeedsLinkedEnvironments(t *testing.T) {
 	rec := postExternal(t, s, made.Access, "tools/call", map[string]any{
 		"name": "chats_pin", "arguments": map[string]any{"chat_id": "codex:a", "pinned": true, "host": "other"},
 	})
-	if _, ran := calls["chats.pin"]; ran || !strings.Contains(rec.Body.String(), "can't reach others") {
+	if _, ran := calls["chats.pin"]; ran || !strings.Contains(rec.Body.String(), "reaches chats only on the environment it connected to") {
 		t.Fatalf("answered %s", rec.Body.String())
 	}
 }

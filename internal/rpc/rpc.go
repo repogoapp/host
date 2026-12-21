@@ -66,6 +66,9 @@ type AgentCaller struct {
 	// Child is a chat another chat's agent started: it may not start or
 	// message chats, so delegation stays one level deep.
 	Child bool
+	// App is the outside app (Connected Apps) the call acts for: the app
+	// itself, or a turn it sent. What it may call is that app's grant.
+	App string
 }
 
 // The router's errors are errkind's roots, so a core package's own sentinel
@@ -132,6 +135,9 @@ type Spec struct {
 	MCP bool
 	// NotFromChild refuses an MCP tool to a chat another chat's agent started.
 	NotFromChild bool
+	// NotFromApp refuses an MCP tool to an outside app and its chats: one
+	// that runs later with nobody's grant, such as a saved schedule.
+	NotFromApp bool
 	// NotRemote refuses an MCP tool to another host's agent, for a method
 	// that would read its chat ID as one on this host.
 	NotRemote bool
@@ -178,6 +184,7 @@ var (
 
 	MCP          Option = func(s *Spec) { s.MCP = true }
 	NotFromChild Option = func(s *Spec) { s.NotFromChild = true }
+	NotFromApp   Option = func(s *Spec) { s.NotFromApp = true }
 	NotRemote    Option = func(s *Spec) { s.NotRemote = true }
 
 	Read  Option = func(s *Spec) { s.Effect = Reads }
@@ -209,7 +216,7 @@ func (s Spec) check() {
 		panic("rpc: " + s.Name + " is LiveOn but not a Read")
 	case s.MCP && s.Tool == "":
 		panic("rpc: " + s.Name + " is MCP without Tool")
-	case (s.NotFromChild || s.NotRemote || s.Asks != "") && !s.MCP:
+	case (s.NotFromChild || s.NotFromApp || s.NotRemote || s.Asks != "") && !s.MCP:
 		panic("rpc: " + s.Name + " has an agent rule without MCP")
 	case s.Asks != "" && s.Effect != Writes:
 		panic("rpc: " + s.Name + " asks before a read")
@@ -241,6 +248,8 @@ func (s Spec) allows(c Caller) error {
 		return errkind.New(errkind.Invalid, s.Name+" isn't a tool agents may call")
 	case agent != nil && agent.Child && s.NotFromChild:
 		return errChild
+	case agent != nil && agent.App != "" && s.NotFromApp:
+		return errkind.New(errkind.Denied, s.Name+" isn't available to outside apps")
 	case agent != nil && agent.HostID != "" && s.NotRemote:
 		return errkind.New(errkind.Unavailable, s.Name+" from another host isn't supported yet")
 	}

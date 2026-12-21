@@ -232,6 +232,14 @@ Signal: not replayed; a missed one is recovered by refetching.
 - `servers` [object{Server}]
 - `builtins` [object{Builtin}]
 
+## `mcp.sign_in_answered`
+
+Signal: not replayed; a missed one is recovered by refetching.
+
+- `id` string
+- `allowed` bool
+- `by` string
+
 ## `mcp.sign_in_completed`
 
 Signal: not replayed; a missed one is recovered by refetching.

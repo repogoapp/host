@@ -71,7 +71,13 @@ func callWithin(ctx context.Context, timeout time.Duration, method string, param
 }
 
 func waitReady(ctx context.Context, version string) error {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	return waitReadyWithin(ctx, version, 30*time.Second)
+}
+
+// waitReadyWithin waits up to within for the host to answer, on version when
+// one is named.
+func waitReadyWithin(ctx context.Context, version string, within time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
 	for {
 		var status hostinfo.Status

@@ -269,7 +269,7 @@ func from(c rpc.Caller) *chat.Caller {
 	if c.Agent == nil {
 		return nil
 	}
-	return &chat.Caller{ChatID: c.Agent.ChatID, Config: agent.TurnConfig{
+	return &chat.Caller{ChatID: c.Agent.ChatID, App: c.Agent.App, Config: agent.TurnConfig{
 		PermissionMode: agent.PermissionMode(c.Agent.PermissionMode), Mode: c.Agent.Mode,
 	}}
 }

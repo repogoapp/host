@@ -264,7 +264,7 @@ func (s *liveSession) Running() (agent.RunningTurn, bool) {
 		return agent.RunningTurn{}, false
 	}
 	return agent.RunningTurn{Ctx: s.turnCtx, TurnID: s.io.TurnID, ChatID: s.key, Cwd: s.cwd, Device: s.io.Device,
-		Config: liveConfig(s.io.Config, s.mode), Parent: s.io.Parent, Ask: s.ask}, true
+		Config: liveConfig(s.io.Config, s.mode), Parent: s.io.Parent, App: s.io.App, Ask: s.ask}, true
 }
 
 // liveConfig is the turn's settings with Claude's mode as it is now, which a

@@ -161,6 +161,28 @@ func TestDiscoverDialsOnlyTheHostsSwitchedOn(t *testing.T) {
 	}
 }
 
+// A name that reaches this machine is Self from the file alone, switched on
+// or not, and never dialed: loopback, this machine's name, one of its IPs.
+func TestDiscoverKnowsThisMachineWithoutDialing(t *testing.T) {
+	f := &fake{config: "Host MacBook\n  HostName 127.0.0.1\nHost v6\n  HostName [::1]\nHost lh\n  HostName LocalHost.\n" +
+		"Host named\n  HostName MacBook-M6.local\nHost tail\n  HostName 100.64.0.9\nHost studio\n  HostName 100.73.205.82\n",
+		answers: map[string]answer{"studio": {stdout: `{"host_id": "H-STUDIO"}`}}}
+	d := f.deps("H-SELF")
+	d.Local = func(name string) bool { return name == "macbook-m6.local" || name == "100.64.0.9" }
+	got := Discover(context.Background(), d, everyHost)
+	for _, h := range got[:5] {
+		if h.State != Self || h.Reason != selfReason {
+			t.Errorf("%s: %s %q, want self", h.ID, h.State, h.Reason)
+		}
+	}
+	if got[5].State != Ready {
+		t.Errorf("studio: %s, want ready", got[5].State)
+	}
+	if !reflect.DeepEqual(f.ran, []string{"studio"}) {
+		t.Fatalf("dialed %v, want only studio", f.ran)
+	}
+}
+
 // An id that is nothing once cleaned is no id: the host didn't say who it is.
 func TestAHostIDThatCleansToNothingIsNoAnswer(t *testing.T) {
 	f := &fake{config: "Host box\n", answers: map[string]answer{"box": {stdout: `{"host_id": "\u0001", "version": "9"}`}}}

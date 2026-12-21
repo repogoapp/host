@@ -868,6 +868,7 @@
     "read_only": false,
     "mcp": true,
     "not_from_child": true,
+    "not_from_app": true,
     "not_remote": true,
     "input_schema": {
       "properties": {

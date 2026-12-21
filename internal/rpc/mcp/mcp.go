@@ -283,8 +283,8 @@ func (d Deps) approveSignIn(ctx context.Context, c rpc.Caller, a ApproveSignInPa
 	return ApproveSignInResult{Code: code}, err
 }
 
-func (d Deps) denySignIn(_ context.Context, _ rpc.Caller, a DenySignInParams) (rpc.Ack, error) {
-	return rpc.OK, d.Tokens.DenySignIn(a.ID)
+func (d Deps) denySignIn(_ context.Context, c rpc.Caller, a DenySignInParams) (rpc.Ack, error) {
+	return rpc.OK, d.Tokens.DenySignIn(a.ID, c.Device)
 }
 
 func (d Deps) signInStatus(_ context.Context, _ rpc.Caller, a SignInStatusParams) (SignInStatusResult, error) {
@@ -292,10 +292,11 @@ func (d Deps) signInStatus(_ context.Context, _ rpc.Caller, a SignInStatusParams
 	return SignInStatusResult{Status: status}, err
 }
 
-// signInTools is what the sign-in's app could be let call, all on, for its Allow sheet to pick from.
+// signInTools is what the sign-in's app could be let call, all off, for its
+// Allow sheet to pick from: the user opts in to each.
 func (d Deps) signInTools(ctx context.Context, _ rpc.Caller, a SignInToolsParams) (TokenToolsResult, error) {
 	switches, err := d.Server.SignInTools(ctx, a.ID)
-	return tokenTools(true, switches, err)
+	return tokenTools(false, switches, err)
 }
 
 func (d Deps) tokenTools(ctx context.Context, _ rpc.Caller, a TokenToolsParams) (TokenToolsResult, error) {
