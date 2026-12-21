@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -138,6 +139,10 @@ type Config struct {
 	// ReadOnly is host state Read, and nothing else, reaches: the files sent
 	// with a prompt live outside every project, and the phone draws them back.
 	ReadOnly []ReadOnlyDir
+	// Temp is the temp folders (TempDirs) a device may read an image or video
+	// from, as one an agent saved to /tmp and linked in a reply. Nothing else
+	// there reads: temp folders hold other programs' tokens and sockets too.
+	Temp []string
 }
 
 // ReadOnlyDir is a directory a phone may see but not change, with its own read limit.
@@ -469,7 +474,7 @@ func (s *Service) readOnlyDir(resolved string, list bool) (ReadOnlyDir, string, 
 }
 
 // containList is where a folder may be listed: a project, or a ReadOnly
-// directory marked List. Never home at large, as homeFile is one file.
+// directory marked List. Never home at large, as looseFile is one file.
 func (s *Service) containList(path string) (string, string, error) {
 	path = s.expand(path)
 	if clean := filepath.Clean(path); path != "" && filepath.IsAbs(clean) {
@@ -490,7 +495,7 @@ func (s *Service) containList(path string) (string, string, error) {
 
 // containRead is contain widened by the ReadOnly directories, checked first so
 // a host with no projects still shows what it was sent, and then by one file
-// under home (homeFile). Symlinks resolve before
+// under home or one image or video in a temp folder (looseFile). Symlinks resolve before
 // the check, so a link in there to `~/.ssh` falls through and is refused.
 func (s *Service) containRead(path string) (string, string, int64, error) {
 	path = s.expand(path)
@@ -515,30 +520,38 @@ func (s *Service) containRead(path string) (string, string, int64, error) {
 	if !errors.Is(err, ErrOutsideRoots) && !errors.Is(err, ErrNoRoots) {
 		return "", "", 0, err
 	}
-	if full, home, ok := s.homeFile(path); ok {
+	if full, home, ok := looseFile(s.cfg.Home, path); ok {
 		return full, home, MaxFileBytes, nil
+	}
+	if IsMedia(path) {
+		for _, temp := range s.cfg.Temp {
+			if full, dir, ok := looseFile(temp, path); ok {
+				return full, dir, MaxFileBytes, nil
+			}
+		}
 	}
 	return "", "", 0, err
 }
 
-// homeFile lets a device read one file under home outside every project, such
-// as an image an agent made in a scratch folder and linked from a card. Only a
-// regular file, and none under a hidden folder (`~/.ssh`, `~/.aws`): keys and
-// settings live there. Listing and writing stay inside the projects.
-func (s *Service) homeFile(path string) (string, string, bool) {
-	if s.cfg.Home == "" || path == "" || !filepath.IsAbs(filepath.Clean(path)) {
+// looseFile lets a device read one file under dir outside every project: any
+// file under home, such as an image an agent made in a scratch folder and
+// linked from a card, and an image or video in a temp folder. Only a regular
+// file, and none under a hidden folder (`~/.ssh`, `~/.aws`): keys and settings
+// live there. Listing and writing stay inside the projects.
+func looseFile(dir, path string) (string, string, bool) {
+	if dir == "" || path == "" || !filepath.IsAbs(filepath.Clean(path)) {
 		return "", "", false
 	}
-	home, err := filepath.EvalSymlinks(s.cfg.Home)
+	base, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return "", "", false
 	}
 	// Symlinks resolve first, so a visible link into `~/.ssh` is refused too.
 	full, err := filepath.EvalSymlinks(filepath.Clean(path))
-	if err != nil || full == home || !Within(home, full) {
+	if err != nil || full == base || !Within(base, full) {
 		return "", "", false
 	}
-	rel, err := filepath.Rel(home, full)
+	rel, err := filepath.Rel(base, full)
 	if err != nil {
 		return "", "", false
 	}
@@ -550,7 +563,28 @@ func (s *Service) homeFile(path string) (string, string, bool) {
 	if info, err := os.Stat(full); err != nil || !info.Mode().IsRegular() {
 		return "", "", false
 	}
-	return full, home, true
+	return full, base, true
+}
+
+// mediaExts are the images and videos a chat draws inline, by extension.
+var mediaExts = map[string]bool{
+	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".heic": true, ".svg": true,
+	".mp4": true, ".mov": true, ".m4v": true, ".webm": true,
+}
+
+// IsMedia reports whether path names an image or video by its extension.
+func IsMedia(path string) bool {
+	return mediaExts[strings.ToLower(filepath.Ext(path))]
+}
+
+// TempDirs is this machine's temp folders: $TMPDIR (macOS's per-user one) and,
+// off Windows, /tmp, where agents and scripts drop screenshots.
+func TempDirs() []string {
+	dirs := []string{os.TempDir()}
+	if runtime.GOOS != "windows" {
+		dirs = append(dirs, "/tmp")
+	}
+	return dirs
 }
 
 // resolveDeepest follows symlinks on the deepest part of the path that exists

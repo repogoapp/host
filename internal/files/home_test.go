@@ -60,3 +60,55 @@ func TestReadsOneFileUnderHomeOutsideProjects(t *testing.T) {
 		t.Errorf("write under home: %v, want ErrOutsideRoots", err)
 	}
 }
+
+// An image or video in a temp folder reads, as a screenshot an agent saved to
+// /tmp and linked in a reply does; any other file there, a hidden folder or a
+// link out of it does not.
+func TestReadsAnImageInATempFolder(t *testing.T) {
+	temp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	write := func(rel, body string) string {
+		path := filepath.Join(temp, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	shot := write("menushots/filters.png", "png")
+	token := write("session-token.json", "{}")
+	hidden := write(".cache/secret.png", "png")
+	elsewhere := filepath.Join(home, "notes.txt")
+	if err := os.WriteFile(elsewhere, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(temp, "notes.png")
+	if err := os.Symlink(elsewhere, link); err != nil {
+		t.Fatal(err)
+	}
+
+	root := filepath.Join(home, "project")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	svc := files.New(files.Config{Roots: files.StaticRoots{root}, Temp: []string{temp}})
+
+	if file, err := svc.Read(shot); err != nil || string(file.Content) != "png" {
+		t.Fatalf("read a temp image: %v %q", err, file.Content)
+	}
+	for name, path := range map[string]string{
+		"not an image": token, "hidden folder": hidden, "link out of temp": link, "a folder": filepath.Dir(shot),
+	} {
+		if _, err := svc.Read(path); !errors.Is(err, files.ErrOutsideRoots) {
+			t.Errorf("%s: %v, want ErrOutsideRoots", name, err)
+		}
+	}
+	if _, err := svc.Write(shot, []byte("x")); !errors.Is(err, files.ErrOutsideRoots) {
+		t.Errorf("write a temp image: %v, want ErrOutsideRoots", err)
+	}
+}
