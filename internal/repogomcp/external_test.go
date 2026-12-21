@@ -111,7 +111,7 @@ func (m *memTokens) DeleteMCPToken(id string) error {
 
 func testTokens(on bool) *Tokens {
 	return NewTokens(TokensConfig{
-		Store: newMemTokens(), On: on, Events: emittest.Sink{}, HostID: func() string { return testHost },
+		Store: newMemTokens(), On: func() bool { return on }, Events: emittest.Sink{}, HostID: func() string { return testHost },
 		URL:          func() string { return "https://h-" + testHost + ".repogo.dev" + Path },
 		ServesPlugin: func(plugin string) bool { return plugin == "deploys" },
 	})
@@ -143,7 +143,7 @@ func alertedTokens(h *heard) *Tokens {
 // bareTokens keeps its apps in s, with no address and no plugins of its own.
 func bareTokens(s TokenStore, on bool) *Tokens {
 	return NewTokens(TokensConfig{
-		Store: s, On: on, Events: emittest.Sink{}, HostID: func() string { return "" }, URL: func() string { return "" },
+		Store: s, On: func() bool { return on }, Events: emittest.Sink{}, HostID: func() string { return "" }, URL: func() string { return "" },
 		ServesPlugin: noPlugins,
 	})
 }

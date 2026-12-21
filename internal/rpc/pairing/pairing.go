@@ -85,6 +85,23 @@ type CompleteResult struct {
 	HostLabel string `json:"host_label"`
 }
 
+// SelfParams is the key of an app on this machine pairing with its own host.
+type SelfParams struct {
+	DeviceID  string `json:"device_id"`
+	PublicKey []byte `json:"public_key"`
+	Label     string `json:"label"`
+	Platform  string `json:"platform"`
+}
+
+// SelfResult is what an invite and pair.complete tell a joiner, so the app
+// saves its own host as it saves any other.
+type SelfResult struct {
+	HostID     device.ID         `json:"host_id"`
+	HostPublic []byte            `json:"host_public"`
+	HostLabel  string            `json:"host_label"`
+	TLSPin     *device.SignedPin `json:"tls_pin,omitempty"`
+}
+
 func Register(r *rpc.Router, d Deps) {
 	// begin mints the code that admits a new device to the group, for the CLI
 	// at the machine, which parks it on the pair host itself.
@@ -95,6 +112,10 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "pair.invite", d.invite)
 	rpc.Add(r, "pair.reusable", d.reusable, rpc.Local)
 	rpc.Add(r, "pair.reusable_revoke", d.reusableRevoke, rpc.Local)
+	// self pairs an app on this machine with no code and no network. It
+	// grants nothing new: the token that reaches it can already mint a code
+	// (pair.begin) and pair any key with it.
+	rpc.Add(r, "pair.self", d.self, rpc.Local)
 
 	// complete is the one method an unpaired caller may reach — the bootstrap
 	// paradox. It is guarded by the pairing code instead.
@@ -158,6 +179,17 @@ func (d Deps) reusableRevoke(context.Context, rpc.Caller, rpc.None) (rpc.Ack, er
 	return rpc.OK, d.Pairer.RevokeReusable()
 }
 
+func (d Deps) self(_ context.Context, _ rpc.Caller, a SelfParams) (SelfResult, error) {
+	joiner := joinerFor(a.DeviceID, a.PublicKey, a.Label, a.Platform)
+	// The store checks the key and that the id is its hash.
+	if err := d.Pairer.AddLocal(joiner); err != nil {
+		return SelfResult{}, err
+	}
+	d.Log.Info("pairing: app on this machine paired", "device", joiner.ID, "label", joiner.Label)
+	self := d.Store.Identity()
+	return SelfResult{HostID: self.ID, HostPublic: self.Public, HostLabel: d.Name(), TLSPin: d.Pairer.TLSPin()}, nil
+}
+
 func (d Deps) status(context.Context, rpc.Caller, rpc.None) (StatusResult, error) {
 	pending, _ := d.Pairer.Pending()
 	return StatusResult{Pending: pending}, nil
@@ -166,12 +198,7 @@ func (d Deps) status(context.Context, rpc.Caller, rpc.None) (StatusResult, error
 // complete admits a device that proves it saw the QR: an HMAC over its public
 // key, keyed by a pairing code. Nothing is written before that check.
 func (d Deps) complete(_ context.Context, _ rpc.Caller, a CompleteParams) (CompleteResult, error) {
-	joiner := device.Peer{
-		ID:     device.ID(a.DeviceID),
-		Public: a.PublicKey,
-		Label:  a.Label,
-		Client: device.Client{Platform: a.Platform},
-	}
+	joiner := joinerFor(a.DeviceID, a.PublicKey, a.Label, a.Platform)
 	hostProof, err := d.Pairer.Complete(joiner, a.Proof)
 	if err != nil {
 		return CompleteResult{}, err
@@ -193,4 +220,10 @@ func (d Deps) complete(_ context.Context, _ rpc.Caller, a CompleteParams) (Compl
 		HostSignature: signature,
 		HostLabel:     d.Name(),
 	}, nil
+}
+
+// joinerFor is the device a pairing admits; the store checks its key and
+// that id is the key's hash.
+func joinerFor(id string, public []byte, label, platform string) device.Peer {
+	return device.Peer{ID: device.ID(id), Public: public, Label: label, Client: device.Client{Platform: platform}}
 }

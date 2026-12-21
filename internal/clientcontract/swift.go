@@ -59,7 +59,7 @@ var methodExports = map[string]bool{
 	"github.repos": true, "github.clone": true, "github.pr_create": true,
 	"github.publish": true,
 
-	"host.status": true, "host.ping": true, "host.setup": true, "host.rename": true, "host.update": true,
+	"host.status": true, "host.ping": true, "host.setup": true, "host.rename": true, "host.options_set": true, "host.update": true,
 	"hosts.list": true, "hosts.listing": true, "hosts.authorize": true,
 
 	"limits.read": true, "limits.reset": true,
@@ -85,7 +85,7 @@ var methodExports = map[string]bool{
 	"screens.desktop.focus_window": true, "screens.desktop.press_window_button": true, "screens.desktop.tile_window": true,
 	"screens.desktop.launchpad": true, "screens.desktop.icons": true,
 
-	"projects.list": true, "projects.detect_icon": true, "projects.rename": true, "projects.pin": true,
+	"projects.list": true, "projects.detect_icon": true, "projects.hints": true, "projects.rename": true, "projects.pin": true,
 	"projects.add": true, "projects.create": true, "projects.delete": true,
 
 	"schedules.list": true, "schedules.save": true, "schedules.delete": true,
@@ -120,6 +120,8 @@ var appOnlyExports = map[string]bool{
 	"catalog.read": true,
 
 	"fs.replace": true,
+
+	"projects.hints": true,
 
 	"mcp.tokens": true, "mcp.delete_token": true, "mcp.sign_ins": true, "mcp.approve_sign_in": true,
 	"mcp.deny_sign_in": true, "mcp.sign_in_tools": true, "mcp.sign_in_status": true, "mcp.token_tools": true,
@@ -473,6 +475,7 @@ func (g *swiftGen) conformance(t reflect.Type) string {
 		(t.PkgPath() == "github.com/repogoapp/host/internal/clitool" && t.Name() == "Install") ||
 		(t.PkgPath() == "github.com/repogoapp/host/internal/clilogin" && t.Name() == "Code") ||
 		(t.PkgPath() == "github.com/repogoapp/host/internal/hostinfo" && t.Name() == "Release") ||
+		(t.PkgPath() == "github.com/repogoapp/host/internal/hostoptions" && t.Name() == "Options") ||
 		(t.PkgPath() == "github.com/repogoapp/host/internal/github" && t.Name() == "CloneFolder") {
 		return "Codable"
 	}
@@ -561,6 +564,7 @@ var typeFamilies = map[string]string{
 	"github.com/repogoapp/host/internal/rpc/projects":  "projects",
 	"github.com/repogoapp/host/internal/project":       "projects",
 	"github.com/repogoapp/host/internal/projectsync":   "projects",
+	"github.com/repogoapp/host/internal/hints":         "projects",
 	"github.com/repogoapp/host/internal/store":         "projects",
 	"github.com/repogoapp/host/internal/rpc/actions":   "actions",
 	"github.com/repogoapp/host/internal/actions":       "actions",
@@ -579,6 +583,7 @@ var typeFamilies = map[string]string{
 	"github.com/repogoapp/host/internal/rpc/host":    "host",
 	"github.com/repogoapp/host/internal/hostinfo":    "host",
 	"github.com/repogoapp/host/internal/hostsetup":   "host",
+	"github.com/repogoapp/host/internal/hostoptions": "host",
 	"github.com/repogoapp/host/internal/hostupdate":  "host",
 	"github.com/repogoapp/host/internal/power":       "host",
 	"github.com/repogoapp/host/internal/rpc/github":  "github",
@@ -1072,6 +1077,7 @@ var EventExports = map[string]string{
 	"host.battery":            "Host.Battery",
 	"host.setup_changed":      "Host.SetupChanged",
 	"host.name_changed":       "Host.NameChanged",
+	"host.options_changed":    "Host.OptionsChanged",
 	"hosts.changed":           "Hosts.Changed",
 	"browser.request":         "Browser.Request",
 	"connect.changed":         "Connect.Changed",

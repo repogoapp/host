@@ -1,0 +1,10 @@
+{
+  "host_id": "host_id",
+  "host_public": "aG9zdF9wdWJsaWM=",
+  "host_label": "host_label",
+  "tls_pin": {
+    "spki_sha256": "c3BraV9zaGEyNTY=",
+    "counter": 1,
+    "signature": "c2lnbmF0dXJl"
+  }
+}

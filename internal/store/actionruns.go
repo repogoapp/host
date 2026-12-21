@@ -37,16 +37,46 @@ type ActionRun struct {
 const actionRunColumns = `id, path, action, cmd, mode, device_id, pid, pid_started, session_id,
 	status, started_at, ended_at, exit_code`
 
-// InsertActionRun keeps a run that has just started.
+// InsertActionRun keeps a run that has just started and counts it.
 func (s *Store) InsertActionRun(r ActionRun) error {
-	_, err := s.db.Exec(`INSERT INTO state.action_runs (`+actionRunColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)`,
-		r.ID, r.Path, r.Action, r.Cmd, r.Mode, r.DeviceID, r.PID, r.PIDStarted, r.SessionID,
-		RunRunning, r.StartedAt)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("store: insert action run: %w", err)
 	}
-	return nil
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO state.action_runs (`+actionRunColumns+`)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)`,
+		r.ID, r.Path, r.Action, r.Cmd, r.Mode, r.DeviceID, r.PID, r.PIDStarted, r.SessionID,
+		RunRunning, r.StartedAt); err != nil {
+		return fmt.Errorf("store: insert action run: %w", err)
+	}
+	// A first count starts from the runs kept, this one included.
+	if _, err := tx.Exec(`INSERT INTO state.action_counts (path, action, runs, last_run_at)
+		VALUES (?, ?, (SELECT count(*) FROM state.action_runs WHERE path = ? AND action = ?), ?)
+		ON CONFLICT (path, action) DO UPDATE SET runs = runs + 1, last_run_at = excluded.last_run_at`,
+		r.Path, r.Action, r.Path, r.Action, r.StartedAt); err != nil {
+		return fmt.Errorf("store: count action run: %w", err)
+	}
+	return tx.Commit()
+}
+
+// ActionCounts is how many times each of a project's actions has run, by name.
+func (s *Store) ActionCounts(path string) (map[string]int, error) {
+	rows, err := s.db.Query(`SELECT action, runs FROM state.action_counts WHERE path = ?`, path)
+	if err != nil {
+		return nil, fmt.Errorf("store: read action counts: %w", err)
+	}
+	defer rows.Close()
+	counts := map[string]int{}
+	for rows.Next() {
+		var action string
+		var runs int
+		if err := rows.Scan(&action, &runs); err != nil {
+			return nil, err
+		}
+		counts[action] = runs
+	}
+	return counts, rows.Err()
 }
 
 // SettleActionRun ends a running run. False when it had ended already, so

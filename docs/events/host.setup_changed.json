@@ -61,5 +61,8 @@
   ],
   "github": {
     "dir": "dir"
+  },
+  "options": {
+    "external_mcp": true
   }
 }

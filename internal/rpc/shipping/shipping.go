@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/repogoapp/host/internal/agent"
-	"github.com/repogoapp/host/internal/device"
+	"github.com/repogoapp/host/internal/errkind"
 	"github.com/repogoapp/host/internal/rpc"
 	shippingcore "github.com/repogoapp/host/internal/shipping"
 )
@@ -19,16 +19,20 @@ type Deps struct {
 	// Checkouts is this environment's project folders with a first commit:
 	// every checkout of one repository.
 	Checkouts func(rootCommit string) ([]string, error)
-	// Device names the caller for the screen time it records, from the pairing.
-	Device func(device.ID) shippingcore.Device
+	// Device names the caller for the screen time it records: a paired device
+	// from its pairing, an app on this machine (the desktop app) as itself.
+	Device func(rpc.Caller) shippingcore.Device
 }
 
 func Register(r *rpc.Router, d Deps) {
 	// Remote: the phone adds every environment's answer into one screen.
 	rpc.Add(r, "usage.history", d.history)
 	rpc.Add(r, "usage.time", d.time)
-	// Screen time is a paired device's own, so the machine's CLI can't record it.
-	rpc.Add(r, "usage.record_time", d.recordTime, rpc.Paired)
+	// Screen time is a device's own: a paired one's, or an app's on this
+	// machine (the desktop app, reaching it with the local token). Agents,
+	// plugins and scoped tokens can't call it (rpc.Spec.allows), and a span
+	// only ever moves its own device's record.
+	rpc.Add(r, "usage.record_time", d.recordTime)
 }
 
 // HistoryParams is a range of Unix milliseconds, until exclusive.
@@ -91,7 +95,10 @@ type Recorded struct {
 }
 
 func (d Deps) recordTime(ctx context.Context, c rpc.Caller, p RecordTimeParams) (Recorded, error) {
-	skipped, err := d.Usage.RecordUser(ctx, d.Device(c.Device), p.Spans, time.Now())
+	if c.Device == "" {
+		return Recorded{}, errkind.New(errkind.Invalid, "screen time needs the device that kept it")
+	}
+	skipped, err := d.Usage.RecordUser(ctx, d.Device(c), p.Spans, time.Now())
 	return Recorded{Skipped: skipped}, err
 }
 

@@ -252,3 +252,42 @@ func TestRemoveEndsAPendingOneTimeCode(t *testing.T) {
 		t.Fatal("still accepting after the revoke")
 	}
 }
+
+// An app on this machine pairs its own key with no code; the phones hear of it
+// as of any pairing, and asking again changes nothing, push targets included.
+func TestAddLocalPairsOnceAndTells(t *testing.T) {
+	p, _ := openPairer(t)
+	var told []Paired
+	p.OnComplete(func(done Paired) { told = append(told, done) })
+	joiner := newJoiner(t, "MacBook")
+	if err := p.AddLocal(joiner); err != nil {
+		t.Fatal(err)
+	}
+	if len(told) != 1 || told[0].Device.ID != joiner.ID || told[0].InviteID != "" {
+		t.Fatalf("listeners told %+v, want the joiner once with no invite", told)
+	}
+	first, err := p.store.Peer(joiner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.AddLocal(joiner); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := p.store.Peer(joiner.ID)
+	if len(told) != 1 || again.AddedAt != first.AddedAt {
+		t.Fatal("pairing an already paired key again replaced it")
+	}
+}
+
+// The store's key checks hold: an id that isn't the key's hash is refused.
+func TestAddLocalRefusesAMismatchedID(t *testing.T) {
+	p, _ := openPairer(t)
+	joiner := newJoiner(t, "MacBook")
+	joiner.ID = newJoiner(t, "other").ID
+	if err := p.AddLocal(joiner); err == nil {
+		t.Fatal("a key paired under another key's id")
+	}
+	if len(p.store.Peers()) != 0 {
+		t.Fatal("a refused key was stored")
+	}
+}

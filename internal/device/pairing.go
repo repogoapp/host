@@ -1,6 +1,7 @@
 package device
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -193,6 +194,33 @@ func (p *Pairer) OnComplete(fn func(Paired)) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.completed = append(p.completed, fn)
+}
+
+// AddLocal pairs joiner with no code, for an app this machine's caller has
+// proven is here (rpc.Local: it read the 0600 runtime token, which can mint a
+// code anyway). Every phone is told of it as of any pairing; a key already
+// paired is left as it is. Held under the pairer's lock, as Complete is, so
+// two at once add it and tell once.
+func (p *Pairer) AddLocal(joiner Peer) error {
+	listeners, err := p.addLocal(joiner)
+	for _, fn := range listeners {
+		fn(Paired{Device: joiner})
+	}
+	return err
+}
+
+// addLocal returns the listeners to tell once the lock is released: none
+// when the key was already paired.
+func (p *Pairer) addLocal(joiner Peer) ([]func(Paired), error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if existing, err := p.store.Peer(joiner.ID); err == nil && bytes.Equal(existing.Public, joiner.Public) {
+		return nil, nil
+	}
+	if err := p.store.Add(joiner); err != nil {
+		return nil, err
+	}
+	return slices.Clone(p.completed), nil
 }
 
 // BeginReusable issues an invite any number of devices may join with until

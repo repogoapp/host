@@ -37,7 +37,9 @@ import (
 	"github.com/repogoapp/host/internal/forward"
 	gitcore "github.com/repogoapp/host/internal/git"
 	ghcore "github.com/repogoapp/host/internal/github"
+	"github.com/repogoapp/host/internal/hints"
 	"github.com/repogoapp/host/internal/hostinfo"
+	"github.com/repogoapp/host/internal/hostoptions"
 	"github.com/repogoapp/host/internal/hostsetup"
 	"github.com/repogoapp/host/internal/hosttls"
 	"github.com/repogoapp/host/internal/hostupdate"
@@ -193,11 +195,21 @@ func (h *Host) openTools() error {
 		Log:        h.log,
 	})
 	h.onClose(h.Services.Plugins.Close)
-	// Outside apps reach the server only on a development host while the feature is tried.
+	// Outside apps reach the server only while the user has Connected Apps
+	// on (external_mcp). A change tells every phone and re-checks whether the
+	// gateway is needed; the tunnels open after this. They load once state.db
+	// opens (openChats); until then every option is off.
+	options := hostoptions.New(hostOptions{h}, func(o hostoptions.Options) {
+		h.emitter.All(hostoptions.Changed(o))
+		if h.tunnels != nil {
+			h.tunnels.Wake()
+		}
+	})
+	h.Services.Options = options
 	// The identity opens after this; both are read only once requests arrive.
 	hostID := func() string { return string(h.devices.Identity().ID) }
 	h.Services.MCPTokens = repogomcp.NewTokens(repogomcp.TokensConfig{
-		Store: mcpTokens{h}, On: release.IsDev(), Events: h.emitter, HostID: hostID,
+		Store: mcpTokens{h}, On: options.ExternalMCP, Events: h.emitter, HostID: hostID,
 		Alerts: appAlerts{h},
 		URL: func() string {
 			return "https://" + tunnelwire.EnvLabel(hostID()) + "." + tunnel.Domain + repogomcp.Path
@@ -286,6 +298,12 @@ func (h *Host) servesPluginMCP(plugin string) bool {
 }
 
 // mcpTokens is state.db's mcp_tokens, read only once requests arrive.
+// hostOptions reads state.db, which opens after the options are made.
+type hostOptions struct{ h *Host }
+
+func (o hostOptions) Options() ([]store.Option, error) { return o.h.db.Options() }
+func (o hostOptions) SetOption(opt store.Option) error { return o.h.db.SetOption(opt) }
+
 type mcpTokens struct{ h *Host }
 
 func (k mcpTokens) MCPTokens() ([]store.MCPToken, error) { return k.h.db.MCPTokens() }
@@ -309,6 +327,12 @@ func (k mcpTokens) SetMCPTokenMode(id, mode string) error {
 	return k.h.db.SetMCPTokenMode(id, mode)
 }
 func (k mcpTokens) DeleteMCPToken(id string) error { return k.h.db.DeleteMCPToken(id) }
+
+// isMCPPath is RepoGo's MCP server, a plugin's own, or their sign-in.
+func isMCPPath(path string) bool {
+	_, isPlugin := tunnelwire.MCPPluginOf(path)
+	return isPlugin || path == repogomcp.Path || tunnelwire.IsOAuthPath(path)
+}
 
 // envRoutes is what the environment's public address serves: RepoGo's MCP
 // server for outside apps at /mcp/repogo, a plugin's own at /mcp/<plugin>
@@ -335,6 +359,10 @@ func (e envRoutes) ServeHTTP(ctx context.Context, route tunnelwire.PluginRoute, 
 		case isPlugin:
 			serve = func(w http.ResponseWriter, r *http.Request) { e.h.tools.ServePlugin(w, r, plugin) }
 		}
+	}
+	// Off, MCP and sign-in paths are refused here, never passed to a plugin.
+	if serve == nil && isMCPPath(req.URL.Path) {
+		return nil, tunnel.ErrNoRoute
 	}
 	if serve == nil {
 		if route.Plugin == "" {
@@ -500,6 +528,9 @@ func (h *Host) openChats() error {
 		return fmt.Errorf("open chat cache: %w", err)
 	}
 	h.onClose(func() { h.db.Close() })
+	if err := h.Services.Options.Load(); err != nil {
+		return fmt.Errorf("read host options: %w", err)
+	}
 	for _, name := range h.db.Kept() {
 		h.log.Warn("store: keeping a state.db table or column state.sql doesn't name", "name", name)
 	}
@@ -572,6 +603,8 @@ func (h *Host) openProjects() error {
 		Roots: files.Union(h.db, layout), Home: h.cfg.Home, Drives: files.MountedDrives,
 		Picks: h.db, Folders: layout,
 		Projects: h.cfg.Projects, Trash: files.TrashDir(runtime.GOOS, h.cfg.Home),
+		// An image or video an agent saved to /tmp draws in the chat like one under home.
+		Temp: files.TempDirs(),
 		// The environment's own plugins and pages are every project's to read and watch,
 		// and so is their data, so a card can open a bucket's file in the viewer.
 		ReadOnly: []files.ReadOnlyDir{
@@ -691,6 +724,9 @@ func (h *Host) openProjects() error {
 	s.Git, s.Watch = gitService, h.watch
 	s.Terminals = terminals
 	s.Actions = acts
+	if s.Hints, err = hints.New(hints.System(hints.Deps{Paths: projectFiles, Actions: acts, Log: h.log})); err != nil {
+		return err
+	}
 	s.Updates = hostupdate.New(update)
 	s.EnvSources = envSources
 	s.Connect = connect.New(connect.Deps{
@@ -832,6 +868,7 @@ func (h *Host) relayLinked() bool { return h.relay != nil && h.relay.Linked() }
 func (h *Host) setupChanged() {
 	h.emitter.All(hostsetup.Snapshot(h.ctx, hostsetup.Sources{
 		Host: h.info, GitHub: h.Services.GitHub, Tools: h.Services.Tools, Catalog: h.Services.AgentCatalog,
+		Options: h.Services.Options,
 	}, true))
 }
 

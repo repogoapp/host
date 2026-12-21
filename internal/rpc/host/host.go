@@ -4,11 +4,13 @@ package host
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/errkind"
 
 	"github.com/repogoapp/host/internal/hostinfo"
+	"github.com/repogoapp/host/internal/hostoptions"
 	"github.com/repogoapp/host/internal/hostsetup"
 	"github.com/repogoapp/host/internal/hostupdate"
 	"github.com/repogoapp/host/internal/permissions"
@@ -27,6 +29,15 @@ type Deps struct {
 
 	// Permissions is the macOS permissions the host needs.
 	Permissions *permissions.Service
+
+	// Options is what the user switched on for this host.
+	Options *hostoptions.Service
+}
+
+// OptionsSetParams sets one option, such as external_mcp, to a JSON value.
+type OptionsSetParams struct {
+	Key   string          `json:"key"`
+	Value json.RawMessage `json:"value"`
 }
 
 type PermissionsResult struct {
@@ -64,6 +75,9 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "host.setup", d.setup)
 	// rename names this host for every device, and they hear host.name_changed.
 	rpc.Add(r, "host.rename", d.rename)
+	// Paired: an option can open the environment to the internet, so only a
+	// phone the user paired sets one; every device hears host.options_changed.
+	rpc.Add(r, "host.options_set", d.optionsSet, rpc.Paired)
 	// Detached: a binary swapped with no restart after it is worse than either.
 	rpc.Add(r, "host.update", d.update, rpc.Detached)
 	// Local: only someone at the machine replaces its key (repogo tls rotate).
@@ -95,6 +109,10 @@ func (d Deps) tlsRotate(context.Context, rpc.Caller, rpc.None) (device.SignedPin
 
 func (d Deps) rename(_ context.Context, _ rpc.Caller, a RenameParams) (hostinfo.Named, error) {
 	return d.Service.Rename(a.Name)
+}
+
+func (d Deps) optionsSet(_ context.Context, c rpc.Caller, p OptionsSetParams) (hostoptions.Options, error) {
+	return d.Options.Set(p.Key, p.Value, c.Device)
 }
 
 func (d Deps) status(context.Context, rpc.Caller, rpc.None) (hostinfo.Status, error) {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/files"
+	"github.com/repogoapp/host/internal/hints"
 	projectcore "github.com/repogoapp/host/internal/project"
 	"github.com/repogoapp/host/internal/projectsync"
 	"github.com/repogoapp/host/internal/rpc"
@@ -23,6 +24,8 @@ type Deps struct {
 	Sync *projectsync.Syncer
 	// Files makes a folder a project root; containment lives there.
 	Files *files.Service
+	// Hints is a project's sims, ports and last actions.
+	Hints *hints.Service
 }
 
 type AddParams struct {
@@ -43,6 +46,10 @@ type CreateParams struct {
 type DetectIconParams struct {
 	Path        string `json:"path"`
 	IfNoneMatch string `json:"if_none_match"`
+}
+
+type HintsParams struct {
+	Path string `json:"path" doc:"The project's folder"`
 }
 
 type ListResult struct {
@@ -70,6 +77,9 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "projects.list", d.list, rpc.MCP, rpc.Tool("The projects on this environment, with each one's folder "+
 		"(the cwd chats take), name, pin and changed files."), rpc.Read, rpc.LiveOn("projects.changed"))
 	rpc.Add(r, "projects.detect_icon", d.detectIcon)
+	// hints is what helps the user pick a project back up beside its chat:
+	// the simulators holding its apps, its running dev servers, its last actions.
+	rpc.Add(r, "projects.hints", d.hints)
 	// The user's marks on a listed project. Each answers the project's row and,
 	// when it was written, sends it to every other device as projects.changed;
 	// one older than what the host holds is ignored.
@@ -91,6 +101,10 @@ func (d Deps) list(_ context.Context, _ rpc.Caller, _ rpc.None) (ListResult, err
 	d.Sync.Nudge()
 	projects, err := d.Store.ListProjects(string(d.Self))
 	return ListResult{Projects: projects}, err
+}
+
+func (d Deps) hints(ctx context.Context, _ rpc.Caller, a HintsParams) (hints.Hints, error) {
+	return d.Hints.Project(ctx, a.Path)
 }
 
 func (d Deps) rename(_ context.Context, _ rpc.Caller, a RenameParams) (store.Project, error) {

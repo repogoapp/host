@@ -25,7 +25,9 @@ import (
 	forwardcore "github.com/repogoapp/host/internal/forward"
 	gitcore "github.com/repogoapp/host/internal/git"
 	ghcore "github.com/repogoapp/host/internal/github"
+	"github.com/repogoapp/host/internal/hints"
 	"github.com/repogoapp/host/internal/hostinfo"
+	"github.com/repogoapp/host/internal/hostoptions"
 	"github.com/repogoapp/host/internal/hostsetup"
 	"github.com/repogoapp/host/internal/hostupdate"
 	"github.com/repogoapp/host/internal/idempotency"
@@ -144,6 +146,8 @@ type Config struct {
 	// Screens is the live views of this machine's simulators, emulators and display.
 	Screens *screens.Manager
 	Actions *actionscore.Service
+	// Hints is what helps a user pick a project back up: its sims, ports and last actions.
+	Hints *hints.Service
 
 	// GitHub is how a project gets onto this host in the first place.
 	GitHub *ghcore.Service
@@ -173,6 +177,8 @@ type Config struct {
 	AgentTools *repogomcp.Server
 	// MCPTokens are what apps outside RepoGo call that server with.
 	MCPTokens *repogomcp.Tokens
+	// Options is what the user switched on for this host, such as Connected Apps.
+	Options *hostoptions.Service
 	// Approvals are the questions the host asks the user on their phones.
 	Approvals *approvalscore.Service
 	// Assistants drives the voice assistants on this Mac, such as Skydive.
@@ -195,9 +201,10 @@ func New(cfg Config) (*rpc.Router, error) {
 	}
 
 	r := rpc.New(cfg.Log)
-	setup := hostsetup.Sources{Host: cfg.Host, GitHub: cfg.GitHub, Tools: cfg.Tools, Catalog: cfg.AgentCatalog}
+	setup := hostsetup.Sources{Host: cfg.Host, GitHub: cfg.GitHub, Tools: cfg.Tools, Catalog: cfg.AgentCatalog,
+		Options: cfg.Options}
 	host.Register(r, host.Deps{Service: cfg.Host, Updates: cfg.Updates, Setup: setup, TLSRotate: cfg.TLSRotate,
-		Permissions: cfg.Permissions})
+		Permissions: cfg.Permissions, Options: cfg.Options})
 	turns.Register(r, turns.Deps{
 		Runner: cfg.Runner, Usage: cfg.AgentUsage, TurnChats: cfg.Store,
 	})
@@ -208,15 +215,20 @@ func New(cfg Config) (*rpc.Router, error) {
 	fsrpc.Register(r, fsrpc.Deps{Files: cfg.Files, Watch: cfg.Watch})
 	projectsrpc.Register(r, projectsrpc.Deps{
 		Projects: cfg.Projects, Self: cfg.Devices.Identity().ID, Store: cfg.Store, Sync: cfg.ProjectSync, Files: cfg.Files,
+		Hints: cfg.Hints,
 	})
 	gitrpc.Register(r, gitrpc.Deps{Git: cfg.Git})
 	ghrpc.Register(r, ghrpc.Deps{GitHub: cfg.GitHub})
 	toolsrpc.Register(r, toolsrpc.Deps{Tools: cfg.Tools})
 	shippingrpc.Register(r, shippingrpc.Deps{
 		Usage: cfg.Usage, ModelLabel: cfg.AgentCatalog.ModelLabel, Checkouts: cfg.Store.Checkouts,
-		Device: func(id device.ID) shipping.Device {
-			peer, _ := cfg.Devices.Peer(id)
-			return shipping.Device{ID: string(id), Label: peer.Label, Platform: peer.Platform}
+		Device: func(c rpc.Caller) shipping.Device {
+			// An app on this machine has no pairing to name it: it is the desktop app.
+			if c.Scope == rpc.ScopeLocal {
+				return shipping.Device{ID: string(c.Device), Label: "RepoGo Desktop", Platform: "desktop"}
+			}
+			peer, _ := cfg.Devices.Peer(c.Device)
+			return shipping.Device{ID: string(c.Device), Label: peer.Label, Platform: peer.Platform}
 		},
 	})
 	portsrpc.Register(r)

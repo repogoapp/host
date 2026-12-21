@@ -418,6 +418,41 @@ func TestEndedRunsArePruned(t *testing.T) {
 	}
 }
 
+// Recent counts past the runs kept, newest first, and drops an action the
+// file no longer declares.
+func TestRecentCountsEveryRun(t *testing.T) {
+	h := newHarness(t)
+	write(t, h.dir, `{"actions":[{"name":"gone","cmd":"true"},{"name":"b","cmd":"true"},{"name":"a","cmd":"true"},{"name":"never","cmd":"true"}]}`)
+	for _, name := range []string{"gone", "a", "a", "a"} {
+		if _, err := h.Run(context.Background(), "phone", h.dir, name, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range KeepRuns {
+		if _, err := h.Run(context.Background(), "phone", h.dir, "a", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.Run(context.Background(), "phone", h.dir, "b", nil); err != nil {
+		t.Fatal(err)
+	}
+	write(t, h.dir, `{"actions":[{"name":"b","cmd":"true"},{"name":"a","cmd":"true"},{"name":"never","cmd":"true"}]}`)
+
+	recent, err := h.Recent(h.dir, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recent) != 2 || recent[0].Action.Name != "b" || recent[1].Action.Name != "a" {
+		t.Fatalf("recent %+v, want b then a", recent)
+	}
+	if recent[0].Runs != 1 || recent[1].Runs != KeepRuns+3 {
+		t.Fatalf("runs b=%d a=%d, want 1 and %d", recent[0].Runs, recent[1].Runs, KeepRuns+3)
+	}
+	if recent[1].Last.Status != store.RunExited {
+		t.Fatalf("a's last run %+v, want exited", recent[1].Last)
+	}
+}
+
 // A file far past the cap is refused without reading it whole.
 func TestLoadRefusesAnOversizedFile(t *testing.T) {
 	s, dir := newTestService(t)

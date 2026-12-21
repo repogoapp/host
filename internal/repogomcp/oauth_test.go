@@ -354,7 +354,7 @@ func (failingRefresh) MCPTokenByRefresh([]byte) (store.MCPRefresh, bool, error) 
 func TestOAuthRefreshStoreFailureIsServerError(t *testing.T) {
 	saved := newMemTokens()
 	tokens := NewTokens(TokensConfig{
-		Store: failingRefresh{saved}, On: true, Events: emittest.Sink{}, HostID: func() string { return testHost },
+		Store: failingRefresh{saved}, On: func() bool { return true }, Events: emittest.Sink{}, HostID: func() string { return testHost },
 		URL: func() string { return "https://h-x.repogo.dev" + Path }, ServesPlugin: noPlugins,
 	})
 	if _, err := tokens.create("Claude", agent.PermissionApprovalRequired, "", everything); err != nil {
@@ -373,7 +373,7 @@ func TestOAuthRightCodeSaysWhichSignInFinished(t *testing.T) {
 	var sent []emit.Event
 	var alerts heard
 	tokens := NewTokens(TokensConfig{
-		Store: newMemTokens(), On: true, HostID: func() string { return testHost },
+		Store: newMemTokens(), On: func() bool { return true }, HostID: func() string { return testHost },
 		Events:       emittest.Sink{OnAll: func(ev emit.Event) { sent = append(sent, ev) }},
 		Alerts:       &alerts,
 		URL:          func() string { return "https://h-" + testHost + ".repogo.dev" + Path },

@@ -1208,6 +1208,7 @@ Result:
 - `tools` [object{Install}]
 - `agents` [object{Catalog}]
 - `github` object{CloneFolder}
+- `options` object{Options} (omitted when empty) (nullable)
 
 ## `host.rename`
 
@@ -1219,6 +1220,19 @@ Result:
 
 - `name` string
 - `default_name` string
+
+## `host.options_set`
+
+Paired devices only: refused at the machine.
+
+Params:
+
+- `key` string
+- `value` json (nullable)
+
+Result:
+
+- `external_mcp` bool
 
 ## `host.update`
 
@@ -1618,6 +1632,24 @@ Result:
 
 - `ok` bool
 
+## `pair.self`
+
+Local only: refused to a paired device.
+
+Params:
+
+- `device_id` string
+- `public_key` base64 (nullable)
+- `label` string
+- `platform` string
+
+Result:
+
+- `host_id` string
+- `host_public` base64 (nullable)
+- `host_label` string
+- `tls_pin` object{SignedPin} (omitted when empty) (nullable)
+
 ## `pair.complete`
 
 Unpaired: reachable before pairing, guarded by the pairing code.
@@ -1852,6 +1884,18 @@ Result:
 - `bytes` base64 (omitted when empty) (nullable)
 - `not_modified` bool (omitted when empty)
 - `remote` string (omitted when empty)
+
+## `projects.hints`
+
+Params:
+
+- `path` string: The project's folder
+
+Result:
+
+- `sims` [object{Install}]
+- `ports` [object{Port}]
+- `actions` [object{Recent}]
 
 ## `projects.rename`
 
@@ -2937,8 +2981,6 @@ Result:
 - `spans` [object{Span}]
 
 ## `usage.record_time`
-
-Paired devices only: refused at the machine.
 
 Params:
 

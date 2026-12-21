@@ -14,6 +14,7 @@ import (
 	"github.com/repogoapp/host/internal/emit"
 	ghcore "github.com/repogoapp/host/internal/github"
 	"github.com/repogoapp/host/internal/hostinfo"
+	"github.com/repogoapp/host/internal/hostoptions"
 	"github.com/repogoapp/host/internal/par"
 )
 
@@ -35,6 +36,11 @@ type Setup struct {
 	Agents []agentcatalog.Catalog `json:"agents" wire:"array"`
 
 	GitHub ghcore.CloneFolder `json:"github"`
+
+	// Options is what the user switched on for this host; host.options_changed
+	// carries them alone when one is set. Always set; optional only because a
+	// host before them sends none.
+	Options *hostoptions.Options `json:"options,omitempty"`
 }
 
 func (Setup) Method() string { return "host.setup_changed" }
@@ -55,13 +61,20 @@ type Sources struct {
 	Catalog interface {
 		One(ctx context.Context, kind agent.Kind, install agentcatalog.Install, refresh bool) agentcatalog.Catalog
 	}
+	Options interface {
+		Get() hostoptions.Options
+	}
 }
 
 // Snapshot reads the release and every CLI concurrently, since each is
 // subprocesses or a network round trip. refresh re-reads the catalogs, for
 // after a sign-in, install or update changed what a CLI offers.
 func Snapshot(ctx context.Context, src Sources, refresh bool) Setup {
-	out := Setup{GitHub: src.GitHub.CloneFolder()}
+	// A source with no options, such as a test's, answers every default.
+	out := Setup{GitHub: src.GitHub.CloneFolder(), Options: &hostoptions.Options{}}
+	if src.Options != nil {
+		*out.Options = src.Options.Get()
+	}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() { defer wg.Done(); out.Host = src.Host.Release(ctx) }()

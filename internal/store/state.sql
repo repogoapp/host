@@ -22,6 +22,16 @@ CREATE TABLE IF NOT EXISTS host_name (
   name TEXT NOT NULL  -- never ''; a clear deletes the row
 );
 
+-- Host options the user set from a paired phone, by key (hostoptions). Only
+-- keys hostoptions registers are written; no row is the key's default.
+-- One writer: SetOption (options.go).
+CREATE TABLE IF NOT EXISTS options (
+  key        TEXT    PRIMARY KEY,
+  value      TEXT    NOT NULL,  -- JSON
+  changed_at INTEGER NOT NULL,  -- unix ms
+  changed_by TEXT    NOT NULL   -- the device that set it
+) WITHOUT ROWID;
+
 -- What the user set on a project. NULL is not set; an all-NULL row is deleted.
 -- One writer: updateProjectMarks (projectmarks.go).
 --
@@ -117,6 +127,17 @@ CREATE TABLE IF NOT EXISTS action_runs (
   exit_code   INTEGER            -- NULL unless it exited and the host saw the code
 );
 CREATE INDEX IF NOT EXISTS idx_action_runs ON action_runs(path, action, started_at);
+
+-- How many times each of a project's actions has run, and when it last
+-- started. action_runs keeps only the newest few, so the count lives here; a
+-- first count starts from the runs still kept. One writer: actionruns.go.
+CREATE TABLE IF NOT EXISTS action_counts (
+  path        TEXT    NOT NULL,  -- the project
+  action      TEXT    NOT NULL,  -- its name in actions.json
+  runs        INTEGER NOT NULL,
+  last_run_at INTEGER NOT NULL,
+  PRIMARY KEY (path, action)
+) WITHOUT ROWID;
 
 -- A one-shot alert to the phones at a set time, set by the user or by an
 -- agent through RepoGo's MCP. A fired row is deleted. One writer:

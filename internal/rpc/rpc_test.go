@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/repogoapp/host/internal/errkind"
@@ -201,5 +202,14 @@ func TestErrorDataRidesInTheReply(t *testing.T) {
 	reply := r.Dispatch(t.Context(), remote, req)
 	if reply.Error == nil || reply.Error.Code != jsonrpc.CodeInternal || string(reply.Error.Data) != `{"code":"not_streaming"}` {
 		t.Fatalf("reply = %+v", reply.Error)
+	}
+}
+
+// The desktop app tells a paired-only refusal from the others by this sentence
+// (isPairedOnly in apps/desktop/src/main/host/hosts.ts), since the code is
+// every refusal's: change both together.
+func TestPairedOnlyMessage(t *testing.T) {
+	if !strings.Contains(rpc.ErrPairedOnly.Error(), "only be called from a paired device") {
+		t.Fatalf("ErrPairedOnly reads %q; the desktop app matches its sentence", rpc.ErrPairedOnly)
 	}
 }

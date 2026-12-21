@@ -95,7 +95,7 @@ func (s *SignIn) codeRedirect() string {
 
 // SignIns is every sign-in waiting on the phone, oldest first.
 func (t *Tokens) SignIns() ([]SignIn, error) {
-	if !t.on {
+	if !t.On() {
 		return nil, ErrTokensOff
 	}
 	t.mu.Lock()
@@ -113,7 +113,7 @@ func (t *Tokens) SignIns() ([]SignIn, error) {
 
 // signIn is sign-in id while it waits on the phone.
 func (t *Tokens) signIn(id string) (SignIn, error) {
-	if !t.on {
+	if !t.On() {
 		return SignIn{}, ErrTokensOff
 	}
 	t.mu.Lock()
@@ -130,7 +130,7 @@ func (t *Tokens) signIn(id string) (SignIn, error) {
 // call tools, and answers the code the user types into its page; the token is
 // made only then. Server.ApproveSignIn checks tools against what it offers.
 func (t *Tokens) ApproveSignIn(id string, mode agent.PermissionMode, tools []string, by device.ID) (string, error) {
-	if !t.on {
+	if !t.On() {
 		return "", ErrTokensOff
 	}
 	mode, err := permissionMode(mode)
@@ -163,7 +163,7 @@ func (t *Tokens) ApproveSignIn(id string, mode agent.PermissionMode, tools []str
 // another sheet, is showing. A mistaken Allow ends with its code's wait, or
 // by revoking the app once it's in.
 func (t *Tokens) DenySignIn(id string) error {
-	if !t.on {
+	if !t.On() {
 		return ErrTokensOff
 	}
 	t.mu.Lock()
@@ -191,7 +191,7 @@ type Connected struct {
 // "waiting" on Allow, "allowed" and waiting on its code, "completed" once
 // the code let the app in, or "ended" for one declined, expired or unknown.
 func (t *Tokens) SignInStatus(id string) (string, error) {
-	if !t.on {
+	if !t.On() {
 		return "", ErrTokensOff
 	}
 	t.mu.Lock()
@@ -360,7 +360,7 @@ func (t *Tokens) resourcePlugin(resource string) (string, bool) {
 
 // ServeOAuth answers the sign-in's paths (tunnelwire.IsOAuthPath).
 func (t *Tokens) ServeOAuth(w http.ResponseWriter, r *http.Request) {
-	if !t.on {
+	if !t.On() {
 		http.NotFound(w, r)
 		return
 	}

@@ -204,6 +204,12 @@ Signal: not replayed; a missed one is recovered by refetching.
 - `name` string
 - `default_name` string
 
+## `host.options_changed`
+
+Signal: not replayed; a missed one is recovered by refetching.
+
+- `external_mcp` bool
+
 ## `host.setup_changed`
 
 Signal: not replayed; a missed one is recovered by refetching.
@@ -212,6 +218,7 @@ Signal: not replayed; a missed one is recovered by refetching.
 - `tools` [object{Install}]
 - `agents` [object{Catalog}]
 - `github` object{CloneFolder}
+- `options` object{Options} (omitted when empty) (nullable)
 
 ## `hosts.changed`
 

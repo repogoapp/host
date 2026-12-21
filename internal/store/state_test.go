@@ -375,6 +375,7 @@ func TestStateTablesHaveOneWriter(t *testing.T) {
 		"chat_queues":         {"queue.go"},
 		"schedules":           {"schedules.go"},
 		"action_runs":         {"actionruns.go"},
+		"action_counts":       {"actionruns.go"},
 		"reminders":           {"reminders.go"},
 		"plugin_keys":         {"pluginkeys.go"},
 		"mcp_tokens":          {"mcptokens.go"},
@@ -382,6 +383,7 @@ func TestStateTablesHaveOneWriter(t *testing.T) {
 		"idempotency_keys":    {"idempotency.go"},
 		"turn_chats":          {"idempotency.go"},
 		"host_name":           {"hostname.go"},
+		"options":             {"options.go"},
 	}
 	shape, err := stateShape()
 	if err != nil {

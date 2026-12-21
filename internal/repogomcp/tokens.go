@@ -45,8 +45,8 @@ const (
 )
 
 var (
-	// ErrTokensOff is a release host, which serves no outside apps.
-	ErrTokensOff = errkind.New(errkind.Unavailable, "Connected Apps works only on a development host")
+	// ErrTokensOff is a host whose user hasn't switched Connected Apps on.
+	ErrTokensOff = errkind.New(errkind.Unavailable, "Connected Apps is off on this environment; turn it on in RepoGo, in Environment Settings")
 	// errInvalidGrant is a refresh token that is unknown, expired or copied.
 	errInvalidGrant = errkind.New(errkind.Denied, "the refresh token is unknown, expired or was already used")
 )
@@ -69,8 +69,9 @@ type TokenStore interface {
 // tokens' hashes are kept.
 type Tokens struct {
 	store TokenStore
-	// on is false on a release, where no app signs in or is accepted.
-	on     bool
+	// on reports whether outside apps may sign in and call: the user's
+	// external_mcp option (hostoptions).
+	on     func() bool
 	events emit.Sink
 	alerts AppAlerts
 	// hostID is this host's, for the phone's link to a sign-in.
@@ -95,8 +96,9 @@ type Tokens struct {
 
 type TokensConfig struct {
 	Store TokenStore
-	// On is false on a release, where no app signs in or is accepted.
-	On bool
+	// On reports whether outside apps may sign in and call, read on each
+	// request so switching it off refuses them at once; nil is never.
+	On func() bool
 	// Events tells the phones a sign-in finished (SignInCompleted), and
 	// Alerts pushes them who got in or out; nil sends no alert.
 	Events emit.Sink
@@ -110,6 +112,9 @@ type TokensConfig struct {
 }
 
 func NewTokens(cfg TokensConfig) *Tokens {
+	if cfg.On == nil {
+		cfg.On = func() bool { return false }
+	}
 	return &Tokens{
 		store: cfg.Store, on: cfg.On, events: cfg.Events, alerts: cfg.Alerts,
 		hostID: cfg.HostID, url: cfg.URL, servesPlugin: cfg.ServesPlugin,
@@ -136,8 +141,8 @@ func ScopedPlugin(scope string) string {
 	return plugin
 }
 
-// On reports whether this host serves outside apps: a development host.
-func (t *Tokens) On() bool { return t.on }
+// On reports whether this host serves outside apps: the user switched it on.
+func (t *Tokens) On() bool { return t.on() }
 
 // URL is the address an app adds as an MCP server.
 func (t *Tokens) URL() string { return t.url() }
@@ -145,7 +150,7 @@ func (t *Tokens) URL() string { return t.url() }
 // PluginURL is plugin's own MCP address; empty on a host that serves no
 // outside apps.
 func (t *Tokens) PluginURL(plugin string) string {
-	if !t.on || tunnelwire.ReservedPluginName(plugin) {
+	if !t.On() || tunnelwire.ReservedPluginName(plugin) {
 		return ""
 	}
 	return t.base() + tunnelwire.MCPPluginPath(plugin)
@@ -204,7 +209,7 @@ func permissionMode(mode agent.PermissionMode) (agent.PermissionMode, error) {
 }
 
 func (t *Tokens) List() ([]store.MCPToken, error) {
-	if !t.on {
+	if !t.On() {
 		return nil, ErrTokensOff
 	}
 	return t.store.MCPTokens()
@@ -267,7 +272,7 @@ func (t *Tokens) revokeLocked(id string) error {
 // Check finds the app an access token belongs to. The lookup is by hash, so
 // the stored value never meets the token and timing tells a guesser nothing.
 func (t *Tokens) Check(access string) (store.MCPToken, bool) {
-	if !t.on || !strings.HasPrefix(access, tokenPrefix) {
+	if !t.On() || !strings.HasPrefix(access, tokenPrefix) {
 		return store.MCPToken{}, false
 	}
 	tok, ok, err := t.store.MCPTokenByHash(hashToken(access))
@@ -293,7 +298,7 @@ func (t *Tokens) Check(access string) (store.MCPToken, bool) {
 // ago, and the app is signed out, both the copy's holder and the app itself.
 // Only errInvalidGrant means the token is bad.
 func (t *Tokens) Refresh(refresh string) (Pair, error) {
-	if !t.on {
+	if !t.On() {
 		return Pair{}, ErrTokensOff
 	}
 	if !strings.HasPrefix(refresh, refreshPrefix) {
@@ -351,7 +356,7 @@ func (t *Tokens) get(id string) (store.MCPToken, error) {
 }
 
 func (t *Tokens) setTools(id string, tools []string) error {
-	if !t.on {
+	if !t.On() {
 		return ErrTokensOff
 	}
 	return t.store.SetMCPTokenTools(id, tools)
@@ -361,7 +366,7 @@ func (t *Tokens) setTools(id string, tools []string) error {
 // Allow picked. An app let in to one plugin starts no chats, so it keeps the
 // strictest. The next call reads the new mode.
 func (t *Tokens) SetMode(id string, mode agent.PermissionMode) (store.MCPToken, error) {
-	if !t.on {
+	if !t.On() {
 		return store.MCPToken{}, ErrTokensOff
 	}
 	mode, err := permissionMode(mode)

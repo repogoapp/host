@@ -5,6 +5,7 @@
 package actions
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -131,6 +132,7 @@ type Store interface {
 	SettleActionRun(id, status string, endedAt int64, exitCode *int) (bool, error)
 	ActionRun(id string) (store.ActionRun, bool, error)
 	ActionRuns(path string) ([]store.ActionRun, error)
+	ActionCounts(path string) (map[string]int, error)
 	RunningActionRuns() ([]store.ActionRun, error)
 	PruneActionRuns(path, action string, keep int) ([]string, error)
 }
@@ -232,6 +234,36 @@ func (s *Service) List(project string) (Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.snapshotLocked(dir)
+}
+
+// Recent is one of a project's actions as a project's hints list it: what it
+// is, how many times it has run, and its newest run.
+type Recent struct {
+	Action Action `json:"action"`
+	Runs   int    `json:"runs"`
+	Last   Run    `json:"last"`
+}
+
+// Recent is the project's n most recently started actions, newest first.
+// One actions.json no longer declares is left out: it can't run again.
+func (s *Service) Recent(project string, n int) ([]Recent, error) {
+	dir, err := s.d.Paths.Contain(project)
+	if err != nil {
+		return nil, err
+	}
+	declaredActions, err := load(dir)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.d.Store.ActionRuns(dir)
+	if err != nil {
+		return nil, err
+	}
+	counts, err := s.d.Store.ActionCounts(dir)
+	if err != nil {
+		return nil, err
+	}
+	return recent(declaredActions, rows, counts, n), nil
 }
 
 // Run executes one blocking action and answers with its captured output.
@@ -605,6 +637,24 @@ func (s *Service) announceLocked(dir string) {
 }
 
 func (s *Service) logPath(id string) string { return filepath.Join(s.d.Logs, id+".log") }
+
+// recent keeps each declared action's newest run, newest first, up to n.
+func recent(declaredActions []declared, rows []store.ActionRun, counts map[string]int, n int) []Recent {
+	newest := map[string]store.ActionRun{}
+	for _, r := range rows {
+		if r.StartedAt >= newest[r.Action].StartedAt {
+			newest[r.Action] = r
+		}
+	}
+	out := []Recent{}
+	for _, a := range declaredActions {
+		if r, ok := newest[a.Name]; ok {
+			out = append(out, Recent{Action: a.Action, Runs: max(counts[a.Name], 1), Last: runOf(r)})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Recent) int { return cmp.Compare(b.Last.StartedAt, a.Last.StartedAt) })
+	return out[:min(n, len(out))]
+}
 
 // sameProcess is whether the run's process is still the one it started:
 // the pid alone may have been given to another since.

@@ -107,7 +107,7 @@ func vocabulary(root string) []check {
 
 // localOnly must be refused to every caller that did not prove it is on this
 // machine. Listed here so the refusal is asserted rather than assumed.
-var localOnly = []string{"pair.begin", "pair.status", "pair.reusable", "pair.reusable_revoke", "hosts.call"}
+var localOnly = []string{"pair.begin", "pair.status", "pair.self", "pair.reusable", "pair.reusable_revoke", "hosts.call"}
 
 // unchecked is the vocabulary this suite deliberately does not drive, each with
 // a reason. Anything else new fails TestEveryMethodIsAccountedFor, which is the
@@ -203,6 +203,7 @@ var unchecked = map[string]string{
 	"forward.pipe_send":    "same",
 	"forward.pipe_close":   "same",
 	"projects.detect_icon": "needs a real project directory; covered by the project core",
+	"projects.hints":       "shells out to simctl and lists every listening socket; covered in internal/actions and internal/project",
 
 	"chats.start": "spawns an agent; covered in internal/chat and the Manager",
 
@@ -277,10 +278,11 @@ var unchecked = map[string]string{
 	"mcp.set_token_tools": "same",
 	"mcp.set_token_mode":  "same",
 
-	"tunnels.open":    "paired devices only, so it differs by transport on purpose; driven by TestPairedOnlyMethods",
-	"hosts.authorize": "paired devices only, and needs a host discovery found; denial driven by TestPairedOnlyMethods, the rest in internal/remotehost",
-	"hosts.listing":   "paired devices only, and reads ~/.ssh/config; denial driven by TestPairedOnlyMethods, the rest in internal/remotehost",
-	"tunnels.close":   "same",
+	"tunnels.open":     "paired devices only, so it differs by transport on purpose; driven by TestPairedOnlyMethods",
+	"host.options_set": "paired devices only, so it differs by transport on purpose; driven by TestPairedOnlyMethods",
+	"hosts.authorize":  "paired devices only, and needs a host discovery found; denial driven by TestPairedOnlyMethods, the rest in internal/remotehost",
+	"hosts.listing":    "paired devices only, and reads ~/.ssh/config; denial driven by TestPairedOnlyMethods, the rest in internal/remotehost",
+	"tunnels.close":    "same",
 }
 
 // --- the host under test -----------------------------------------------------
@@ -487,6 +489,10 @@ func TestPairedOnlyMethods(t *testing.T) {
 				if _, err := c.call(t, "hosts.authorize", map[string]any{"id": "studio", "on": true}); !isCode(err, jsonrpc.CodeDenied) {
 					t.Errorf("hosts.authorize from the machine answered %v, want denied", err)
 				}
+				// Opening the environment to outside apps is a paired phone's tap too.
+				if _, err := c.call(t, "host.options_set", map[string]any{"key": "external_mcp", "value": true}); !isCode(err, jsonrpc.CodeDenied) {
+					t.Errorf("host.options_set from the machine answered %v, want denied", err)
+				}
 				// So is asking for the user's SSH connections to be read and listed.
 				if _, err := c.call(t, "hosts.listing", map[string]any{"on": true}); !isCode(err, jsonrpc.CodeDenied) {
 					t.Errorf("hosts.listing from the machine answered %v, want denied", err)
@@ -499,6 +505,7 @@ func TestPairedOnlyMethods(t *testing.T) {
 				key    string
 			}{
 				{"tunnels.open", open, "tunnel"},
+				{"host.options_set", map[string]any{"key": "external_mcp", "value": false}, "external_mcp"},
 				{"tunnels.close", map[string]any{"slug": open["slug"]}, "ok"},
 			} {
 				out, err := c.call(t, step.method, step.params)
