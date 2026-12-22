@@ -11,6 +11,13 @@ import (
 // ObserveHook commits chat metadata before the bridge acknowledges its drop.
 func (s *Syncer) ObserveHook(notice notify.Notice) error {
 	id := store.ChatID(notice.ChatID())
+	if notice.RepeatsAsk() {
+		// Claude's permission notification follows the hook that asked, and
+		// can't tell a question from an approval: it never renames one.
+		if chat, err := s.db.Info(id); err == nil && chat.Status == agent.ChatAwaitingUser {
+			return nil
+		}
+	}
 	// Codex's hooks name the model before its rollout does; Claude's do not,
 	// and the transcript brings it.
 	timing := store.TurnObservation{Model: notice.Model}

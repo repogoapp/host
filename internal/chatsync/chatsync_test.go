@@ -13,6 +13,7 @@ import (
 	"github.com/repogoapp/host/internal/agents/claude"
 
 	"github.com/repogoapp/host/internal/agent"
+	"github.com/repogoapp/host/internal/notify"
 	"github.com/repogoapp/host/internal/session"
 	"github.com/repogoapp/host/internal/store"
 )
@@ -125,6 +126,40 @@ func TestRefreshFillsTheRowBehindAStatus(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Refresh did not sweep the transcript behind the status")
+	}
+}
+
+// Claude's permission notification follows the hook that asked, and must not
+// turn a waiting question into an approval.
+func TestPermissionNotificationKeepsAQuestion(t *testing.T) {
+	sessions := session.NewStore(claude.NewSessions(filepath.Join(t.TempDir(), ".claude")))
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	syncer := New(sessions, db, slog.Default())
+
+	at := time.Now()
+	observe := func(event string, status agent.ChatStatus, tool string) agent.ChatStatus {
+		t.Helper()
+		at = at.Add(time.Second)
+		if err := syncer.ObserveHook(notify.Notice{Agent: agent.KindClaude, SessionID: "s1", Cwd: "/srv/demo", Event: event, Status: status, ToolName: tool, At: at}); err != nil {
+			t.Fatal(err)
+		}
+		chat, err := db.Info("claude:s1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return chat.Status
+	}
+	observe("PermissionRequest", agent.ChatAwaitingUser, "AskUserQuestion")
+	if got := observe("Notification", agent.ChatAwaitingApproval, ""); got != agent.ChatAwaitingUser {
+		t.Fatalf("a question became %s", got)
+	}
+	observe("PostToolUse", agent.ChatWorking, "AskUserQuestion")
+	if got := observe("Notification", agent.ChatAwaitingApproval, ""); got != agent.ChatAwaitingApproval {
+		t.Fatalf("a permission alone reads %s", got)
 	}
 }
 

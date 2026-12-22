@@ -69,6 +69,12 @@ func (n Notice) Ends() bool {
 	return n.Event == "Stop" || n.Event == "StopFailure" || n.Event == "Interrupt"
 }
 
+// RepeatsAsk reports a notification that the agent waits on a permission,
+// naming no tool: it says less than the PermissionRequest hook before it.
+func (n Notice) RepeatsAsk() bool {
+	return n.Event == "Notification" && n.Status == agent.ChatAwaitingApproval && n.ToolName == ""
+}
+
 // Failed reports a turn that ended in failure.
 func (n Notice) Failed() bool { return n.Event == "StopFailure" || n.Status == agent.ChatFailed }
 
