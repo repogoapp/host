@@ -34,7 +34,7 @@ type Service struct {
 
 // ErrDesktopApp is what the CLI's service commands answer inside the
 // desktop app, which starts, stops and removes its own login item.
-var ErrDesktopApp = errors.New("RepoGo runs this host as a login item: open RepoGo to start it, or switch it off in System Settings › General › Login Items")
+var ErrDesktopApp = errors.New("RepoGo runs this environment as a login item. Open RepoGo to start it, or switch it off in System Settings › General › Login Items")
 
 func New() (*Service, error) {
 	home, err := os.UserHomeDir()
@@ -263,7 +263,7 @@ func (s *Service) Stop(ctx context.Context) error {
 		if err := command(ctx, "launchctl", "bootout", s.target()); err != nil {
 			return err
 		}
-		return s.waitUnloaded(ctx)
+		return s.WaitUnloaded(ctx)
 	}
 	if !s.loaded(ctx) {
 		return nil
@@ -271,9 +271,9 @@ func (s *Service) Stop(ctx context.Context) error {
 	return command(ctx, "systemctl", "--user", "stop", label)
 }
 
-// waitUnloaded waits out bootout, which returns while the host is still exiting;
+// WaitUnloaded waits out bootout, which returns while the host is still exiting;
 // a bootstrap in that window finds the label loaded and is skipped.
-func (s *Service) waitUnloaded(ctx context.Context) error {
+func (s *Service) WaitUnloaded(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	for s.loaded(ctx) {

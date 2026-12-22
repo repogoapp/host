@@ -16,9 +16,9 @@ func fastWatch(t *testing.T) {
 	t.Helper()
 	// Restart records and ask markers go here, not in the real ~/.repogo.
 	t.Setenv(apphome.EnvVar, t.TempDir())
-	every, idle := watchEvery, waitForIdle
-	watchEvery, waitForIdle = 5*time.Millisecond, 5*time.Millisecond
-	t.Cleanup(func() { watchEvery, waitForIdle = every, idle })
+	every := watchEvery
+	watchEvery = 5 * time.Millisecond
+	t.Cleanup(func() { watchEvery = every })
 }
 
 func TestNewlyGrantedIsWhatAFreshProcessHasAndThisOneDoesnt(t *testing.T) {
@@ -30,12 +30,11 @@ func TestNewlyGrantedIsWhatAFreshProcessHasAndThisOneDoesnt(t *testing.T) {
 	}
 }
 
-func TestWatchRestartsOnceAGrantArrivesAndNothingRuns(t *testing.T) {
+func TestWatchRestartsOnceAGrantArrives(t *testing.T) {
 	fastWatch(t)
 	current = func([]string) Granted { return Granted{} }
 	t.Cleanup(func() { current = heldFirst })
-	var probes, busy atomic.Int32
-	busy.Store(3)
+	var probes atomic.Int32
 	restarted := make(chan struct{})
 	s := &Service{
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -46,8 +45,7 @@ func TestWatchRestartsOnceAGrantArrivesAndNothingRuns(t *testing.T) {
 			// Granted now, as only a fresh process sees.
 			return Granted{IDAppControl: true}, nil
 		},
-		Busy:    func() bool { return busy.Add(-1) >= 0 },
-		Restart: func() { close(restarted) },
+		Restart: func(_ context.Context, before func()) { before(); close(restarted) },
 	}
 	s.Enable()
 	defer s.Close()
@@ -60,9 +58,6 @@ func TestWatchRestartsOnceAGrantArrivesAndNothingRuns(t *testing.T) {
 	}
 	if probes.Load() < 3 {
 		t.Fatal("restarted before the grant")
-	}
-	if busy.Load() >= 0 {
-		t.Fatal("restarted while work was running")
 	}
 }
 
@@ -95,8 +90,7 @@ func TestASecondRestartForTheSamePermissionIsNotMade(t *testing.T) {
 	s := &Service{
 		Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Probe:   func(context.Context, []string) (Granted, error) { return Granted{IDAppControl: true}, nil },
-		Busy:    func() bool { return false },
-		Restart: func() { restarted <- struct{}{} },
+		Restart: func(context.Context, func()) { restarted <- struct{}{} },
 	}
 	s.Enable()
 	defer s.Close()

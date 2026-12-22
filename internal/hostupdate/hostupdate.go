@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"syscall"
@@ -18,6 +19,7 @@ import (
 	"github.com/repogoapp/host/internal/apphome"
 	"github.com/repogoapp/host/internal/errkind"
 	"github.com/repogoapp/host/internal/release"
+	"github.com/repogoapp/host/internal/service"
 )
 
 var (
@@ -66,6 +68,9 @@ type Deps struct {
 	Turns     Turns
 	Terminals func() int
 	Actions   func() int
+	// Live is other work a restart would cut off, with nothing to count: a
+	// voice assistant, a recording. Nil is none.
+	Live func() bool
 
 	// Restart shuts the host down and starts the new release in its place.
 	Restart func()
@@ -79,9 +84,15 @@ type Deps struct {
 type Updater struct {
 	d  Deps
 	mu sync.Mutex
+
+	// wait guards replaced and agreedUntil (waiting.go).
+	wait        sync.Mutex
+	replaced    string
+	agreedUntil time.Time
+	wake        chan struct{}
 }
 
-func New(d Deps) *Updater { return &Updater{d: d} }
+func New(d Deps) *Updater { return &Updater{d: d, wake: make(chan struct{}, 1)} }
 
 // restartDelay lets the reply reach the caller before the host goes away.
 const restartDelay = time.Second
@@ -100,6 +111,20 @@ func (u *Updater) Update(ctx context.Context, now bool) (Result, error) {
 		}
 	}()
 	out := Result{From: u.d.Version}
+	// The app has already put the next host in place: only the restart is left.
+	if to := u.replacedBy(); to != "" {
+		out.To = to
+		if busy := u.busy(); busy.any() && !now {
+			out.Busy = &busy
+			return out, nil
+		}
+		// Without now, a voice session or recording is still waited for:
+		// Busy has no count to ask about it with.
+		if now {
+			u.agree()
+		}
+		return out, nil
+	}
 	if u.d.Version == "dev" {
 		return out, ErrDevBuild
 	}
@@ -111,7 +136,7 @@ func (u *Updater) Update(ctx context.Context, now bool) (Result, error) {
 		return out, nil
 	}
 	out.To = latest.Version
-	busy := Busy{Chats: u.d.Turns.ActiveChats(), Terminals: u.d.Terminals(), Actions: u.d.Actions()}
+	busy := u.busy()
 	if busy.any() && !now {
 		out.Busy = &busy
 		return out, nil
@@ -125,7 +150,14 @@ func (u *Updater) Update(ctx context.Context, now bool) (Result, error) {
 				return out, err
 			}
 		}
-		return out, u.d.Handoff(ctx)
+		if err := u.d.Handoff(ctx); err != nil {
+			return out, err
+		}
+		if now {
+			// Running terminals too: the restart that follows asks nothing more.
+			u.agree()
+		}
+		return out, nil
 	}
 	staged, err := u.d.Stage(ctx, latest, u.d.Root)
 	if err != nil {
@@ -160,6 +192,14 @@ func (u *Updater) Update(ctx context.Context, now bool) (Result, error) {
 // update, and moves the new one into place. The running process keeps the
 // files it started from, whatever their name.
 func (u *Updater) swap(staged string, m marker) error {
+	// A switch must keep its verified rollback binary until the new job answers.
+	if runtime.GOOS == "darwin" {
+		lock, err := service.LockChanges(filepath.Dir(u.d.Marker))
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
+	}
 	root := u.d.Root
 	previous := root + ".previous"
 	if err := os.RemoveAll(previous); err != nil {

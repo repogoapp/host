@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/repogoapp/host/internal/hostupdate"
 	"github.com/repogoapp/host/internal/power"
 	"github.com/repogoapp/host/internal/release"
 )
@@ -22,13 +23,22 @@ type Status struct {
 	Name string `json:"name,omitempty"`
 	// DefaultName is the machine's own name, what Name falls back to, so a
 	// phone's name field shows it as its placeholder.
-	DefaultName    string `json:"default_name,omitempty"`
-	Version        string `json:"version"`
+	DefaultName string `json:"default_name,omitempty"`
+	Version     string `json:"version"`
+	HostVersion string `json:"host_version,omitempty"`
+	// Install is how this host came to run (release.Install): "app" inside
+	// the desktop app, "cli" a release on its own, "dev" a working tree. The
+	// desktop app restarts or takes over only a host it can tell is its own.
+	// Absent from an older host, which the app treats as not its own.
+	Install        string `json:"install,omitempty"`
 	Uptime         int64  `json:"uptime_seconds"`
 	RelayConnected bool   `json:"relay_connected"`
 	// UpdateFailed says why the last update was rolled back, for a phone
 	// waiting on a restart.
 	UpdateFailed string `json:"update_failed,omitempty"`
+	// UpdateWaiting is a host the desktop app has replaced on disk, still
+	// running until its work ends; host.update with now restarts it at once.
+	UpdateWaiting *hostupdate.Waiting `json:"update_waiting,omitempty"`
 	// Absent off macOS, and until the host has read the battery once.
 	Battery *power.Battery `json:"battery,omitempty"`
 	// Absent when the home volume can't be read.
@@ -83,6 +93,11 @@ const (
 	// device: chats.subscribe takes multi and chats.unsubscribe a chat_id. An
 	// older one ignores both, so its windows would take the chat from each other.
 	CapabilityMultiSubscribe = "multi_subscribe"
+	// CapabilityStreamAudioOnly is a host whose /stream takes audio_only: a
+	// call to the Mac, its sound out and the phone's mic in, with no picture,
+	// no Screen Sharing sign-in and no password. An older one ignores the
+	// flag and sends the screen.
+	CapabilityStreamAudioOnly = "stream_audio_only"
 	// CapabilityAgentTurnRows is a host that saves an agent_turn row where an
 	// agent began a turn no one prompted (a background task reporting back),
 	// so a device can seat that turn as its own reply before the row lands.
@@ -126,6 +141,8 @@ type Deps struct {
 	Relay func() bool
 	// UpdateFailed is why the last update was rolled back, reported until the host restarts.
 	UpdateFailed string
+	// UpdateWaiting is hostupdate.Updater.Waiting; nil reports none.
+	UpdateWaiting func() *hostupdate.Waiting
 	// Trash is whether deleted files and projects go to the Trash: files.TrashDir.
 	Trash bool
 	// Screens reports whether this machine can have live screens:
@@ -278,10 +295,15 @@ func (s *Service) Status() Status {
 		Name:           s.Name(),
 		DefaultName:    s.d.DefaultName,
 		Version:        release.Version,
+		HostVersion:    release.HostVersion(),
+		Install:        release.Install(),
 		Uptime:         int64(time.Since(s.started).Seconds()),
 		UpdateFailed:   s.d.UpdateFailed,
 		RelayConnected: s.d.Relay(),
 		Network:        s.network(local),
+	}
+	if s.d.UpdateWaiting != nil {
+		out.UpdateWaiting = s.d.UpdateWaiting()
 	}
 	if s.d.TLSKey != nil {
 		out.TLS = s.d.TLSKey()
@@ -297,7 +319,7 @@ func (s *Service) Status() Status {
 		out.Device = &device
 	}
 	out.Capabilities = []string{CapabilityDevices, CapabilityUsage, CapabilityUsageProjects, CapabilityUsageRepos,
-		CapabilityUsageTime, CapabilityUsageTimeLocal, CapabilityAgentTime, CapabilitySubscribeCursor, CapabilityMultiSubscribe, CapabilityAgentTurnRows, CapabilityPairInvite, CapabilityHosts, CapabilityAskWrites, CapabilityApprovals}
+		CapabilityUsageTime, CapabilityUsageTimeLocal, CapabilityAgentTime, CapabilitySubscribeCursor, CapabilityMultiSubscribe, CapabilityStreamAudioOnly, CapabilityAgentTurnRows, CapabilityPairInvite, CapabilityHosts, CapabilityAskWrites, CapabilityApprovals}
 	if s.d.Trash {
 		out.Capabilities = append(out.Capabilities, CapabilityTrash)
 	}

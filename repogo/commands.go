@@ -73,13 +73,20 @@ func table() []command {
 		{name: "install", args: "[--lan] [--tailscale=false]", summary: "Reinstall the background service and start it", gap: true, flags: withDirect(nil), run: setup("install")},
 		{name: "uninstall", args: "[--yes]", summary: "Remove the service and agent hooks; keeps ~/.repogo", flags: withYes, run: runUninstall},
 		{name: "serve", args: "[--port N] [--relay host:port] [--lan] [-v]", summary: "Run in the foreground (development); flags last this run only", flags: serveFlags, run: runServe},
-		{name: "version", summary: "Print the version", run: func(_ context.Context, _ *flag.FlagSet, args []string) error {
+		{name: "version", summary: "Print the version", flags: func(fs *flag.FlagSet) {
+			fs.Bool("host", false, "print the environment version inside the desktop app")
+		}, run: func(_ context.Context, fs *flag.FlagSet, args []string) error {
 			if err := noArgs("version", args); err != nil {
 				return err
 			}
-			fmt.Println(release.Version)
+			if flagBool(fs, "host") {
+				fmt.Println(release.HostVersion())
+			} else {
+				fmt.Println(release.Version)
+			}
 			return nil
 		}},
+		{name: "switch-environment", hidden: true, run: switchCommand},
 		{name: "help", args: "[command]", summary: "This list, or one command's flags", run: runHelp},
 		{name: "simcap", args: "<udid> [universal] [headless]", summary: "Stream a booted iOS simulator's screen (run by the host for a live view)",
 			hidden: true, run: simcapCommand},
@@ -199,11 +206,17 @@ func setup(name string) func(context.Context, *flag.FlagSet, []string) error {
 		if err := noArgs(name, args); err != nil {
 			return err
 		}
-		directChanged, err := saveDirectFlags(fs)
-		if err != nil {
-			return err
+		err := changeService(ctx, name == "install" || name == "" && os.Getenv("REPOGO_INSTALLER") == "1", func() error {
+			directChanged, err := saveDirectFlags(fs)
+			if err != nil {
+				return err
+			}
+			return installAndStart(ctx, name == "install", directChanged)
+		})
+		if errors.Is(err, service.ErrDesktopApp) && name == "" && len(setFlags(fs)) == 0 {
+			return printStatus(ctx)
 		}
-		if err := installAndStart(ctx, name == "install", directChanged); err != nil {
+		if err != nil {
 			return err
 		}
 		if name == "start" {
@@ -305,7 +318,7 @@ func runPair(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	}
 	// Not running yet: set it up first, as a bare repogo does.
 	if err := call(ctx, "host.status", nil, nil); err != nil {
-		if err := installAndStart(ctx, false, false); err != nil {
+		if err := changeService(ctx, false, func() error { return installAndStart(ctx, false, false) }); err != nil {
 			return err
 		}
 	}
@@ -320,7 +333,7 @@ func runStop(ctx context.Context, _ *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.Stop(ctx); err != nil {
+	if err := changeService(ctx, false, func() error { return s.Stop(ctx) }); err != nil {
 		return err
 	}
 	fmt.Println("Host stopped. Phones can't reach it until repogo start.")
@@ -335,7 +348,7 @@ func runRestart(ctx context.Context, _ *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.Restart(ctx); err != nil {
+	if err := changeService(ctx, false, func() error { return s.Restart(ctx) }); err != nil {
 		return err
 	}
 	if err := waitReady(ctx, ""); err != nil {
@@ -381,7 +394,7 @@ func runUninstall(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	}
 	// Inside RepoGo.app the app owns the login item: the hooks still go.
 	inApp := false
-	if err := s.Uninstall(ctx); errors.Is(err, service.ErrDesktopApp) {
+	if err := changeService(ctx, false, func() error { return s.Uninstall(ctx) }); errors.Is(err, service.ErrDesktopApp) {
 		inApp = true
 	} else if err != nil {
 		return err

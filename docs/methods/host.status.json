@@ -3,9 +3,20 @@
   "name": "name",
   "default_name": "default_name",
   "version": "version",
+  "host_version": "host_version",
+  "install": "install",
   "uptime_seconds": 1,
   "relay_connected": true,
   "update_failed": "update_failed",
+  "update_waiting": {
+    "to": "to",
+    "busy": {
+      "chats": 1,
+      "terminals": 1,
+      "actions": 1
+    },
+    "live": true
+  },
   "battery": {
     "present": true,
     "percent": 1,

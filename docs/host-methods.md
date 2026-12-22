@@ -1197,9 +1197,12 @@ Result:
 - `name` string (omitted when empty)
 - `default_name` string (omitted when empty)
 - `version` string
+- `host_version` string (omitted when empty)
+- `install` string (omitted when empty)
 - `uptime_seconds` int
 - `relay_connected` bool
 - `update_failed` string (omitted when empty)
+- `update_waiting` object{Waiting} (omitted when empty) (nullable)
 - `battery` object{Battery} (omitted when empty) (nullable)
 - `storage` object{Storage} (omitted when empty) (nullable)
 - `device` object{Device} (omitted when empty) (nullable)

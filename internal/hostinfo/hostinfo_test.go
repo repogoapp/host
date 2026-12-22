@@ -143,3 +143,13 @@ func TestScreensCapabilityFollowsWhatTheMachineCanShow(t *testing.T) {
 		t.Fatalf("capabilities %v without screens", caps)
 	}
 }
+
+func TestStatusSeparatesAppAndEnvironmentVersions(t *testing.T) {
+	version, bundled := release.Version, release.BundledVersion
+	t.Cleanup(func() { release.Version, release.BundledVersion = version, bundled })
+	release.Version, release.BundledVersion = "1.2.3", "0.1.59"
+	status := newService(reading{}).Status()
+	if status.Version != "1.2.3" || status.HostVersion != "0.1.59" {
+		t.Fatalf("version %q, host version %q", status.Version, status.HostVersion)
+	}
+}

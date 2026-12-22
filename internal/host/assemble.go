@@ -420,6 +420,8 @@ func (h *Host) openDevices() error {
 		Power:       h.keeper, Relay: h.relayLinked, UpdateFailed: h.cfg.UpdateFailed,
 		Trash: files.TrashDir(runtime.GOOS, h.cfg.Home) != "", TLSKey: h.tlsKey,
 		Screens: screens.Supported,
+		// Assembled after this; read only once requests arrive.
+		UpdateWaiting: func() *hostupdate.Waiting { return h.Services.Updates.Waiting() },
 	})
 	h.pairer, err = device.OpenPairer(h.devices, h.state("pair-reusable.json"), h.info.Name)
 	if err != nil {
@@ -486,10 +488,11 @@ func (h *Host) openDevices() error {
 	s.Pipes = forward.NewPipes(h.emitter, h.log)
 	s.Screens = screens.NewManager(h.emitter, h.log)
 	// A permission granted after the host started reaches it only through a
-	// restart: under launchd the host makes it once idle (Busy is set below).
+	// restart: under launchd the host makes it once idle.
 	s.Permissions = &permissions.Service{Probe: permissions.ExecProbe, AskProbe: permissions.ExecAsk, Log: h.log}
 	if service.Supervised() {
-		s.Permissions.Restart = h.cfg.Update.Restart
+		// Updates is assembled after this; a grant comes only once the host runs.
+		s.Permissions.Restart = func(ctx context.Context, before func()) { h.Services.Updates.RestartWhenIdle(ctx, before) }
 	}
 	s.Permissions.Enable()
 	h.onClose(s.Permissions.Close)
@@ -686,13 +689,8 @@ func (h *Host) openProjects() error {
 	}
 
 	update := h.cfg.Update
-	update.Turns, update.Terminals, update.Actions = h.mgr, terminals.Open, acts.Running
-	h.Services.Permissions.Busy = func() bool {
-		s := &h.Services
-		return h.mgr.ActiveChats()+terminals.Open()+acts.Running() > 0 || s.Assistants.Live() || s.Screens.Recording()
-	}
-	// Held off as an update holds them, so none starts between the idle check and the restart.
-	h.Services.Permissions.Guard = func() error { return h.mgr.GuardUpdate(true, false) }
+	update.Turns, update.Terminals, update.Actions = h.mgr, terminals.Running, acts.Running
+	update.Live = func() bool { return h.Services.Assistants.Live() || h.Services.Screens.Recording() }
 
 	schedules, err := schedule.New(schedule.Deps{
 		Self: h.devices.Identity().ID, Store: h.db, Chats: chats, Files: projectFiles, Agents: h.agents.Kinds(),

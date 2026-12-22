@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/repogoapp/host/internal/hostupdate"
@@ -13,8 +14,8 @@ import (
 
 // A host inside the desktop app updates with the app (release.AppFeed): it
 // carries the app's version and reads the app's feed, an update is
-// handed to the app as a repogo://update link, and the host restarts once the
-// app has replaced the binary it runs from.
+// handed to the app as a repogo://update link, and once the app has replaced
+// the binary it runs from, the host restarts when idle (hostupdate.Replaced).
 
 // updateDeps is the host's own updater, or for a host inside the app, one that
 // asks the app.
@@ -35,13 +36,13 @@ func updateDeps(self restarter) hostupdate.Deps {
 	return d
 }
 
-// appReplacedEvery is how often the host looks at its binary for the app's update.
-const appReplacedEvery = 10 * time.Second
+// appReplacedEvery is how often the host looks at its binary for the app's
+// update: one stat, so often enough that an idle host restarts at once.
+const appReplacedEvery = time.Second
 
-// watchAppReplaced restarts the host when the app's updater replaces the
-// binary it runs from, whoever started that update, so the new host serves
-// without waiting for a login or the app's next launch.
-func watchAppReplaced(ctx context.Context, log *slog.Logger, restart func()) {
+// watchAppReplaced calls replaced with the new version once the app's updater
+// replaces the binary the host runs from, whoever started that update.
+func watchAppReplaced(ctx context.Context, log *slog.Logger, replaced func(ctx context.Context, to string)) {
 	exe, err := os.Executable()
 	if err != nil {
 		return
@@ -63,8 +64,16 @@ func watchAppReplaced(ctx context.Context, log *slog.Logger, restart func()) {
 		if err != nil || os.SameFile(started, now) && now.ModTime().Equal(started.ModTime()) {
 			continue
 		}
-		log.Info("update: the app replaced this host; restarting into it")
-		restart()
+		// Asked of the new binary itself, which also shows that it runs.
+		out, err := exec.CommandContext(ctx, exe, "version").Output()
+		if err != nil {
+			log.Warn("update: the app replaced this host, but the new one doesn't run yet", "err", err)
+			ticker.Reset(10 * appReplacedEvery)
+			continue
+		}
+		to := strings.TrimSpace(string(out))
+		log.Info("update: the app replaced this host; restarting into it once idle", "to", to)
+		replaced(ctx, to)
 		return
 	}
 }

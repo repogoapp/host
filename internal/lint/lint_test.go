@@ -26,7 +26,7 @@ var sleeps = map[string]string{
 var backgrounds = map[string]string{
 	"internal/forward/pipe.go:Pipes.open":                      "the dial is bounded by dialTimeout, and the pipe it opens outlives the request that asked for it",
 	"internal/assistants/owner.go:Service.DeviceShows":         "a device opening the screen belongs to no request; the ask it starts doesn't wait on it",
-	"internal/permissions/service.go:Service.watch":            "watching for a grant outlives the ask that started it; its timeout and Close end it",
+	"internal/permissions/service.go:Service.Enable":           "watching for a grant outlives the ask that started it; its timeout and Close end it",
 	"internal/screens/input.go:controller.startHeadless":       "an agent's input view outlives the action that started it; idle or a shutdown ends it",
 	"internal/power/power.go:Keeper.Release":                   "runs at shutdown, after the host's context has ended",
 	"internal/agent/manager.go:Manager.newTurn":                "a turn outlives the call that queued it; Stop cancels it",

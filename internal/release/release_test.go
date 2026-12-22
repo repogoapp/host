@@ -254,3 +254,41 @@ func TestLatestAppReadsTheFeed(t *testing.T) {
 		t.Fatalf("LatestApp = %+v, %v; want 0.3.0", m, err)
 	}
 }
+
+func TestInstallTellsWhereTheHostRuns(t *testing.T) {
+	// A test binary is in no app bundle; with a release repository it's a CLI release.
+	saved := Repository
+	defer func() { Repository = saved }()
+	Repository = ""
+	if got := Install(); got != "dev" {
+		t.Fatalf("Install with no repository = %q, want dev", got)
+	}
+	Repository = "repogoapp/host"
+	if got := Install(); got != "cli" {
+		t.Fatalf("Install of a release = %q, want cli", got)
+	}
+}
+
+func TestEnvironmentVersion(t *testing.T) {
+	old := BundledVersion
+	defer func() { BundledVersion = old }()
+	BundledVersion = ""
+	if HostVersion() != Version {
+		t.Fatal("CLI version")
+	}
+	BundledVersion = "0.1.59"
+	if HostVersion() != BundledVersion {
+		t.Fatal("app version")
+	}
+	for _, c := range []struct {
+		to, from string
+		ok       bool
+	}{
+		{"0.1.59", "0.1.59", true}, {"0.1.59", "0.1.60", false}, {"0.10.0", "0.9.0", true},
+		{"dev", "dev", false}, {"0.1.0", "", false}, {"0.1.2", "dev", false}, {"0.1.2", "0.1.2-beta", false},
+	} {
+		if Compatible(c.to, c.from) != c.ok {
+			t.Errorf("%s to %s", c.from, c.to)
+		}
+	}
+}

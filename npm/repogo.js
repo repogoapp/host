@@ -94,7 +94,7 @@ try {
     if (macOS) await installApp(bytes, home, binary);
     else await installBinary(bytes, binary);
   }
-  const child = spawn(binary, process.argv.slice(2), { stdio: 'inherit' });
+  const child = spawn(binary, process.argv.slice(2), { stdio: 'inherit', env: { ...process.env, REPOGO_INSTALLER: '1' } });
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal));
   child.on('error', error => { console.error(`repogo: ${error.message}`); process.exitCode = 1; });
   child.on('exit', (code, signal) => { process.exitCode = code ?? (signal === 'SIGINT' ? 130 : 1); });

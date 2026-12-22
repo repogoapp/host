@@ -25,6 +25,23 @@ import (
 var Version = "dev"
 var Repository = ""
 
+// BundledVersion keeps the environment release separate from the app's update feed.
+var BundledVersion string
+
+func HostVersion() string {
+	if BundledVersion != "" {
+		return BundledVersion
+	}
+	return Version
+}
+
+// Compatible allows only known, stable releases in either direction of a switch.
+func Compatible(to, from string) bool {
+	a, ok := parseVersion(to)
+	b, valid := parseVersion(from)
+	return ok && valid && slices.Compare(a, b) >= 0
+}
+
 // IsDev reports a host built from a working tree: releases set Version at link time.
 func IsDev() bool { return Version == "dev" }
 
@@ -34,6 +51,20 @@ func IsDev() bool { return Version == "dev" }
 // it reads the app's releases and hands an update to the app rather than
 // replacing itself.
 var AppFeed = ""
+
+// Install is how this host came to run: "app", the copy inside the desktop
+// app (RepoGo.app/Contents/Resources/bin, with or without a feed); "cli", a
+// release installed on its own (it has a release repository); or "dev",
+// built from a working tree, as the desktop's development runs start it.
+func Install() string {
+	if exe, err := os.Executable(); err == nil && DesktopApp(exe) != "" {
+		return "app"
+	}
+	if Repository != "" {
+		return "cli"
+	}
+	return "dev"
+}
 
 // InApp is the app bundle this host ships inside and updates with, or "" for
 // a host that updates itself.
@@ -361,6 +392,9 @@ func parseVersion(v string) ([]int, bool) {
 	}
 	out := make([]int, 3)
 	for i, p := range parts {
+		if p == "" || strings.Trim(p, "0123456789") != "" {
+			return nil, false
+		}
 		n, err := strconv.Atoi(p)
 		if err != nil {
 			return nil, false

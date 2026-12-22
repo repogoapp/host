@@ -63,30 +63,27 @@ type Service struct {
 	// and later control is granted app by app, so a grant for one more app
 	// changes nothing "any" would see. Nil is none.
 	Targets func() []string
-	// Busy is whether a restart would cut off running work; Guard then stops
-	// new chat turns starting until the restart, failing if one just did.
-	Busy  func() bool
-	Guard func() error
-	// Restart shuts the host down and starts it again, nil when it can't.
-	Restart func()
+	// Restart shuts the host down and starts it again once nothing is running,
+	// calling before just ahead of it (hostupdate.RestartWhenIdle); nil when it can't.
+	Restart func(ctx context.Context, before func())
 	Log     *slog.Logger
 
 	mu       sync.Mutex
 	watching bool
-	stop     chan struct{}
+	// ctx is the service's own, from Enable to Close; nil outside them.
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
-// How long Watch waits for a grant after an ask, how often it looks, and how
-// often it looks again for running work to end. Vars for tests.
+// How long Watch waits for a grant after an ask, and how often it looks. Vars for tests.
 var (
-	watchFor    = 15 * time.Minute
-	watchEvery  = 3 * time.Second
-	waitForIdle = 5 * time.Second
+	watchFor   = 15 * time.Minute
+	watchEvery = 3 * time.Second
 )
 
 // Enable starts the service: the steps say the host restarts by itself.
 func (s *Service) Enable() {
-	s.stop = make(chan struct{})
+	s.ctx, s.cancel = context.WithCancel(context.Background())
 	restartsItself.Store(s.Restart != nil)
 }
 
@@ -94,9 +91,9 @@ func (s *Service) Enable() {
 func (s *Service) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.stop != nil {
-		close(s.stop)
-		s.stop = nil
+	if s.ctx != nil {
+		s.cancel()
+		s.ctx = nil
 	}
 }
 
@@ -184,27 +181,25 @@ func (s *Service) targets() []string {
 func (s *Service) Watch() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.watching || s.stop == nil || s.Restart == nil {
+	if s.watching || s.ctx == nil || s.Restart == nil {
 		return
 	}
 	s.watching = true
-	go s.watch(s.stop)
+	go s.watch(s.ctx)
 }
 
-func (s *Service) watch(stop chan struct{}) {
+func (s *Service) watch(life context.Context) {
 	defer func() {
 		s.mu.Lock()
 		s.watching = false
 		s.mu.Unlock()
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), watchFor)
+	ctx, cancel := context.WithTimeout(life, watchFor)
 	defer cancel()
 	tick := time.NewTicker(watchEvery)
 	defer tick.Stop()
 	for {
 		select {
-		case <-stop:
-			return
 		case <-ctx.Done():
 			return
 		case <-tick.C:
@@ -222,7 +217,7 @@ func (s *Service) watch(stop chan struct{}) {
 				return
 			}
 			s.Log.Info("permissions: granted since the host started; restarting to use it once idle", "permission", id)
-			s.restartWhenIdle(stop, id)
+			s.Restart(life, func() { noteRestart(id) })
 			return
 		}
 	}
@@ -236,20 +231,6 @@ func newlyGranted(now, fresh Granted) (ID, bool) {
 		}
 	}
 	return "", false
-}
-
-// restartWhenIdle restarts once nothing is running, with new chat turns
-// held off until it does.
-func (s *Service) restartWhenIdle(stop chan struct{}, id ID) {
-	for s.Busy() || (s.Guard != nil && s.Guard() != nil) {
-		select {
-		case <-stop:
-			return
-		case <-time.After(waitForIdle):
-		}
-	}
-	noteRestart(id)
-	s.Restart()
 }
 
 // restartLoopWindow is how long a restart for a permission is remembered.
