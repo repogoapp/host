@@ -46,6 +46,12 @@ type StreamRequest struct {
 	Codecs   []Codec `json:"codecs" wire:"array"`
 	Screen   string  `json:"screen"`
 	Password string  `json:"password,omitempty"`
+	// AudioOnly is a call to the Mac: its sound out and the phone's mic in,
+	// with no picture. No Screen Sharing sign-in, so no password, and nothing
+	// captured or encoded but the sound. Only for the Mac's display, and only
+	// sent to a host listing hostinfo.CapabilityStreamAudioOnly: an older one
+	// ignores it and sends the screen.
+	AudioOnly bool `json:"audio_only,omitempty"`
 }
 
 // StreamMessage is a text message the host sends on /stream.
@@ -307,6 +313,11 @@ func negotiate(req StreamRequest) (StreamReady, error) {
 		return StreamReady{}, newError(errkind.Invalid, ErrorUnsupportedVersion,
 			fmt.Sprintf("This environment speaks screen stream version %d. Update RepoGo.", StreamVersion))
 	}
+	// A call has no video, so no codec to agree on; H.264 keeps the ready
+	// message's shape, which every app decodes.
+	if req.AudioOnly {
+		return StreamReady{Version: version, Codec: CodecH264}, nil
+	}
 	for _, c := range req.Codecs {
 		if c == CodecH264 {
 			return StreamReady{Version: version, Codec: CodecH264}, nil
@@ -334,6 +345,9 @@ func (m *Manager) Stream(ctx context.Context, req StreamRequest, phone Phone, se
 	if err != nil {
 		return err
 	}
+	if req.AudioOnly && c.d.Kind != KindDisplay {
+		return newError(errkind.Invalid, "", "Only a Mac takes a call; open its screen instead.")
+	}
 	sayReady := func() error { return reply(StreamMessage{Type: "ready", Ready: &ready}) }
 	queue := newInputQueue()
 	queue.phone = phone.ID
@@ -353,7 +367,10 @@ func (m *Manager) Stream(ctx context.Context, req StreamRequest, phone Phone, se
 	if c.d.Kind == KindDisplay {
 		edges = &edgeWatch{ctx: ctx, reply: reply, read: macScrollEdge()}
 	}
+	// Closed once the phone's input ends, which a call waits on as well as ctx.
+	inputDone := make(chan struct{})
 	go func() {
+		defer close(inputDone)
 		defer queue.close()
 		for in := range input {
 			switch {
@@ -389,11 +406,20 @@ func (m *Manager) Stream(ctx context.Context, req StreamRequest, phone Phone, se
 			}
 		}
 	}()
-	switch c.d.Kind {
-	case KindDisplay:
+	switch {
+	case req.AudioOnly:
+		// A call: ready at once, then only the sound and the mic the phone
+		// switches on, until it hangs up.
+		if err = sayReady(); err == nil {
+			select {
+			case <-ctx.Done():
+			case <-inputDone:
+			}
+		}
+	case c.d.Kind == KindDisplay:
 		// A display says ready itself, once Screen Sharing took the password.
 		err = streamDisplay(ctx, c, req.Password, sayReady, framed, queue)
-	case KindSimulator:
+	case c.d.Kind == KindSimulator:
 		if err = sayReady(); err == nil {
 			err = streamIOS(ctx, c, framed, queue)
 		}

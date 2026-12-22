@@ -2,8 +2,11 @@ package screens
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
+	"log/slog"
 	"testing"
+	"time"
 )
 
 // nalus reads a length-prefixed frame back into its NAL units.
@@ -90,5 +93,61 @@ func TestFlushHoldsParameterSetsForTheNextPicture(t *testing.T) {
 	got := a.flush()
 	if len(got) != 1 || len(nalus(t, got[0])) != 3 {
 		t.Fatalf("keyframe = %v, want sps, pps and the slice", got)
+	}
+}
+
+// A call to the Mac says ready at once, sends no picture, and ends when the
+// phone's input does: no Screen Sharing sign-in, so no password.
+func TestAudioOnlyCallSkipsTheScreen(t *testing.T) {
+	m := NewManager(&fakeEvents{}, slog.New(slog.DiscardHandler))
+	c := macDisplay(m)
+	c.views = []*liveView{{}}
+	input := make(chan StreamInput)
+	replies := make(chan StreamMessage, 4)
+	done := make(chan error, 1)
+	go func() {
+		done <- m.Stream(context.Background(), StreamRequest{Versions: []int{1}, Screen: DisplayID, AudioOnly: true}, Phone{},
+			func([]byte) error { t.Error("a call sent a frame with no sound switched on"); return nil },
+			func(msg any) error { replies <- msg.(StreamMessage); return nil }, input)
+	}()
+	select {
+	case msg := <-replies:
+		if msg.Type != "ready" || msg.Ready == nil || msg.Ready.Version != 1 {
+			t.Fatalf("first message %+v, want ready", msg)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no ready")
+	}
+	close(input)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("a hung-up call ended with %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the call didn't end with the phone's input")
+	}
+}
+
+// Only the Mac takes a call.
+func TestAudioOnlyCallIsMacOnly(t *testing.T) {
+	m := NewManager(&fakeEvents{}, slog.New(slog.DiscardHandler))
+	c := newController(Screen{ID: "sim", Kind: KindSimulator, Platform: PlatformIOS}, m)
+	m.controllers["sim"] = c
+	c.views = []*liveView{{}}
+	input := make(chan StreamInput)
+	close(input)
+	err := m.Stream(context.Background(), StreamRequest{Versions: []int{1}, Screen: "sim", AudioOnly: true}, Phone{},
+		func([]byte) error { return nil }, func(any) error { return nil }, input)
+	if err == nil {
+		t.Fatal("a simulator took a call")
+	}
+}
+
+// A call needs no video codec.
+func TestNegotiateACallWithoutCodecs(t *testing.T) {
+	ready, err := negotiate(StreamRequest{Versions: []int{1}, AudioOnly: true})
+	if err != nil || ready.Version != 1 {
+		t.Fatalf("ready %+v err %v", ready, err)
 	}
 }
