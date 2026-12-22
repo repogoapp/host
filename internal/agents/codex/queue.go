@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/repogoapp/host/internal/agent"
+	"github.com/repogoapp/host/internal/syscmd"
 )
 
 const queueTimeout = 20 * time.Second
@@ -25,7 +26,7 @@ func (r *runner) queue(ctx context.Context, req agent.TurnRequest) (agent.Result
 	cmd := exec.CommandContext(ctx, r.executable(), "queue", "--thread", req.SessionID, "--message", req.Prompt)
 	cmd.Dir, cmd.Env = os.TempDir(), append(r.environment(), "CODEX_HOME="+r.home)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		r.deps.Log.Warn("Codex queue failed", "chat", req.ChatID, "error", err, "output", lastLine(string(out)))
+		r.deps.Log.Warn("Codex queue failed", "chat", req.ChatID, "error", err, "output", syscmd.LastLine(string(out)))
 		return agent.Result{}, errOpenElsewhere
 	}
 	return agent.Result{SessionID: req.SessionID, StopReason: "queued"}, nil

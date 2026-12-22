@@ -1,14 +1,13 @@
 package tunnelgateway
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/repogoapp/host/internal/randhex"
 	"github.com/repogoapp/host/tunnelwire"
 )
 
@@ -165,7 +164,5 @@ func isWebSocketUpgrade(r *http.Request) bool {
 }
 
 func newSessionID() string {
-	b := make([]byte, 16)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
+	return randhex.New(16)
 }

@@ -1,11 +1,10 @@
 package main
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 
 	"github.com/repogoapp/host/internal/apphome"
+	"github.com/repogoapp/host/internal/randhex"
 )
 
 // localConf is written 0600; reading it is the entire local authentication story.
@@ -40,7 +39,7 @@ func loadOrCreateConf(path string) (*localConf, error) {
 	}
 	// A corrupt file is regenerated: clients re-read it, refusing to start is worse.
 
-	c = localConf{Token: randomHex(32), ServerID: randomHex(8)}
+	c = localConf{Token: randhex.New(32), ServerID: randhex.New(8)}
 	if err := writeConf(path, &c); err != nil {
 		return nil, err
 	}
@@ -74,10 +73,4 @@ func saveDirect(lan, tailscale *bool) (bool, error) {
 
 func writeConf(path string, c *localConf) error {
 	return apphome.WriteJSON(path, c, 0o600)
-}
-
-func randomHex(n int) string {
-	b := make([]byte, n)
-	rand.Read(b)
-	return hex.EncodeToString(b)
 }

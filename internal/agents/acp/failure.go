@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/repogoapp/host/internal/stdiorpc"
+	"github.com/repogoapp/host/internal/syscmd"
 )
 
 // failureLimit caps the agent's own words in a failure the user reads.
@@ -45,7 +46,7 @@ func detail(err error, c *stdiorpc.Client) string {
 		text = f.err.Error()
 	}
 	if c != nil {
-		if l := lastLine(c.Stderr()); l != "" {
+		if l := syscmd.LastLine(c.Stderr()); l != "" {
 			text += " (" + l + ")"
 		}
 	}

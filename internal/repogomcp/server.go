@@ -6,8 +6,6 @@ package repogomcp
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -21,6 +19,7 @@ import (
 	"github.com/repogoapp/host/internal/jsonrpc"
 	"github.com/repogoapp/host/internal/mcp"
 	"github.com/repogoapp/host/internal/plugins"
+	"github.com/repogoapp/host/internal/randhex"
 	"github.com/repogoapp/host/internal/remotehost"
 	"github.com/repogoapp/host/internal/rpc"
 	"github.com/repogoapp/host/tunnelwire"
@@ -94,9 +93,7 @@ func (s *Server) On(cwd string) bool { return s.cfg.On(cwd) }
 // machine: the agent process gets it as a header, and it dies with the session.
 func (s *Server) Attach(session agent.ToolSession, req agent.TurnRequest, token string) (agent.MCPServer, func()) {
 	if token == "" {
-		b := make([]byte, 32)
-		_, _ = rand.Read(b)
-		token = hex.EncodeToString(b)
+		token = randhex.New(32)
 	}
 	s.mu.Lock()
 	s.sessions[token] = attached{session: session, cwd: req.Cwd, child: req.Parent != ""}

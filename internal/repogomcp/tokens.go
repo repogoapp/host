@@ -14,6 +14,7 @@ import (
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/emit"
 	"github.com/repogoapp/host/internal/errkind"
+	"github.com/repogoapp/host/internal/randhex"
 	"github.com/repogoapp/host/internal/store"
 	"github.com/repogoapp/host/tunnelwire"
 )
@@ -228,7 +229,7 @@ func (t *Tokens) create(name string, mode agent.PermissionMode, scope string, to
 	pair, secrets := t.newPair()
 	out := createdToken{
 		Token: store.MCPToken{
-			ID: randomHex(8), Name: name, PermissionMode: string(mode), Scope: scope, Tools: tools,
+			ID: randhex.New(8), Name: name, PermissionMode: string(mode), Scope: scope, Tools: tools,
 			CreatedAt: t.now().UnixMilli(), ExpiresAt: secrets.AccessExpiresAt,
 		},
 		Pair: pair,

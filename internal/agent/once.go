@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/repogoapp/host/internal/errkind"
+	"github.com/repogoapp/host/internal/syscmd"
 )
 
 // OnceAnswerer is an Adapter that answers one prompt in a throwaway run: no session
@@ -43,14 +44,9 @@ func RunOnce(ctx context.Context, name string, env []string, prompt string, args
 	out, err := cmd.Output()
 	if err != nil {
 		if _, isExit := err.(*exec.ExitError); isExit {
-			return "", fmt.Errorf("%s: %w: %s", name, err, lastLine(stderr.String()))
+			return "", fmt.Errorf("%s: %w: %s", name, err, syscmd.LastLine(stderr.String()))
 		}
 		return "", fmt.Errorf("%s: %w", name, err)
 	}
 	return strings.TrimSpace(string(out)), nil
-}
-
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	return lines[len(lines)-1]
 }

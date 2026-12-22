@@ -14,6 +14,7 @@ import (
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/codexappserver"
+	"github.com/repogoapp/host/internal/syscmd"
 )
 
 // A resumed thread replays its rollout before answering, so opening one may
@@ -165,7 +166,7 @@ func (r *runner) acquireSession(ctx context.Context, req agent.TurnRequest) (*li
 			r.pool.Retire(s.key, s)
 			return
 		}
-		r.deps.Log.Info("Codex process exited", "chat", s.key, "code", exit.Code, "signal", exit.Signal, "expected", s.isClosed(), "error", exit.Err, "stderr", lastLine(exit.Stderr))
+		r.deps.Log.Info("Codex process exited", "chat", s.key, "code", exit.Code, "signal", exit.Signal, "expected", s.isClosed(), "error", exit.Err, "stderr", syscmd.LastLine(exit.Stderr))
 		r.pool.Retire(s.key, s)
 	}()
 	return s, nil
@@ -304,13 +305,8 @@ func mcpConfig(servers []agent.MCPServer) map[string]any {
 }
 
 func withStderr(err error, c *codexappserver.Client) error {
-	if line := lastLine(c.Stderr()); line != "" {
+	if line := syscmd.LastLine(c.Stderr()); line != "" {
 		return fmt.Errorf("%w (%s)", err, line)
 	}
 	return err
-}
-
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	return lines[len(lines)-1]
 }

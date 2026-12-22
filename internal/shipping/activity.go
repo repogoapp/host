@@ -2,13 +2,13 @@ package shipping
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"time"
+
+	"github.com/repogoapp/host/internal/randhex"
 )
 
 // activitySchema is time spent on projects, one table for every kind since
@@ -216,18 +216,11 @@ func (l *Ledger) AgentStatus(ctx context.Context, s AgentStatus) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO activity
 			(id, kind, cwd, actor, label, chat_id, turn_id, started_at, updated_at)
 			VALUES (?, 'agent', ?, ?, ?, ?, ?, ?, ?)`,
-			newSpanID(), filepath.Clean(s.Cwd), s.Agent, s.Agent, s.ChatID, s.TurnID, at, at); err != nil {
+			randhex.New(16), filepath.Clean(s.Cwd), s.Agent, s.Agent, s.ChatID, s.TurnID, at, at); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
-}
-
-// newSpanID is a random ID for a span the host opens.
-func newSpanID() string {
-	b := make([]byte, 16)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }
 
 // CloseOpenAgents ends every agent span a stopped host left open, at its chat's

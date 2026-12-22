@@ -7,8 +7,6 @@ package actions
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +29,7 @@ import (
 	"github.com/repogoapp/host/internal/files"
 	"github.com/repogoapp/host/internal/procscan"
 	"github.com/repogoapp/host/internal/proctree"
+	"github.com/repogoapp/host/internal/randhex"
 	"github.com/repogoapp/host/internal/redact"
 	"github.com/repogoapp/host/internal/store"
 	"github.com/repogoapp/host/internal/terminal"
@@ -412,7 +411,7 @@ func (s *Service) begin(caller device.ID, dir string, action declared, mode stri
 		}
 	}
 	run := store.ActionRun{
-		ID: newRunID(), Path: dir, Action: action.Name, Cmd: action.Cmd, Mode: mode,
+		ID: randhex.New(8), Path: dir, Action: action.Name, Cmd: action.Cmd, Mode: mode,
 		DeviceID: string(caller), Status: store.RunRunning, StartedAt: time.Now().UnixMilli(),
 	}
 	stop, err := spawn(&run)
@@ -797,12 +796,6 @@ func prepare(cmd *exec.Cmd, cwd string, env map[string]string) {
 	cmd.Dir = cwd
 	cmd.Env = terminal.Environ(env)
 	proctree.Own(cmd)
-}
-
-func newRunID() string {
-	b := make([]byte, 8)
-	rand.Read(b)
-	return hex.EncodeToString(b)
 }
 
 // cappedBuffer keeps the first limit bytes and drops the rest, because the

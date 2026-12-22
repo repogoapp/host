@@ -12,7 +12,6 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"crypto/tls"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +27,7 @@ import (
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/jsonrpc"
 	"github.com/repogoapp/host/internal/pushgate"
+	"github.com/repogoapp/host/internal/randhex"
 )
 
 // Relay routes a phone's TLS stream to the host its server name names:
@@ -666,9 +666,7 @@ func readProxyLine(r *bufio.Reader) (string, error) {
 }
 
 func newToken() string {
-	b := make([]byte, 16)
-	rand.Read(b)
-	return hex.EncodeToString(b)
+	return randhex.New(16)
 }
 
 // addressKey is what MaxPerIP counts: the address, or an IPv6 address's /64,

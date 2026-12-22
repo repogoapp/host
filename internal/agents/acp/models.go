@@ -2,10 +2,6 @@ package acp
 
 import (
 	"encoding/json"
-	"errors"
-	"os"
-	"path/filepath"
-	"sync"
 
 	"github.com/repogoapp/host/internal/modelname"
 )
@@ -13,9 +9,9 @@ import (
 // agentModels is the model option an agent reported for its sessions: the
 // option's id, to set it, its value, and the choices.
 type agentModels struct {
-	ConfigID string  `json:"config_id"`
-	Current  string  `json:"current"`
-	Models   []Model `json:"models"`
+	ConfigID string
+	Current  string
+	Models   []Model
 }
 
 // modelOption finds the option that picks the model among a session's
@@ -73,43 +69,4 @@ func choices(raw json.RawMessage) []Model {
 		}
 	}
 	return out
-}
-
-// reported keeps the models each agent reported, by launch fingerprint,
-// so the picker lists them before a chat starts its process.
-type reported struct {
-	mu   sync.Mutex
-	path string
-}
-
-func (r *reported) get(fingerprint string) (agentModels, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	m, ok := r.read()[fingerprint]
-	return m, ok
-}
-
-func (r *reported) put(fingerprint string, m agentModels) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	all := r.read()
-	all[fingerprint] = m
-	raw, err := json.MarshalIndent(all, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(r.path), 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(r.path, raw, 0o600)
-}
-
-func (r *reported) read() map[string]agentModels {
-	all := map[string]agentModels{}
-	raw, err := os.ReadFile(r.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return all
-	}
-	_ = json.Unmarshal(raw, &all)
-	return all
 }

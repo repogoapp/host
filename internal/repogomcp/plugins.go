@@ -2,8 +2,6 @@ package repogomcp
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"time"
@@ -11,6 +9,7 @@ import (
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/outcome"
 	"github.com/repogoapp/host/internal/plugins"
+	"github.com/repogoapp/host/internal/randhex"
 )
 
 // Plugins are TypeScript in the environment's `~/.repogo/plugins/<name>/app.ts`,
@@ -192,7 +191,7 @@ func approve(turn agent.RunningTurn, method string, input json.RawMessage, quest
 	ctx, cancel := context.WithTimeout(turn.Ctx, approveWait)
 	defer cancel()
 	answer, err := turn.Ask(ctx, agent.Approval{
-		CallID: "plugin-approve:" + randomID(), Title: question, Kind: "plugin", Input: detail,
+		CallID: "plugin-approve:" + randhex.New(8), Title: question, Kind: "plugin", Input: detail,
 		Options: []agent.ApprovalOption{
 			{OptionID: approveYesID, Name: "Yes", Kind: "allow_once"},
 			{OptionID: approveNoID, Name: "No", Kind: "reject_once"},
@@ -226,12 +225,6 @@ func orEmpty(raw json.RawMessage) json.RawMessage {
 		return json.RawMessage("{}")
 	}
 	return raw
-}
-
-func randomID() string {
-	b := make([]byte, 8)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }
 
 // pluginResult passes a plugin's answer to the agent as is. A failed call keeps its

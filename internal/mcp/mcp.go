@@ -8,8 +8,6 @@
 package mcp
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -23,6 +21,7 @@ import (
 	"github.com/repogoapp/host/internal/apphome"
 	"github.com/repogoapp/host/internal/emit"
 	"github.com/repogoapp/host/internal/errkind"
+	"github.com/repogoapp/host/internal/randhex"
 )
 
 var (
@@ -331,9 +330,7 @@ func (s *Service) commit(change func() error) error {
 // newServerID is a connection's id: random, so one server can hold several
 // accounts. It never changes, so a chat's live agent keeps the same name.
 func newServerID() string {
-	b := make([]byte, 8)
-	rand.Read(b)
-	return hex.EncodeToString(b)
+	return randhex.New(8)
 }
 
 // normalizeURL accepts what a person pastes: a bare host gets https. Plain

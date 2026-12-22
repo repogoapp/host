@@ -17,6 +17,7 @@ import (
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/codexappserver"
+	"github.com/repogoapp/host/internal/syscmd"
 )
 
 // Codex runs one background app server the terminal and desktop app share:
@@ -103,7 +104,7 @@ func (b *background) start(ctx context.Context) error {
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("codex app-server daemon start: %w (%s)", err, lastLine(string(out)))
+		return fmt.Errorf("codex app-server daemon start: %w (%s)", err, syscmd.LastLine(string(out)))
 	}
 	return nil
 }
@@ -130,7 +131,7 @@ func (b *background) repairAuth(ctx context.Context, refused bool) {
 	cmd.Dir, cmd.Env = os.TempDir(), b.env()
 	cmd.WaitDelay = 5 * time.Second
 	if out, err := cmd.CombinedOutput(); err != nil {
-		b.log.Warn("Codex background server restart failed", "error", err, "output", lastLine(string(out)))
+		b.log.Warn("Codex background server restart failed", "error", err, "output", syscmd.LastLine(string(out)))
 		return
 	}
 	b.log.Info("Codex background server restarted for a new sign-in")

@@ -42,8 +42,6 @@ type agentProcess struct {
 	workdir     string
 	client      *stdiorpc.Client
 	caps        agentCapabilities
-	// report keeps the models an agent says its sessions offer.
-	report func(agentModels)
 
 	mu sync.Mutex
 	// chats is each chat's session by chat key; bySession the same sessions
@@ -82,7 +80,6 @@ func (p *Provider) start(ctx context.Context, m Launch) (*agentProcess, error) {
 	proc := &agentProcess{
 		key: m.Key(), fingerprint: m.Fingerprint, name: m.Name, workdir: m.Project,
 		chats: map[string]*chatSession{}, bySession: map[string]*chatSession{}, lastUsed: time.Now(),
-		report: func(models agentModels) { _ = p.reported.put(m.Fingerprint, models) },
 	}
 	env := append(agent.ChildEnv(), p.deps.Env...)
 	client, err := stdiorpc.Start(p.deps.Context, stdiorpc.Options{
@@ -187,9 +184,6 @@ func (proc *agentProcess) setOptions(cs *chatSession, options []configOption) {
 		cs.models = models
 	}
 	proc.mu.Unlock()
-	if ok {
-		proc.report(models)
-	}
 }
 
 // useModel switches a session to the model a turn asks for, when the agent

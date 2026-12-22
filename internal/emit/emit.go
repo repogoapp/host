@@ -4,12 +4,11 @@
 package emit
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"log/slog"
 	"sync"
 
 	"github.com/repogoapp/host/internal/device"
+	"github.com/repogoapp/host/internal/randhex"
 	"github.com/repogoapp/host/internal/wirejson"
 )
 
@@ -92,17 +91,15 @@ type Emitter struct {
 // New returns an Emitter that sends on t. everyone is who All reaches, read
 // at each send.
 func New(t Transport, everyone func() []device.ID, log *slog.Logger) *Emitter {
-	// Per process: a restarted host's revisions start over, and a device
-	// holding the old epoch must take a fresh snapshot rather than compare.
-	var buf [8]byte
-	rand.Read(buf[:])
 	return &Emitter{
 		t:        t,
 		everyone: everyone,
 		log:      log,
-		epoch:    hex.EncodeToString(buf[:]),
-		members:  map[Room]map[device.ID]struct{}{},
-		state:    map[Room]map[string]Stateful{},
+		// Per process: a restarted host's revisions start over, and a device
+		// holding the old epoch must take a fresh snapshot rather than compare.
+		epoch:   randhex.New(8),
+		members: map[Room]map[device.ID]struct{}{},
+		state:   map[Room]map[string]Stateful{},
 	}
 }
 

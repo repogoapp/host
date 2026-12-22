@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +20,7 @@ import (
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/emit"
 	"github.com/repogoapp/host/internal/errkind"
+	"github.com/repogoapp/host/internal/randhex"
 	"github.com/repogoapp/host/tunnelwire"
 )
 
@@ -296,7 +296,7 @@ func (t *Tokens) confirmSignIn(id, typed string) (redirect string, problem strin
 	if err != nil {
 		return "", "RepoGo couldn't finish the sign-in. Start it again from the app you're connecting."
 	}
-	s.code, s.pair, s.tokenID = randomHex(32), made.Pair, made.Token.ID
+	s.code, s.pair, s.tokenID = randhex.New(32), made.Pair, made.Token.ID
 	t.finished[id] = t.now()
 	completed = &Connected{App: s.Client, Plugin: s.Plugin, Tools: s.tools, By: s.by}
 	return s.codeRedirect(), ""
@@ -535,7 +535,7 @@ func (t *Tokens) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	u, _ := url.Parse(redirect)
 	s := &SignIn{
-		ID: randomHex(16), Client: client.Name, RedirectHost: u.Hostname(), Plugin: plugin, CreatedAt: t.now(),
+		ID: randhex.New(16), Client: client.Name, RedirectHost: u.Hostname(), Plugin: plugin, CreatedAt: t.now(),
 		redirectURI: redirect, state: q.Get("state"), challenge: q.Get("code_challenge"),
 		// Set by Fly's proxy, which ends TLS for the gateway today; a gateway
 		// off Fly must take it from the connection instead.
@@ -705,12 +705,6 @@ func withQuery(raw string, add url.Values) string {
 	}
 	u.RawQuery = q.Encode()
 	return u.String()
-}
-
-func randomHex(n int) string {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }
 
 type pageData struct {

@@ -2,10 +2,10 @@ package assistants
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"sync"
 	"time"
+
+	"github.com/repogoapp/host/internal/randhex"
 )
 
 // ownerGrace is how long a session waits for the device that started it to
@@ -101,9 +101,7 @@ func (s *Service) own(id, device string) {
 		s.log.Debug("assistants: started, nobody's", "assistant", id)
 		return
 	}
-	session := make([]byte, 8)
-	_, _ = rand.Read(session)
-	o.by[id] = owner{device: device, session: hex.EncodeToString(session)}
+	o.by[id] = owner{device: device, session: randhex.New(8)}
 	if t := o.pending[id]; t != nil {
 		t.Stop()
 		delete(o.pending, id)

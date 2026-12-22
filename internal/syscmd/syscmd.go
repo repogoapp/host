@@ -20,3 +20,9 @@ func Output(ctx context.Context, timeout time.Duration, name string, args ...str
 	}
 	return string(out), nil
 }
+
+// LastLine is the last line a tool printed, where it says what went wrong.
+func LastLine(out string) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	return lines[len(lines)-1]
+}

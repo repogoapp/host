@@ -23,6 +23,6 @@ func (l Launch) Key() string { return l.Dir + "\x00" + l.Project }
 // Model is one model an agent's sessions offer: ID is what reaches the
 // agent, Name what the picker shows.
 type Model struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID   string
+	Name string
 }

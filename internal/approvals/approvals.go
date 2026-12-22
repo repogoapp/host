@@ -6,8 +6,6 @@ package approvals
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"sync"
@@ -15,6 +13,7 @@ import (
 
 	"github.com/repogoapp/host/internal/emit"
 	"github.com/repogoapp/host/internal/errkind"
+	"github.com/repogoapp/host/internal/randhex"
 )
 
 func init() {
@@ -103,7 +102,7 @@ func New(cfg Config) *Service {
 // answers how it ended. Every way out but a device's Allow is a no.
 func (s *Service) Ask(ctx context.Context, a Approval, wait time.Duration) Decision {
 	now := s.now()
-	a.ID, a.OpenedAt, a.ExpiresAt = "apr_"+randomHex(12), now.UnixMilli(), now.Add(wait).UnixMilli()
+	a.ID, a.OpenedAt, a.ExpiresAt = "apr_"+randhex.New(12), now.UnixMilli(), now.Add(wait).UnixMilli()
 	e := &entry{approval: a, done: make(chan struct{})}
 	s.mu.Lock()
 	if a.From != "" && s.openFromLocked(a.From) >= maxOpenPerAsker {
@@ -196,10 +195,4 @@ func (s *Service) pruneLocked() {
 			delete(s.receipts, id)
 		}
 	}
-}
-
-func randomHex(n int) string {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }

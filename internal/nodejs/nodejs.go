@@ -17,6 +17,7 @@ import (
 
 	"github.com/repogoapp/host/internal/apphome"
 	"github.com/repogoapp/host/internal/binfetch"
+	"github.com/repogoapp/host/internal/syscmd"
 )
 
 // minMajor is the oldest Node the host's npm and npx uses run on.
@@ -108,7 +109,7 @@ func installLibatomic(ctx context.Context) error {
 		cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			return fmt.Errorf("%s: %w: %s", strings.Join(args, " "), err, lastLine(out))
+			return fmt.Errorf("%s: %w: %s", strings.Join(args, " "), err, syscmd.LastLine(string(out)))
 		}
 		return nil
 	}
@@ -132,11 +133,6 @@ func installLibatomic(ctx context.Context) error {
 func has(command string) bool {
 	_, err := exec.LookPath(command)
 	return err == nil
-}
-
-func lastLine(out []byte) string {
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	return lines[len(lines)-1]
 }
 
 // major is `node -v`'s major version, 0 when it is missing or will not run.

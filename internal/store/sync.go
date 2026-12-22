@@ -1,14 +1,13 @@
 package store
 
 import (
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 
 	"github.com/repogoapp/host/internal/jsonrpc"
+	"github.com/repogoapp/host/internal/randhex"
 )
 
 // The chat sync surface: a `rev` per row from one counter, bumped only when
@@ -115,9 +114,7 @@ func (s *Store) openSync() error {
 	var floor int64
 	err := s.db.QueryRow(`SELECT epoch, rev_floor FROM sync_meta`).Scan(&s.epoch, &floor)
 	if errors.Is(err, sql.ErrNoRows) {
-		var buf [8]byte
-		rand.Read(buf[:])
-		s.epoch = hex.EncodeToString(buf[:])
+		s.epoch = randhex.New(8)
 		_, err = s.db.Exec(`INSERT INTO sync_meta (epoch, rev_floor) VALUES (?, 0)`, s.epoch)
 	}
 	if err != nil {

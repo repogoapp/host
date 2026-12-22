@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"github.com/google/uuid"
@@ -19,6 +18,7 @@ import (
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/apphome"
 	"github.com/repogoapp/host/internal/session"
+	"github.com/repogoapp/host/internal/syscmd"
 	"github.com/repogoapp/host/internal/toollabel"
 )
 
@@ -27,8 +27,7 @@ import (
 type Config struct {
 	Kind agent.Kind
 	Name string
-	// Home is its folder in the host's state: chat transcripts and the
-	// models its agents reported.
+	// Home is its folder in the host's state: its chat transcripts.
 	Home string
 	// Find is how a chat in cwd starts the agent.
 	Find func(cwd string) (Launch, error)
@@ -87,7 +86,6 @@ type Provider struct {
 	// live is the process each running turn is on, by chat key, for a steer.
 	live     sync.Map
 	sessions *Sessions
-	reported *reported
 }
 
 // NewWith builds a runner for one kind of agent.
@@ -100,7 +98,6 @@ func NewWith(deps agent.Dependencies, cfg Config) *Provider {
 		deps:     deps,
 		cfg:      cfg,
 		sessions: newSessions(filepath.Join(dir, "chats"), cfg.Kind),
-		reported: &reported{path: filepath.Join(dir, "models.json")},
 	}
 }
 
@@ -305,13 +302,8 @@ func (p *Provider) acquire(ctx context.Context, m Launch, io agent.TurnIO) (*age
 		<-proc.client.Done()
 		exit := proc.client.Exit()
 		p.deps.Log.Info("ACP agent exited", "agent", m.ID, "dir", m.Dir, "code", exit.Code,
-			"signal", exit.Signal, "expected", proc.isClosed(), "error", exit.Err, "stderr", lastLine(exit.Stderr))
+			"signal", exit.Signal, "expected", proc.isClosed(), "error", exit.Err, "stderr", syscmd.LastLine(exit.Stderr))
 		p.pool.Retire(proc.key, proc)
 	}()
 	return proc, nil
-}
-
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	return lines[len(lines)-1]
 }

@@ -138,7 +138,7 @@ var probeClient = &http.Client{
 			}
 			return forward.DialPort(ctx, port, probeTimeout)
 		},
-		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 	},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
