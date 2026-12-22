@@ -590,6 +590,14 @@ func (h *Host) openChats() error {
 		Attention: h.attention,
 		Wire:      wire,
 		Children:  h.syncer,
+		Client: func(id device.ID) device.Client {
+			peer, err := h.devices.Peer(id)
+			if err != nil {
+				// This machine's own app, let in by the local token.
+				return device.Client{Platform: "local"}
+			}
+			return peer.Client
+		},
 	})
 	h.syncer.OnChildren(h.live.ChildrenChanged)
 	// Terminal turns stream through the MessageDisplay hook; Stop closes them.
@@ -873,7 +881,7 @@ func (h *Host) pushChanged(from device.ID, kind string) {
 
 // disconnected stops streaming to a device until it subscribes again.
 func (h *Host) disconnected(d device.ID) {
-	h.live.Unsubscribe(d)
+	h.live.Unsubscribe(d, "")
 	h.watch.Stop(d)
 	h.Services.Plugins.Leave(d)
 	h.emitter.LeaveAll(d)

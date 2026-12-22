@@ -23,11 +23,11 @@ const launchAnswer = "Async agent launched successfully."
 func TestALateResultReachesAnOpenSheetWithoutAReload(t *testing.T) {
 	home, db, m, pub := seeded(t, userLine("audit it"), toolUseLine("toolu_1", "audit"), toolResultLine("toolu_1", launchAnswer))
 	db.SameRow(chatwire.New(nil).SameRow)
-	live, err := m.Open(phone, "claude:live-1", nil, 100)
+	live, err := m.Open(phone, "claude:live-1", nil, 100, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.Unsubscribe(phone)
+	defer m.Unsubscribe(phone, "")
 	first, err := m.WatchTools(phone, "claude:live-1", []string{"toolu_1"})
 	if err != nil || len(first) != 1 || first[0].Output != launchAnswer {
 		t.Fatalf("the sheet opened on %+v (%v), want the launch's answer", first, err)
@@ -165,6 +165,7 @@ func heldManager(t *testing.T, sessions *session.Store, db *store.Store, pub emi
 		Sessions: sessions, Store: db, Emit: emit.New(pub, func() []device.ID { return nil }, slog.Default()),
 		Turns: &fakeTurns{}, Log: slog.Default(), Attention: func(Attention) {},
 		Wire: chatwire.New(nil), Children: noChildren{},
+		Client: func(device.ID) device.Client { return device.Client{} },
 	})
 }
 

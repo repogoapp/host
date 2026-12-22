@@ -117,7 +117,7 @@ func TestManagedTurnsReachStatusStreamAndQueue(t *testing.T) {
 	<-a.opened
 	got := make(pushes, 64)
 	th.Pushes.Attach("phone", got)
-	if _, err := th.Services.Live.Subscribe("phone", "claude:s1", 0); err != nil {
+	if _, err := th.Services.Live.Subscribe("phone", "claude:s1", 0, false); err != nil {
 		t.Fatal(err)
 	}
 	close(a.speak)

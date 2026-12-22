@@ -79,6 +79,10 @@ const (
 	// would ignore them and push every row from since_index, so the phone
 	// sends them only here.
 	CapabilitySubscribeCursor = "subscribe_cursor"
+	// CapabilityMultiSubscribe is a host that keeps several live chats for one
+	// device: chats.subscribe takes multi and chats.unsubscribe a chat_id. An
+	// older one ignores both, so its windows would take the chat from each other.
+	CapabilityMultiSubscribe = "multi_subscribe"
 	// CapabilityAgentTurnRows is a host that saves an agent_turn row where an
 	// agent began a turn no one prompted (a background task reporting back),
 	// so a device can seat that turn as its own reply before the row lands.
@@ -293,7 +297,7 @@ func (s *Service) Status() Status {
 		out.Device = &device
 	}
 	out.Capabilities = []string{CapabilityDevices, CapabilityUsage, CapabilityUsageProjects, CapabilityUsageRepos,
-		CapabilityUsageTime, CapabilityUsageTimeLocal, CapabilityAgentTime, CapabilitySubscribeCursor, CapabilityAgentTurnRows, CapabilityPairInvite, CapabilityHosts, CapabilityAskWrites, CapabilityApprovals}
+		CapabilityUsageTime, CapabilityUsageTimeLocal, CapabilityAgentTime, CapabilitySubscribeCursor, CapabilityMultiSubscribe, CapabilityAgentTurnRows, CapabilityPairInvite, CapabilityHosts, CapabilityAskWrites, CapabilityApprovals}
 	if s.d.Trash {
 		out.Capabilities = append(out.Capabilities, CapabilityTrash)
 	}

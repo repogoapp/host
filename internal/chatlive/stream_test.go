@@ -215,11 +215,11 @@ func TestSubscribeReturnsLiveState(t *testing.T) {
 	}
 
 	caller := device.ID("00112233445566778899aabbccddeeff")
-	live, err := m.Subscribe(caller, "claude:live-1", 0)
+	live, err := m.Subscribe(caller, "claude:live-1", 0, false)
 	if err != nil {
 		t.Fatalf("subscribe: %v", err)
 	}
-	defer m.Unsubscribe(caller)
+	defer m.Unsubscribe(caller, "")
 
 	if got := cap.all(); len(got) != 0 {
 		t.Fatalf("subscribe pushed the state instead of returning it: %+v", got)
@@ -236,8 +236,8 @@ func TestSubscribeReturnsLiveState(t *testing.T) {
 	// Once the turn closes the reply names no turn, at a newer revision than
 	// the one that showed it.
 	m.finishDisplay("claude:live-1", at.Add(5*time.Second), "", true)
-	m.Unsubscribe(caller)
-	after, err := m.Subscribe(caller, "claude:live-1", 0)
+	m.Unsubscribe(caller, "")
+	after, err := m.Subscribe(caller, "claude:live-1", 0, false)
 	if err != nil {
 		t.Fatalf("resubscribe: %v", err)
 	}

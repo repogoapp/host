@@ -223,4 +223,14 @@ type SubscribeParams struct {
 	Tail  bool              `json:"tail,omitempty" doc:"Answer with the newest messages too, and push from there"`
 	Have  *store.ChatCursor `json:"have,omitempty" doc:"What the device holds: answer with the rows after it"`
 	Limit int               `json:"limit,omitempty" doc:"Messages in the page"`
+
+	// Multi keeps the device's other live chats, for an app with several
+	// windows; without it this chat replaces them. A host listing
+	// multi_subscribe takes it; an older one replaces them.
+	Multi bool `json:"multi,omitempty" doc:"Keep the device's other live chats"`
+}
+
+type UnsubscribeParams struct {
+	// ChatID is the chat to stop; empty stops every one the device watches.
+	ChatID store.ChatID `json:"chat_id,omitempty" doc:"The chat to stop; all of them when left out"`
 }

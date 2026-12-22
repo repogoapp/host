@@ -547,6 +547,7 @@ Params:
 - `tail` bool (omitted when empty): Answer with the newest messages too, and push from there
 - `have` object{ChatCursor} (omitted when empty) (nullable): What the device holds: answer with the rows after it
 - `limit` int (omitted when empty): Messages in the page
+- `multi` bool (omitted when empty): Keep the device's other live chats
 
 Result:
 
@@ -562,7 +563,7 @@ Result:
 
 Params:
 
-- none
+- `chat_id` string (omitted when empty): The chat to stop; all of them when left out
 
 Result:
 

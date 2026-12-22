@@ -327,17 +327,17 @@ func (d Deps) stop(_ context.Context, c rpc.Caller, a ChatParams) (rpc.Ack, erro
 
 func (d Deps) subscribe(_ context.Context, c rpc.Caller, a SubscribeParams) (chatlive.Live, error) {
 	if !a.Tail && a.Have == nil {
-		return d.Live.Subscribe(c.Device, a.ChatID, a.SinceIndex)
+		return d.Live.Subscribe(c.Device, a.ChatID, a.SinceIndex, a.Multi)
 	}
-	live, err := d.Live.Open(c.Device, a.ChatID, a.Have, a.Limit)
+	live, err := d.Live.Open(c.Device, a.ChatID, a.Have, a.Limit, a.Multi)
 	if live.Chat != nil {
 		d.Chats.Stamp(live.Chat)
 	}
 	return live, err
 }
 
-func (d Deps) unsubscribe(_ context.Context, c rpc.Caller, _ rpc.None) (rpc.Ack, error) {
-	d.Live.Unsubscribe(c.Device)
+func (d Deps) unsubscribe(_ context.Context, c rpc.Caller, a UnsubscribeParams) (rpc.Ack, error) {
+	d.Live.Unsubscribe(c.Device, a.ChatID)
 	return rpc.OK, nil
 }
 

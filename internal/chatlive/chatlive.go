@@ -4,6 +4,7 @@
 package chatlive
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -60,6 +61,9 @@ type Deps struct {
 	// Children syncs a chat's subagents into Store and names the calls whose
 	// agents changed.
 	Children ChildSyncer
+
+	// Client is what a device last said it is, for the log.
+	Client func(device.ID) device.Client
 }
 
 // ChildSyncer is chatsync.Syncer's per-chat child sync.
@@ -75,6 +79,7 @@ type Manager struct {
 	wire     *chatwire.Builder
 	log      *slog.Logger
 	children ChildSyncer
+	client   func(device.ID) device.Client
 
 	turns TurnStream
 
@@ -98,9 +103,10 @@ type Manager struct {
 	// Held from reading a chat's subagent calls to sending them; sendSubagents.
 	subagentsMu sync.Mutex
 
-	// The chat each device watches: one at a time, so opening another lets
-	// the first go.
-	subs map[device.ID]store.ChatID
+	// The chats each device watches. Opening one lets the others go unless the
+	// device asks to keep them: the phones switch chats by opening the next one
+	// and never unsubscribe from the last.
+	subs map[device.ID]map[store.ChatID]struct{}
 
 	// One watch per chat with any device on it: one tail and one sync of its
 	// files, whatever the number of devices.
@@ -158,9 +164,10 @@ func New(ctx context.Context, d Deps) *Manager {
 	return &Manager{
 		ctx: ctx, sessions: d.Sessions, db: d.Store, emit: d.Emit, turns: d.Turns, log: d.Log, wire: d.Wire,
 		children:    d.Children,
+		client:      d.Client,
 		onAttention: d.Attention,
 
-		subs:        map[device.ID]store.ChatID{},
+		subs:        map[device.ID]map[store.ChatID]struct{}{},
 		watches:     map[store.ChatID]*watch{},
 		toolWatches: map[device.ID]map[store.ChatID]map[string]uint64{},
 		streamSent:  map[store.ChatID]streamSent{},
@@ -174,11 +181,12 @@ func New(ctx context.Context, d Deps) *Manager {
 
 var ErrNoSuchChat = errors.New("chatlive: no such chat")
 
-// Subscribe starts pushing a chat's rows from sinceIdx to one device, which
-// lets go of any chat it watched before, and returns the chat's live state as
-// of joining its room. What a phone without subscribe_cursor sends.
-func (m *Manager) Subscribe(caller device.ID, chatID store.ChatID, sinceIdx int) (Live, error) {
-	return m.open(caller, chatID, func(*Live) (position, error) {
+// Subscribe starts pushing a chat's rows from sinceIdx to one device and
+// returns the chat's live state as of joining its room. The device lets go of
+// any other chat it watched, unless multi keeps them. What a phone without
+// subscribe_cursor sends.
+func (m *Manager) Subscribe(caller device.ID, chatID store.ChatID, sinceIdx int, multi bool) (Live, error) {
+	return m.open(caller, chatID, multi, func(*Live) (position, error) {
 		return position{next: sinceIdx}, nil
 	})
 }
@@ -187,8 +195,8 @@ func (m *Manager) Subscribe(caller device.ID, chatID store.ChatID, sinceIdx int)
 // reply carries the rows after have (or the newest limit, when have is nil or
 // no longer holds, with Reset), the chat's row, and the live state; pushes
 // start where the page ends.
-func (m *Manager) Open(caller device.ID, chatID store.ChatID, have *store.ChatCursor, limit int) (Live, error) {
-	return m.open(caller, chatID, func(live *Live) (position, error) {
+func (m *Manager) Open(caller device.ID, chatID store.ChatID, have *store.ChatCursor, limit int, multi bool) (Live, error) {
+	return m.open(caller, chatID, multi, func(live *Live) (position, error) {
 		page, chat, reset, err := m.db.Open(chatID, have, max(limit, 1))
 		if err != nil {
 			return position{}, err
@@ -204,18 +212,32 @@ func (m *Manager) Open(caller device.ID, chatID store.ChatID, have *store.ChatCu
 // then places it on the chat's watch where the read ended. Joining first means
 // a row written in between is in the page or pushed after it; a row both in
 // a page and pushed is dropped by the device, which applies rows by index.
-func (m *Manager) open(caller device.ID, chatID store.ChatID, read func(*Live) (position, error)) (Live, error) {
+func (m *Manager) open(caller device.ID, chatID store.ChatID, multi bool, read func(*Live) (position, error)) (Live, error) {
 	if !m.known(chatID) {
 		return Live{}, fmt.Errorf("%w: %s", ErrNoSuchChat, chatID)
 	}
 	m.mu.Lock()
 	// Re-opening the chat it watches (a resume) keeps the watch running and
 	// only moves this device's position: a new watch would replay the file.
-	if m.subs[caller] != chatID {
-		m.detachLocked(caller)
-		m.subs[caller] = chatID
+	replaced := 0
+	if !multi {
+		for other := range m.subs[caller] {
+			if other != chatID {
+				m.detachLocked(caller, other)
+				replaced++
+			}
+		}
 	}
+	held := m.watchesLocked(caller, chatID)
+	if !held {
+		if m.subs[caller] == nil {
+			m.subs[caller] = map[store.ChatID]struct{}{}
+		}
+		m.subs[caller][chatID] = struct{}{}
+	}
+	count := len(m.subs[caller])
 	m.mu.Unlock()
+	m.logSubscribed(caller, chatID, multi, replaced, count)
 
 	// Pushes after joining carry later revisions than the snapshot, so the
 	// client can tell which of the two is newer whatever order they arrive in.
@@ -229,16 +251,16 @@ func (m *Manager) open(caller device.ID, chatID store.ChatID, read func(*Live) (
 	}
 	at, err := read(&live)
 	if err != nil {
-		// Given back as a failed chats.messages leaves it: not held. An open
-		// that has replaced this one since keeps its own.
+		// Given back as a failed chats.messages leaves it: not held. With
+		// multi, another window that had the chat already keeps it.
 		m.mu.Lock()
-		if m.subs[caller] == chatID {
-			m.detachLocked(caller)
+		if !multi || !held {
+			m.detachLocked(caller, chatID)
 		}
 		m.mu.Unlock()
 		return Live{}, err
 	}
-	m.attach(caller, chatID, at)
+	m.attach(caller, chatID, multi, at)
 	return live, nil
 }
 
@@ -261,10 +283,10 @@ func (m *Manager) known(chatID store.ChatID) bool {
 // attach places caller on chatID's watch at at, starting the watch for its
 // first device, and nudges it so a backlog reaches the device now rather
 // than when the file next changes.
-func (m *Manager) attach(caller device.ID, chatID store.ChatID, at position) {
+func (m *Manager) attach(caller device.ID, chatID store.ChatID, multi bool, at position) {
 	m.mu.Lock()
-	if m.subs[caller] != chatID {
-		// Another open from this device took over while this one read.
+	if !m.watchesLocked(caller, chatID) {
+		// Another open from this device took over, or it left, while this one read.
 		m.mu.Unlock()
 		return
 	}
@@ -274,6 +296,11 @@ func (m *Manager) attach(caller device.ID, chatID store.ChatID, at position) {
 		w = &watch{chatID: chatID, cancel: cancel, nudge: make(chan struct{}, 1), at: map[device.ID]position{}}
 		m.watches[chatID] = w
 		go m.run(ctx, w)
+	}
+	// Another of the device's windows may still lack rows this one just read:
+	// keep the earlier place. A row sent twice is dropped by its index.
+	if cur, ok := w.at[caller]; ok && multi {
+		at = position{next: min(cur.next, at.next), generation: cmp.Or(cur.generation, at.generation)}
 	}
 	w.at[caller] = at
 	synced := w.childrenSynced
@@ -285,14 +312,35 @@ func (m *Manager) attach(caller device.ID, chatID store.ChatID, at position) {
 	}
 }
 
-// detachLocked takes caller off the chat it watches, stopping that chat's
-// watch when it was the last device. Holds m.mu.
-func (m *Manager) detachLocked(caller device.ID) {
-	chatID, ok := m.subs[caller]
-	if !ok {
+// watchesLocked is whether caller watches chatID. Holds m.mu.
+func (m *Manager) watchesLocked(caller device.ID, chatID store.ChatID) bool {
+	_, ok := m.subs[caller][chatID]
+	return ok
+}
+
+// logSubscribed records what a device watches after opening a chat, with the
+// app it is, so the log shows whether the phones hold one chat at a time.
+func (m *Manager) logSubscribed(caller device.ID, chatID store.ChatID, multi bool, replaced, count int) {
+	client := m.client(caller)
+	args := []any{"device", caller, "platform", client.Platform, "kind", client.Kind, "version", client.Version,
+		"build", client.Build, "chat", chatID, "multi", multi, "replaced", replaced, "live", count}
+	if count > 1 && (client.Platform == "ios" || client.Platform == "android") {
+		m.log.Warn("chatlive: a phone holds more than one live chat", args...)
 		return
 	}
-	delete(m.subs, caller)
+	m.log.Info("chatlive: subscribed", args...)
+}
+
+// detachLocked takes caller off one chat it watches, stopping that chat's
+// watch when it was the last device. Holds m.mu.
+func (m *Manager) detachLocked(caller device.ID, chatID store.ChatID) {
+	if !m.watchesLocked(caller, chatID) {
+		return
+	}
+	delete(m.subs[caller], chatID)
+	if len(m.subs[caller]) == 0 {
+		delete(m.subs, caller)
+	}
 	m.emit.Leave(caller, chatRoom(chatID))
 	w := m.watches[chatID]
 	if w == nil {
@@ -377,11 +425,25 @@ func (m *Manager) UnwatchTools(caller device.ID, chatID store.ChatID, callIDs []
 	}
 }
 
-func (m *Manager) Unsubscribe(caller device.ID) {
+// Unsubscribe takes caller off chatID and its tool calls, or off everything
+// it watches when chatID is empty: a phone leaving its chat, or a disconnect.
+func (m *Manager) Unsubscribe(caller device.ID, chatID store.ChatID) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.detachLocked(caller)
-	delete(m.toolWatches, caller)
+	before := len(m.subs[caller])
+	if chatID == "" {
+		for held := range m.subs[caller] {
+			m.detachLocked(caller, held)
+		}
+		delete(m.toolWatches, caller)
+	} else {
+		m.detachLocked(caller, chatID)
+		delete(m.toolWatches[caller], chatID)
+	}
+	count := len(m.subs[caller])
+	m.mu.Unlock()
+	if before != count {
+		m.log.Info("chatlive: unsubscribed", "device", caller, "platform", m.client(caller).Platform, "chat", chatID, "live", count)
+	}
 }
 
 // devicesOf is who w serves now.

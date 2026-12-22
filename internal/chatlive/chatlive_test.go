@@ -118,6 +118,7 @@ func newManager(t *testing.T, sessions *session.Store, db *store.Store, pub emit
 		Attention: func(Attention) {},
 		Wire:      chatwire.New(nil),
 		Children:  noChildren{},
+		Client:    func(device.ID) device.Client { return device.Client{Platform: "ios"} },
 	})
 }
 
@@ -200,10 +201,10 @@ func TestAppendProducesAPush(t *testing.T) {
 	m := newManager(t, sessions, db, pub, &fakeTurns{})
 
 	caller := device.ID("00112233445566778899aabbccddeeff")
-	if _, err := m.Subscribe(caller, "claude:live-1", seeded.NextIndex); err != nil {
+	if _, err := m.Subscribe(caller, "claude:live-1", seeded.NextIndex, false); err != nil {
 		t.Fatalf("subscribe: %v", err)
 	}
-	defer m.Unsubscribe(caller)
+	defer m.Unsubscribe(caller, "")
 
 	// The user keeps talking in their own terminal.
 	writeClaudeSession(t, home, "live-1", []string{userLine("second")})
@@ -252,11 +253,11 @@ func TestOpenAnswersWithThePageAndPushesPastIt(t *testing.T) {
 	logs := &messages{seen: map[string]bool{}}
 	m.log = slog.New(logs)
 	caller := device.ID("00112233445566778899aabbccddeeff")
-	live, err := m.Open(caller, "claude:live-1", nil, 100)
+	live, err := m.Open(caller, "claude:live-1", nil, 100, false)
 	if err != nil {
 		t.Fatalf("subscribe: %v", err)
 	}
-	defer m.Unsubscribe(caller)
+	defer m.Unsubscribe(caller, "")
 	if live.Page == nil || len(live.Page.Events) != len(want.Events) || live.Page.NextIndex != want.NextIndex {
 		t.Fatalf("subscribe page = %+v, want the tail %d rows to %d", live.Page, len(want.Events), want.NextIndex)
 	}
@@ -285,7 +286,7 @@ func TestOpenOfAnUnknownChatHoldsNothing(t *testing.T) {
 	defer db.Close()
 	m := newManager(t, sessions, db, &capture{}, &fakeTurns{})
 	caller := device.ID("00112233445566778899aabbccddeeff")
-	if _, err := m.Open(caller, "claude:live-1", nil, 100); err == nil {
+	if _, err := m.Open(caller, "claude:live-1", nil, 100, false); err == nil {
 		t.Fatal("subscribed to a chat with no cached rows")
 	}
 	m.mu.Lock()
@@ -322,11 +323,11 @@ func TestUnsubscribeStopsPushes(t *testing.T) {
 	m.log = slog.New(logs)
 
 	caller := device.ID("00112233445566778899aabbccddeeff")
-	if _, err := m.Subscribe(caller, "claude:live-1", 0); err != nil {
+	if _, err := m.Subscribe(caller, "claude:live-1", 0, false); err != nil {
 		t.Fatalf("subscribe: %v", err)
 	}
 	testwait.For(t, "the tail to start", func() bool { return logs.has("chatlive: watching") })
-	m.Unsubscribe(caller)
+	m.Unsubscribe(caller, "")
 	// A tailer that outlives its subscriber keeps a file handle and a goroutine
 	// per chat the user ever opened.
 	testwait.For(t, "the tail to stop", func() bool { return logs.has("chatlive: stopped watching") })
@@ -370,7 +371,7 @@ func TestSubscribeRejectsUnknownChat(t *testing.T) {
 	defer db.Close()
 
 	m := newManager(t, sessions, db, &capture{}, &fakeTurns{})
-	if _, err := m.Subscribe("00112233445566778899aabbccddeeff", "claude:nope", 0); err == nil {
+	if _, err := m.Subscribe("00112233445566778899aabbccddeeff", "claude:nope", 0, false); err == nil {
 		t.Error("subscribed to a chat that does not exist")
 	}
 }
@@ -403,10 +404,10 @@ func TestNudgeFlushesWatchers(t *testing.T) {
 	pub := &capture{}
 	m := newManager(t, sessions, db, pub, &fakeTurns{})
 	caller := device.ID("00112233445566778899aabbccddeeff")
-	if _, err := m.Subscribe(caller, "claude:live-1", seeded.NextIndex); err != nil {
+	if _, err := m.Subscribe(caller, "claude:live-1", seeded.NextIndex, false); err != nil {
 		t.Fatalf("subscribe: %v", err)
 	}
-	defer m.Unsubscribe(caller)
+	defer m.Unsubscribe(caller, "")
 
 	writeClaudeSession(t, home, "live-1", []string{userLine("second")})
 	m.Nudge("claude:live-1")
@@ -502,10 +503,10 @@ func TestWatchedToolsArePushedWhole(t *testing.T) {
 	caller := device.ID("00112233445566778899aabbccddeeff")
 	// Watched before the chat is subscribed, as after a reconnect.
 	m.WatchTools(caller, "claude:live-1", []string{"toolu_1"})
-	if _, err := m.Subscribe(caller, "claude:live-1", seeded.NextIndex); err != nil {
+	if _, err := m.Subscribe(caller, "claude:live-1", seeded.NextIndex, false); err != nil {
 		t.Fatal(err)
 	}
-	defer m.Unsubscribe(caller)
+	defer m.Unsubscribe(caller, "")
 
 	writeClaudeSession(t, home, "live-1", []string{toolResultLine("toolu_2", "/srv"), toolResultLine("toolu_1", "a.txt")})
 	testwait.For(t, "the watched call's result", func() bool {
@@ -570,14 +571,15 @@ func TestWatchedChatsSubagentsArePushedToEveryWatcher(t *testing.T) {
 		Attention: func(Attention) {},
 		Wire:      chatwire.New(nil),
 		Children:  syncer,
+		Client:    func(device.ID) device.Client { return device.Client{} },
 	})
 	syncer.OnChildren(m.ChildrenChanged)
 	phone, ipad := device.ID("00112233445566778899aabbccddeeff"), device.ID("ffeeddccbbaa99887766554433221100")
 	for _, d := range []device.ID{phone, ipad} {
-		if _, err := m.Subscribe(d, "claude:live-1", 1); err != nil {
+		if _, err := m.Subscribe(d, "claude:live-1", 1, false); err != nil {
 			t.Fatal(err)
 		}
-		defer m.Unsubscribe(d)
+		defer m.Unsubscribe(d, "")
 	}
 	testwait.For(t, "each device's subscribe push", func() bool { return len(pub.receivedSubagents()) >= 2 })
 	first := pub.receivedSubagents()[0]

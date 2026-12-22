@@ -44,20 +44,20 @@ const (
 // Resuming with a cursor answers with only the rows after it, and no reset.
 func TestOpenWithACursorAnswersTheRowsAfterIt(t *testing.T) {
 	home, db, m, _ := seeded(t, userLine("first"), userLine("second"))
-	first, err := m.Open(phone, "claude:live-1", nil, 1)
+	first, err := m.Open(phone, "claude:live-1", nil, 1, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Unsubscribe(phone)
+	m.Unsubscribe(phone, "")
 	writeClaudeSession(t, home, "live-1", []string{userLine("third")})
 	syncNow(t, m)
 
 	have := &store.ChatCursor{CacheEpoch: first.Page.CacheEpoch, Generation: first.Page.Generation, NextIndex: first.Page.NextIndex}
-	live, err := m.Open(phone, "claude:live-1", have, 500)
+	live, err := m.Open(phone, "claude:live-1", have, 500, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.Unsubscribe(phone)
+	defer m.Unsubscribe(phone, "")
 	if live.Reset || len(live.Page.Events) != 1 || live.Page.Events[0].Index != have.NextIndex {
 		t.Fatalf("resume = reset %v, %d rows from %d; want the one row from %d",
 			live.Reset, len(live.Page.Events), live.Page.FirstIndex, have.NextIndex)
@@ -80,7 +80,7 @@ func TestOpenWithACursorThatNoLongerHoldsResets(t *testing.T) {
 		"another generation": {CacheEpoch: db.Epoch(), Generation: head.Generation + 1, NextIndex: 1},
 		"past the end":       {CacheEpoch: db.Epoch(), Generation: head.Generation, NextIndex: head.EventCount + 5},
 	} {
-		live, err := m.Open(phone, "claude:live-1", &have, 10)
+		live, err := m.Open(phone, "claude:live-1", &have, 10, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -89,17 +89,17 @@ func TestOpenWithACursorThatNoLongerHoldsResets(t *testing.T) {
 				len(live.Page.Events), live.Page.NextIndex)
 		}
 	}
-	m.Unsubscribe(phone)
+	m.Unsubscribe(phone, "")
 }
 
 // Two devices on one chat share one watch, and each gets the new row once.
 func TestTwoDevicesShareOneWatch(t *testing.T) {
 	home, _, m, pub := seeded(t, userLine("first"))
-	a, err := m.Open(phone, "claude:live-1", nil, 100)
+	a, err := m.Open(phone, "claude:live-1", nil, 100, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Open(tablet, "claude:live-1", nil, 100); err != nil {
+	if _, err := m.Open(tablet, "claude:live-1", nil, 100, false); err != nil {
 		t.Fatal(err)
 	}
 	m.mu.Lock()
@@ -119,8 +119,8 @@ func TestTwoDevicesShareOneWatch(t *testing.T) {
 	}
 
 	// The last device leaving stops the watch.
-	m.Unsubscribe(phone)
-	m.Unsubscribe(tablet)
+	m.Unsubscribe(phone, "")
+	m.Unsubscribe(tablet, "")
 	m.mu.Lock()
 	watches = len(m.watches)
 	m.mu.Unlock()
@@ -133,11 +133,11 @@ func TestTwoDevicesShareOneWatch(t *testing.T) {
 // the rewrite left fewer rows than it holds and nothing is new.
 func TestARewriteToFewerRowsIsAnnounced(t *testing.T) {
 	home, _, m, pub := seeded(t, userLine("first"), userLine("second"), userLine("third"))
-	live, err := m.Open(phone, "claude:live-1", nil, 100)
+	live, err := m.Open(phone, "claude:live-1", nil, 100, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.Unsubscribe(phone)
+	defer m.Unsubscribe(phone, "")
 
 	// The transcript is rewound to its first line.
 	path := filepath.Join(home, ".claude", "projects", "-srv-demo", "live-1.jsonl")
@@ -167,17 +167,17 @@ func TestARewriteToFewerRowsIsAnnounced(t *testing.T) {
 // would replay the whole transcript to start.
 func TestReopeningTheSameChatKeepsItsWatch(t *testing.T) {
 	_, _, m, _ := seeded(t, userLine("first"))
-	first, err := m.Open(phone, "claude:live-1", nil, 100)
+	first, err := m.Open(phone, "claude:live-1", nil, 100, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.Unsubscribe(phone)
+	defer m.Unsubscribe(phone, "")
 	m.mu.Lock()
 	before := m.watches["claude:live-1"]
 	m.mu.Unlock()
 
 	have := &store.ChatCursor{CacheEpoch: first.Page.CacheEpoch, Generation: first.Page.Generation, NextIndex: first.Page.NextIndex}
-	if _, err := m.Open(phone, "claude:live-1", have, 500); err != nil {
+	if _, err := m.Open(phone, "claude:live-1", have, 500, false); err != nil {
 		t.Fatal(err)
 	}
 	m.mu.Lock()
