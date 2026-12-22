@@ -8,6 +8,7 @@ import (
 	"os/exec"
 
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 )
 
 // startConsole runs cmd on a new pseudo-terminal of cols by rows. pty starts
@@ -24,6 +25,21 @@ type ptyConsole struct{ *os.File }
 
 func (c ptyConsole) Resize(cols, rows int) error {
 	return pty.Setsize(c.File, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+}
+
+// Running reads the terminal's foreground process group: the shell's own at
+// its prompt, a command's while one runs. A terminal that can't say counts.
+func (c ptyConsole) Running(shell int) bool {
+	conn, err := c.SyscallConn()
+	if err != nil {
+		return true
+	}
+	group := 0
+	// Control, not Fd, which would make the file's reads block a thread.
+	if ctlErr := conn.Control(func(fd uintptr) { group, err = unix.IoctlGetInt(int(fd), unix.TIOCGPGRP) }); ctlErr != nil || err != nil {
+		return true
+	}
+	return group != shell
 }
 
 type cmdProcess struct{ cmd *exec.Cmd }

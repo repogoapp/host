@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -69,6 +71,9 @@ type Info struct {
 	SessionID string `json:"session_id"`
 	Cwd       string `json:"cwd,omitempty"`
 	CreatedAt int64  `json:"created_at"`
+	// Running is whether a command has the terminal, as of this answer: a
+	// command starting or ending pushes nothing, so list again to know.
+	Running bool `json:"running,omitempty"`
 }
 
 type Manager struct {
@@ -142,6 +147,9 @@ func New(paths files.Container, emit *emit.Emitter, log *slog.Logger) *Manager {
 type console interface {
 	io.ReadWriteCloser
 	Resize(cols, rows int) error
+	// Running is whether something other than the shell, by its pid, has the
+	// console; true when it can't tell.
+	Running(shell int) bool
 }
 
 // shellProcess is the shell running on a console.
@@ -501,11 +509,37 @@ func (s *session) end() {
 	time.AfterFunc(killGrace, func() { _ = proctree.Kill(pgid) })
 }
 
-// Open is how many of the user's shells are running.
+// Open is how many terminals there are, for the limit on them.
 func (m *Manager) Open() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.sessions)
+}
+
+// Running is how many terminals are running something: what a restart would
+// cut off. One at its prompt isn't, though its scrollback goes with it.
+func (m *Manager) Running() int {
+	m.mu.Lock()
+	all := slices.Collect(maps.Values(m.sessions))
+	m.mu.Unlock()
+	n := 0
+	for _, s := range all {
+		if s.running() {
+			n++
+		}
+	}
+	return n
+}
+
+// running is whether a command, not the shell, has the terminal. A command
+// left in the background (&) doesn't have it, so it isn't counted.
+func (s *session) running() bool {
+	select {
+	case <-s.launched:
+	default:
+		return false // no shell until the first resize
+	}
+	return s.proc != nil && s.pty.Running(s.proc.Pid())
 }
 
 // Shutdown kills every shell. Called when the host itself is going away, where
@@ -637,7 +671,7 @@ func (m *Manager) push(s *session, ev emit.Event) {
 }
 
 func (s *session) info() Info {
-	return Info{SessionID: s.id, Cwd: s.cwd, CreatedAt: s.createdAt.UnixMilli()}
+	return Info{SessionID: s.id, Cwd: s.cwd, CreatedAt: s.createdAt.UnixMilli(), Running: s.running()}
 }
 
 // appendCapped keeps the tail. Reallocating the whole buffer on every read

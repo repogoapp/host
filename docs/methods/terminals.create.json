@@ -1,5 +1,6 @@
 {
   "session_id": "session_id",
   "cwd": "cwd",
-  "created_at": 1
+  "created_at": 1,
+  "running": true
 }

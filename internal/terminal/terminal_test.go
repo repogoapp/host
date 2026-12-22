@@ -276,3 +276,36 @@ func TestEveryProjectWatcherHearsEachProject(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 }
+
+// A terminal at its prompt holds no restart; one with a command on it does,
+// until the command ends.
+func TestRunningCountsTerminalsWithACommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a pseudo console can't tell")
+	}
+	t.Setenv("SHELL", "/bin/sh")
+	c := newCollector()
+	m := terminal.New(roots{t.TempDir()}, c.emitter(), quiet())
+	t.Cleanup(m.Shutdown)
+	info, err := m.Create("phone", "/anywhere", 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Running(); got != 0 {
+		t.Fatalf("%d running before the shell started", got)
+	}
+	if err := m.Input(info.SessionID, []byte("echo at-prompt; cat\n")); err != nil {
+		t.Fatal(err)
+	}
+	testwait.For(t, "the command to have the terminal", func() bool { return m.Running() == 1 })
+	if !m.List("")[0].Running {
+		t.Fatal("the list doesn't say the command is running")
+	}
+	if err := m.Input(info.SessionID, []byte{4}); err != nil { // ⌃D ends cat
+		t.Fatal(err)
+	}
+	testwait.For(t, "the prompt to have it back", func() bool { return m.Running() == 0 })
+	if list := m.List(""); len(list) != 1 || list[0].Running {
+		t.Fatalf("after its command the list has %+v, want the terminal at its prompt", list)
+	}
+}

@@ -2626,6 +2626,7 @@ Result:
 - `session_id` string
 - `cwd` string (omitted when empty)
 - `created_at` int
+- `running` bool (omitted when empty)
 
 ## `terminals.list`
 

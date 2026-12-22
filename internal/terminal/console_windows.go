@@ -136,6 +136,9 @@ func (c *conPTY) Resize(cols, rows int) error {
 	return windows.ResizePseudoConsole(c.hpc, coord(cols, rows))
 }
 
+// Running can't be told: a pseudo console has no foreground process group.
+func (c *conPTY) Running(int) bool { return true }
+
 // closeConsole ends the console, which ends what still runs on it and lets
 // the output pipe reach its end.
 func (c *conPTY) closeConsole() { c.once.Do(func() { windows.ClosePseudoConsole(c.hpc) }) }
