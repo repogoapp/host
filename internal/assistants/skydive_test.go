@@ -32,6 +32,7 @@ func TestSkydiveState(t *testing.T) {
 func TestSkydiveStatusAndReadable(t *testing.T) {
 	for text, status := range map[string]bool{
 		"Listening": true, "Working": true, "Connecting…": true, "Starting voice…": true, "Talk or type": true,
+		"Microphone muted":      true,
 		"Recall the Boppr page": false, "Loading results…": false,
 	} {
 		if skydiveStatus(text) != status {

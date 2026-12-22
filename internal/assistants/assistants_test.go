@@ -21,8 +21,11 @@ type fake struct {
 	said    string
 	starts  int
 	listens int
+	hushes  int
 	onStart func()
 	idle    bool // muted, it shows only its open pill, as an idle Skydive does
+	// wontPause is its app refusing to turn its hearing off.
+	wontPause bool
 }
 
 func (*fake) company() string { return "example" }
@@ -57,6 +60,8 @@ func (f *fake) listen(_ context.Context, on bool) error {
 	defer f.mu.Unlock()
 	f.listens++
 	switch {
+	case !on && f.wontPause:
+		return errors.New("won't pause")
 	case on:
 		f.state = Listening
 	case f.idle:
@@ -65,6 +70,13 @@ func (f *fake) listen(_ context.Context, on bool) error {
 		f.state = Muted
 	}
 	return nil
+}
+
+func (f *fake) hush(ctx context.Context) error {
+	f.mu.Lock()
+	f.hushes++
+	f.mu.Unlock()
+	return f.listen(ctx, false)
 }
 
 func (f *fake) stop(context.Context) error {

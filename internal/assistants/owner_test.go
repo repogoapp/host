@@ -39,7 +39,11 @@ type told struct {
 
 func (t *told) add(l Left) {
 	t.mu.Lock()
-	t.items = append(t.items, l.Device+" "+l.Assistant)
+	what := " stopped"
+	if l.Paused {
+		what = " paused"
+	}
+	t.items = append(t.items, l.Device+" "+l.Assistant+what)
 	t.mu.Unlock()
 }
 
@@ -61,7 +65,7 @@ func ownedService(t *testing.T) (*Service, *fake, *screensFake, *told) {
 	s.OnOwnerLeft(notices.add)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	s.stopsWith(ctx)
+	s.pausesWith(ctx)
 	return s, f, screens, notices
 }
 
@@ -95,18 +99,75 @@ func start(t *testing.T, s *Service, screens *screensFake, device string) {
 	}
 }
 
-// Left and never back: the host stops it after the grace and tells it once.
-func TestGraceStopTells(t *testing.T) {
+// Left and never back: the host pauses it after the grace and tells it once.
+func TestGracePauseTells(t *testing.T) {
 	s, f, screens, notices := ownedService(t)
 	start(t, s, screens, "phone")
 	screens.set(s, "phone", false)
 	if f.now() != Listening {
-		t.Fatal("stopped at once; the grace should come first")
+		t.Fatal("paused at once; the grace should come first")
 	}
-	testwait.For(t, "the session to stop", func() bool { return f.now() == Closed })
+	testwait.For(t, "the session to pause", func() bool { return f.now() == Muted })
 	testwait.For(t, "the device to be told", func() bool { return notices.count() == 1 })
-	if by, _ := sessionOf(s); by != "" {
-		t.Errorf("still owned by %q after it ended", by)
+	if notices.items[0] != "phone Fake paused" {
+		t.Errorf("told %q", notices.items[0])
+	}
+	testwait.For(t, "the wait to end", func() bool { _, waiting := sessionOf(s); return !waiting })
+	if by, _ := sessionOf(s); by != "phone" {
+		t.Errorf("owned by %q while paused, want phone", by)
+	}
+	// Closed on the Mac later: nothing to do with the device's leaving.
+	f.endsItself(s)
+	if notices.count() != 1 {
+		t.Error("told again of a session it left paused")
+	}
+}
+
+// Back, resumed and left again: paused and told again.
+func TestResumedSessionPausesAgain(t *testing.T) {
+	s, f, screens, notices := ownedService(t)
+	start(t, s, screens, "phone")
+	screens.set(s, "phone", false)
+	testwait.For(t, "the first pause", func() bool { return notices.count() == 1 })
+	screens.set(s, "phone", true)
+	if _, err := s.Listen(context.Background(), "fake", true); err != nil {
+		t.Fatal(err)
+	}
+	screens.set(s, "phone", false)
+	testwait.For(t, "the second pause", func() bool { return f.now() == Muted && notices.count() == 2 })
+}
+
+// Paused by hand before the device leaves: left as it is, with nothing to say.
+func TestLeavingPausedIsSilent(t *testing.T) {
+	s, f, screens, notices := ownedService(t)
+	f.idle = true
+	start(t, s, screens, "phone")
+	if _, err := s.Listen(context.Background(), "fake", false); err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.Stop(context.Background(), "fake", "phone")
+	if err != nil || a.State != Muted || f.now() != Open {
+		t.Errorf("after leaving: %+v, %v, app %s; want muted, still open", a, err, f.now())
+	}
+	// Muted by its mic button, its voice would stay connected with nobody there.
+	if f.hushes != 1 {
+		t.Errorf("its voice turned off %d times, want once", f.hushes)
+	}
+	if notices.count() != 0 {
+		t.Error("told of a pause it made itself")
+	}
+}
+
+// One that can't be paused stops rather than going on listening.
+func TestLeavingStopsWhatWontPause(t *testing.T) {
+	s, f, screens, notices := ownedService(t)
+	start(t, s, screens, "phone")
+	f.wontPause = true
+	if _, err := s.Stop(context.Background(), "fake", "phone"); err != nil {
+		t.Fatal(err)
+	}
+	if f.now() != Closed || notices.count() != 1 || notices.items[0] != "phone Fake stopped" {
+		t.Errorf("app %s, told %v; want closed and told it stopped", f.now(), notices.items)
 	}
 }
 
@@ -125,11 +186,11 @@ func TestEndingItselfWhileAwayTells(t *testing.T) {
 	}
 }
 
-// The device stops it as it leaves (closing Remote Desktop), before or after
-// its stream closes: told once.
-func TestLeavingStopTells(t *testing.T) {
+// The device says it's leaving (closing Remote Desktop), before or after its
+// stream closes: paused at once, still open, and told once.
+func TestLeavingPauses(t *testing.T) {
 	for _, streamFirst := range []bool{false, true} {
-		s, _, screens, notices := ownedService(t)
+		s, f, screens, notices := ownedService(t)
 		start(t, s, screens, "phone")
 		if streamFirst {
 			screens.set(s, "phone", false)
@@ -137,7 +198,11 @@ func TestLeavingStopTells(t *testing.T) {
 		if _, err := s.Stop(context.Background(), "fake", "phone"); err != nil {
 			t.Fatal(err)
 		}
+		if f.now() != Muted {
+			t.Errorf("stream closed first %t: %s, want muted", streamFirst, f.now())
+		}
 		screens.set(s, "phone", false)
+		testwait.For(t, "the wait to end", func() bool { _, waiting := sessionOf(s); return !waiting })
 		if notices.count() != 1 {
 			t.Errorf("stream closed first %t: told %d times, want once", streamFirst, notices.count())
 		}
@@ -205,12 +270,12 @@ func TestStartBetweenStreamsIsOwned(t *testing.T) {
 	if _, waiting := sessionOf(s); waiting {
 		t.Error("its stream opened, but a stop still waits")
 	}
-	// Never back: stopped after the grace, and told.
+	// Never back: paused after the grace, and told.
 	s2, f2, screens2, notices2 := ownedService(t)
 	screens2.set(s2, "phone", false)
 	if _, err := s2.Start(context.Background(), "fake", "phone"); err != nil {
 		t.Fatal(err)
 	}
-	testwait.For(t, "the session to stop", func() bool { return f2.now() == Closed })
+	testwait.For(t, "the session to pause", func() bool { return f2.now() == Muted })
 	testwait.For(t, "the device to be told", func() bool { return notices2.count() == 1 })
 }

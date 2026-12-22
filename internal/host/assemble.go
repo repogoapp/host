@@ -802,9 +802,9 @@ func (h *Host) openTransports() error {
 	}
 	pushes := push.Logged(h.relay, h.log)
 	h.alerts = push.New(h.devices, pushes, h.log)
-	// The device that started a voice assistant hears that it ended as it left.
+	// The device that started a voice assistant hears that it paused or ended as it left.
 	h.Services.Assistants.OnOwnerLeft(func(l assistants.Left) {
-		h.alerts.AssistantStopped(h.ctx, device.ID(l.Device), l.Assistant, l.Session)
+		h.alerts.AssistantStopped(h.ctx, device.ID(l.Device), l.Assistant, l.Session, l.Paused)
 	})
 	h.activities = liveactivity.New(h.db, h.devices, pushes, h.log)
 	return nil

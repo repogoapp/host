@@ -10,6 +10,8 @@ func appPID(string) (int, error) { return 0, errMacOnly }
 
 func appValues(int, string, string) ([]string, error) { return nil, errMacOnly }
 
+func appHasButton(int, string, string) (bool, error) { return false, errMacOnly }
+
 func readAppMenu(int, string) (menu, error) { return nil, errMacOnly }
 
 func pressAppMenu(int, string, string) error { return errMacOnly }

@@ -74,7 +74,19 @@ func (skydive) status(context.Context) (State, error) {
 	if err != nil {
 		return "", err
 	}
-	return skydiveState(m)
+	st, err := skydiveState(m)
+	// Its own mic button mutes a session whose voice the menu still has on.
+	if st == Listening && micMuted(pid) {
+		st = Muted
+	}
+	return st, err
+}
+
+// micMuted is whether the launcher's mic button has the session muted; one
+// that can't be read isn't.
+func micMuted(pid int) bool {
+	muted, _ := appHasButton(pid, skydiveLauncher, skydiveUnmute)
+	return muted
 }
 
 // needsAccess is whether Skydive is installed and the host may not control
@@ -187,6 +199,9 @@ const (
 	skydiveLauncher     = "Skydive Launcher"
 	skydiveVoice        = "Expand voice input"
 	skydiveInstructions = "Instructions"
+	// The mic button, by what a press does.
+	skydiveMute   = "Mute microphone"
+	skydiveUnmute = "Unmute microphone"
 )
 
 // lines is Skydive's latest step and what's typed in its Instructions box.
@@ -215,17 +230,18 @@ func (skydive) lines(context.Context) lines {
 // its states, and what it says while one starts ("Connecting…").
 func skydiveStatus(text string) bool {
 	switch text {
-	case "", "Listening", "Working", "Talk or type", "Starting voice…":
+	case "", "Listening", "Working", "Talk or type", "Starting voice…", "Microphone muted":
 		return true
 	}
 	word := strings.TrimRight(text, "…. ")
 	return word != text && !strings.Contains(word, " ")
 }
 
-// listen presses the Session menu's Start Voice or Stop Voice; the session
-// runs on either way. Closed shows Start Voice too, so the service asks only
+// listen presses the launcher's mic button, which keeps the voice connected,
+// so it's back at once. Without that button it's the Session menu's Start
+// Voice or Stop Voice. Closed shows Start Voice too, so the service asks only
 // during a session.
-func (skydive) listen(_ context.Context, on bool) error {
+func (d skydive) listen(ctx context.Context, on bool) error {
 	pid, err := skydivePID()
 	if err != nil {
 		return err
@@ -233,11 +249,31 @@ func (skydive) listen(_ context.Context, on bool) error {
 	if pid == 0 {
 		return errNoSession
 	}
-	item := itemStopVoice
+	button := skydiveMute
 	if on {
-		item = itemStartVoice
+		button = skydiveUnmute
 	}
-	return pressAppMenu(pid, skydiveMenu, item)
+	if shown, _ := appHasButton(pid, skydiveLauncher, button); shown {
+		return pressAppButton(pid, button)
+	}
+	if on {
+		return pressAppMenu(pid, skydiveMenu, itemStartVoice)
+	}
+	return d.hush(ctx)
+}
+
+// hush presses the Session menu's Stop Voice, if it's there: the session
+// goes on, its voice no longer connected.
+func (skydive) hush(context.Context) error {
+	pid, err := skydivePID()
+	if err != nil || pid == 0 {
+		return err
+	}
+	m, err := readAppMenu(pid, skydiveMenu)
+	if err != nil || !m.has(itemStopVoice) {
+		return err
+	}
+	return pressAppMenu(pid, skydiveMenu, itemStopVoice)
 }
 
 // stop ends the session and hides the composer, so Skydive is back to

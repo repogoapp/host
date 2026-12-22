@@ -142,6 +142,37 @@ static AXUIElementRef buttonIn(AXUIElementRef el, NSString *description, int dep
 	return found;
 }
 
+// hasButton is whether the app's windows with that title show a button with
+// that description.
+static int hasButton(pid_t pid, const char *windowTitle, const char *description, int *axerr) {
+	@autoreleasepool {
+	AXUIElementRef app = AXUIElementCreateApplication(pid);
+	AXUIElementSetMessagingTimeout(app, 1.0);
+	NSString *title = [NSString stringWithUTF8String:windowTitle];
+	NSString *wanted = [NSString stringWithUTF8String:description];
+	CFTypeRef windows = NULL;
+	int found = 0;
+	*axerr = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &windows);
+	if (*axerr == kAXErrorSuccess && windows) {
+		for (id window in (__bridge NSArray *)windows) {
+			CFTypeRef t = NULL;
+			AXUIElementCopyAttributeValue((__bridge AXUIElementRef)window, kAXTitleAttribute, &t);
+			BOOL match = t && [(__bridge id)t isEqual:title];
+			if (t) CFRelease(t);
+			if (!match) continue;
+			AXUIElementRef button = buttonIn((__bridge AXUIElementRef)window, wanted, 0);
+			if (!button) continue;
+			CFRelease(button);
+			found = 1;
+			break;
+		}
+		CFRelease(windows);
+	}
+	CFRelease(app);
+	return found;
+	}
+}
+
 // pressButton presses the first button with that description in the app's
 // windows: 0 pressed, 1 none found, 2 failed, with the error reading its
 // windows in axerr. ChatGPT (Electron) shows its page to Accessibility
@@ -284,6 +315,23 @@ func appValues(pid int, windowTitle, description string) ([]string, error) {
 		return nil, nil
 	}
 	return strings.Split(C.GoString(&buf[0]), "\n"), nil
+}
+
+// appHasButton is whether an app's windows with that title show a button with
+// that description.
+func appHasButton(pid int, windowTitle, description string) (bool, error) {
+	if C.axTrusted() == 0 {
+		return false, errNotTrusted()
+	}
+	ctitle, cdesc := C.CString(windowTitle), C.CString(description)
+	defer C.free(unsafe.Pointer(ctitle))
+	defer C.free(unsafe.Pointer(cdesc))
+	var axerr C.int
+	found := C.hasButton(C.pid_t(pid), ctitle, cdesc, &axerr) != 0
+	if refused(axerr) {
+		return false, errNotTrusted()
+	}
+	return found, nil
 }
 
 // pressAppButton presses a button in an app's windows by its description;

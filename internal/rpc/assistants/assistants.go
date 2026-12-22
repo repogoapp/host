@@ -32,8 +32,9 @@ type ListenParams struct {
 
 type StopParams struct {
 	ID string `json:"id"`
-	// Left is the caller leaving the Mac (closing Remote Desktop): its own
-	// session's end is then said to it, as an alert or a push.
+	// Left is the caller leaving the Mac (closing Remote Desktop): the voice
+	// then only pauses, the assistant staying open, and the device that
+	// started it is told, as an alert or a push.
 	Left bool `json:"left,omitempty"`
 }
 
