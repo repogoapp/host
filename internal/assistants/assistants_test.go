@@ -15,11 +15,14 @@ import (
 
 // fake is an assistant whose app follows each ask at once.
 type fake struct {
-	mu     sync.Mutex
-	state  State
-	err    error // what status answers instead, when set
-	said   string
-	starts int
+	mu      sync.Mutex
+	state   State
+	err     error // what status answers instead, when set
+	said    string
+	starts  int
+	listens int
+	onStart func()
+	idle    bool // muted, it shows only its open pill, as an idle Skydive does
 }
 
 func (*fake) company() string { return "example" }
@@ -39,10 +42,28 @@ func (f *fake) lines(context.Context) lines {
 }
 
 func (f *fake) start(context.Context) error {
+	if f.onStart != nil {
+		f.onStart()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.starts++
 	f.state = Listening
+	return nil
+}
+
+func (f *fake) listen(_ context.Context, on bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.listens++
+	switch {
+	case on:
+		f.state = Listening
+	case f.idle:
+		f.state = Open
+	default:
+		f.state = Muted
+	}
 	return nil
 }
 
@@ -101,6 +122,115 @@ func TestStartStop(t *testing.T) {
 	}
 	if _, err := s.Start(ctx, "nope", ""); !errors.Is(err, errkind.ErrNotFound) {
 		t.Errorf("unknown id: %v", err)
+	}
+}
+
+// Listen mutes and unmutes a running session, once each, and starts none.
+func TestListen(t *testing.T) {
+	f := &fake{state: Listening}
+	s := &Service{drivers: []driver{f}, events: &sink{}, log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		changing: make(chan struct{}, 1)}
+	ctx := t.Context()
+	for _, c := range []struct {
+		on   bool
+		want State
+	}{{false, Muted}, {false, Muted}, {true, Listening}, {true, Listening}} {
+		if a, err := s.Listen(ctx, "fake", c.on); err != nil || a.State != c.want {
+			t.Fatalf("listen %t: %+v, %v", c.on, a, err)
+		}
+	}
+	if f.listens != 2 {
+		t.Errorf("asked the app %d times, want 2", f.listens)
+	}
+	for _, st := range []State{Closed, Open, NotRunning} {
+		f.state = st
+		if _, err := s.Listen(ctx, "fake", true); !errors.Is(err, errkind.ErrUnavailable) {
+			t.Errorf("%s, listen: %v, want unavailable", st, err)
+		}
+		if a, err := s.Listen(ctx, "fake", false); err != nil || a.State != st {
+			t.Errorf("%s, stop listening: %+v, %v", st, a, err)
+		}
+	}
+	if f.listens != 2 {
+		t.Error("asked an assistant with no session")
+	}
+}
+
+// A paused session whose app shows only its open pill is still the session,
+// its device's too, until the pill is closed.
+func TestListenOffKeepsIdleSession(t *testing.T) {
+	f, events := &fake{state: Closed, idle: true}, &sink{}
+	s := New(events, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s.drivers = []driver{f}
+	ctx := t.Context()
+	if _, err := s.Start(ctx, "fake", "phone"); err != nil {
+		t.Fatal(err)
+	}
+	owned := func() bool {
+		s.owned.mu.Lock()
+		defer s.owned.mu.Unlock()
+		_, ok := s.owned.by["fake"]
+		return ok
+	}
+	for range 2 {
+		if a, err := s.Listen(ctx, "fake", false); err != nil || a.State != Muted {
+			t.Fatalf("pause: %+v, %v", a, err)
+		}
+		if a := s.publish(ctx)[0]; a.State != Muted || !owned() {
+			t.Fatalf("while paused: %+v, owned %t", a, owned())
+		}
+		if a, err := s.Listen(ctx, "fake", true); err != nil || a.State != Listening {
+			t.Fatalf("resume: %+v, %v", a, err)
+		}
+	}
+	for _, ev := range events.sent {
+		if st := ev.(Changed).Assistants[0].State; !st.Active() {
+			t.Errorf("sent %s during the session", st)
+		}
+	}
+	// Closed on the Mac while paused: over, and a later open pill isn't it.
+	if _, err := s.Listen(ctx, "fake", false); err != nil {
+		t.Fatal(err)
+	}
+	f.state = Closed
+	if a := s.publish(ctx)[0]; a.State != Closed || owned() {
+		t.Errorf("closed while paused: %+v, owned %t", a, owned())
+	}
+	f.state = Open
+	if a := s.publish(ctx)[0]; a.State != Open {
+		t.Errorf("opened later: %s, want open", a.State)
+	}
+}
+
+// Starting a paused session turns its voice on, and a read on the way there
+// still sees the session.
+func TestStartResumesAPausedSession(t *testing.T) {
+	f, events := &fake{state: Closed, idle: true}, &sink{}
+	s := New(events, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s.drivers = []driver{f}
+	ctx := t.Context()
+	if _, err := s.Start(ctx, "fake", "phone"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Listen(ctx, "fake", false); err != nil {
+		t.Fatal(err)
+	}
+	f.onStart = func() {
+		if a := s.publish(ctx)[0]; a.State != Muted {
+			t.Errorf("while resuming: %s, want muted", a.State)
+		}
+	}
+	if a, err := s.Start(ctx, "fake", "phone"); err != nil || a.State != Listening || f.starts != 2 {
+		t.Fatalf("resume: %+v, %v, %d starts", a, err, f.starts)
+	}
+	for _, ev := range events.sent {
+		if st := ev.(Changed).Assistants[0].State; !st.Active() {
+			t.Errorf("sent %s during the session", st)
+		}
+	}
+	f.state = Open
+	if a := s.publish(ctx)[0]; a.State != Open {
+		t.Errorf("still paused after resuming: %s", a.State)
 	}
 }
 

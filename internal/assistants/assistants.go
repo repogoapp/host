@@ -57,8 +57,9 @@ type lines struct {
 }
 
 // driver is one assistant app. status reads it, and lines what it shows
-// during a session; start and stop act and may wait on the app's own
-// steps, and the service waits for the state to follow.
+// during a session; start, listen and stop act and may wait on the app's own
+// steps, and the service waits for the state to follow. listen turns a running
+// session's hearing on or off.
 type driver interface {
 	id() string
 	name() string
@@ -66,6 +67,7 @@ type driver interface {
 	status(context.Context) (State, error)
 	lines(context.Context) lines
 	start(context.Context) error
+	listen(ctx context.Context, on bool) error
 	stop(context.Context) error
 }
 
@@ -83,8 +85,9 @@ type Permissions interface {
 }
 
 var (
-	ErrUnknown  = errkind.New(errkind.NotFound, "no such assistant")
-	errTimedOut = errkind.New(errkind.Unavailable, "the assistant didn't respond in time")
+	ErrUnknown   = errkind.New(errkind.NotFound, "no such assistant")
+	errNoSession = errkind.New(errkind.Unavailable, "the assistant has no session running")
+	errTimedOut  = errkind.New(errkind.Unavailable, "the assistant didn't respond in time")
 )
 
 const (
@@ -119,6 +122,9 @@ type Service struct {
 	// its screen, but they're still what it last did and said.
 	lastMu sync.Mutex
 	last   map[string]lines
+	// paused is each session Listen turned the hearing of off: an idle
+	// Skydive then shows only its open pill, which is still the session.
+	paused map[string]bool
 
 	// owned is which device started each session (owner.go).
 	owned ownership
@@ -157,10 +163,64 @@ func (s *Service) Get(ctx context.Context, id string) (Assistant, error) {
 // either way, as a start can come again during a reconnect (owner.go).
 func (s *Service) Start(ctx context.Context, id, device string) (Assistant, error) {
 	a, err := s.change(ctx, id, startTimeout, State.Active, driver.start)
+	// Paused until it listens: before that its open pill would read as over.
+	if a.State == Listening {
+		s.pause(id, false)
+	}
 	if err == nil {
 		s.own(id, device)
 	}
 	return a, err
+}
+
+// Listen turns a running session's hearing on or off and waits until it has:
+// off, the session goes on with what it was asked, Muted until it's turned
+// on again or closed. It never starts one: off without a session is a no-op.
+func (s *Service) Listen(ctx context.Context, id string, on bool) (Assistant, error) {
+	a, err := s.change(ctx, id, timeout, func(st State) bool { return (st == Listening) == on },
+		func(d driver, ctx context.Context) error {
+			if !s.read(ctx, d).State.Active() {
+				return errNoSession
+			}
+			// Before the press, so no read in between sees the session end.
+			if !on {
+				s.pause(id, true)
+			}
+			return d.listen(ctx, on)
+		})
+	// Still listening, it isn't paused; one that failed to resume still is.
+	if a.State == Listening {
+		s.pause(id, false)
+	}
+	return a, err
+}
+
+// pause records whether Listen has the session's hearing off.
+func (s *Service) pause(id string, on bool) {
+	s.lastMu.Lock()
+	defer s.lastMu.Unlock()
+	if !on {
+		delete(s.paused, id)
+		return
+	}
+	if s.paused == nil {
+		s.paused = map[string]bool{}
+	}
+	s.paused[id] = true
+}
+
+// held is st with a paused session's open pill read as Muted; closing the
+// pill ends the pause.
+func (s *Service) held(id string, st State) State {
+	s.lastMu.Lock()
+	defer s.lastMu.Unlock()
+	switch {
+	case st == Open && s.paused[id]:
+		return Muted
+	case st == Closed || st == NotRunning:
+		delete(s.paused, id)
+	}
+	return st
 }
 
 // Stop ends the session, closes the assistant and waits until it has.
@@ -219,9 +279,11 @@ func (s *Service) change(ctx context.Context, id string, limit time.Duration, do
 		}
 	}()
 
-	a = s.read(ctx, d)
+	// done goes by what the app shows: a paused open pill reads Muted, and a
+	// start still has its voice to turn on.
+	a, shown := s.look(ctx, d)
 	switch {
-	case done(a.State):
+	case done(shown):
 		return a, nil
 	case a.State == NotInstalled:
 		return a, errkind.New(errkind.Unavailable, a.Name+" isn't installed")
@@ -271,18 +333,25 @@ func (s *Service) find(id string) (driver, error) {
 // read is an assistant as it is now; one that can't be read is Unavailable.
 // During a session its lines are the latest it showed, kept once they fade.
 func (s *Service) read(ctx context.Context, d driver) Assistant {
-	a := Assistant{ID: d.id(), Name: d.name(), Company: d.company()}
-	st, err := d.status(ctx)
+	a, _ := s.look(ctx, d)
+	return a
+}
+
+// look is read, with the state the app itself shows, before held.
+func (s *Service) look(ctx context.Context, d driver) (a Assistant, shown State) {
+	a = Assistant{ID: d.id(), Name: d.name(), Company: d.company()}
+	shown, err := d.status(ctx)
+	st := s.held(a.ID, shown)
 	switch {
 	case err != nil:
 		a.State, a.Problem = Unavailable, err.Error()
-		return a
+		return a, shown
 	case !st.Active():
 		a.State = st
 		s.lastMu.Lock()
 		delete(s.last, a.ID)
 		s.lastMu.Unlock()
-		return a
+		return a, shown
 	}
 	a.State = st
 	now := d.lines(ctx)
@@ -297,7 +366,7 @@ func (s *Service) read(ctx context.Context, d driver) Assistant {
 	kept.heard = cmp.Or(now.heard, kept.heard)
 	s.last[a.ID] = kept
 	a.Action, a.Message, a.Heard = kept.action, kept.message, kept.heard
-	return a
+	return a, shown
 }
 
 // askAccess asks macOS for control an installed assistant lacks, as a

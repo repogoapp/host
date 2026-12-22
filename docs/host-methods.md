@@ -188,6 +188,26 @@ Result:
 - `message` string (omitted when empty)
 - `heard` string (omitted when empty)
 
+## `assistants.listen`
+
+Detached: runs to completion if the caller disconnects.
+
+Params:
+
+- `id` string
+- `on` bool
+
+Result:
+
+- `id` string
+- `name` string
+- `state` string
+- `company` string (omitted when empty)
+- `problem` string (omitted when empty)
+- `action` string (omitted when empty)
+- `message` string (omitted when empty)
+- `heard` string (omitted when empty)
+
 ## `assistants.stop`
 
 Detached: runs to completion if the caller disconnects.

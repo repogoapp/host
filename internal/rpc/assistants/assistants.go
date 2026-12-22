@@ -25,6 +25,11 @@ type StartParams struct {
 	ID string `json:"id"`
 }
 
+type ListenParams struct {
+	ID string `json:"id"`
+	On bool   `json:"on"`
+}
+
 type StopParams struct {
 	ID string `json:"id"`
 	// Left is the caller leaving the Mac (closing Remote Desktop): its own
@@ -44,6 +49,9 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "assistants.start", d.start, rpc.Detached, rpc.MCP, rpc.Asks("Start {{id}} listening on the Mac?"),
 		rpc.Tool("Start a voice assistant listening, by its id; waits until it is. A Skydive that isn't "+
 			"running is opened from ChatGPT first, which comes to the front. Asks the user first."), rpc.Write)
+	// Push to talk's, from a phone: off, the session goes on without hearing.
+	// No Tool: an agent turns hearing on only through start, which asks.
+	rpc.Add(r, "assistants.listen", d.listen, rpc.Detached)
 	rpc.Add(r, "assistants.stop", d.stop, rpc.Detached, rpc.MCP, rpc.Tool("End a voice assistant's session "+
 		"and hide it, by its id; it keeps running for the next start."), rpc.Write)
 }
@@ -64,6 +72,10 @@ func (d Deps) start(ctx context.Context, caller rpc.Caller, p StartParams) (assi
 		device = string(caller.Device)
 	}
 	return d.Assistants.Start(ctx, p.ID, device)
+}
+
+func (d Deps) listen(ctx context.Context, _ rpc.Caller, p ListenParams) (assistants.Assistant, error) {
+	return d.Assistants.Listen(ctx, p.ID, p.On)
 }
 
 func (d Deps) stop(ctx context.Context, caller rpc.Caller, p StopParams) (assistants.Assistant, error) {

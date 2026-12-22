@@ -28,11 +28,15 @@ const (
 	chatGPTOpen     = "Open Skydive"
 )
 
+// voiceGrace is how long an open pill may take to start its own voice.
+const voiceGrace = time.Second
+
 // The Session menu's items, by title: Skydive gives them no other names.
 const (
 	itemShowComposer = "Show Composer"
 	itemHideComposer = "Hide Composer"
 	itemStopAndHide  = "Stop Skydive and Hide Composer"
+	itemStartVoice   = "Start Voice"
 	itemStopVoice    = "Stop Voice"
 	itemStop         = "Stop Skydive"
 )
@@ -110,8 +114,42 @@ func (d skydive) start(ctx context.Context) error {
 			return nil
 		}
 	}
-	_, err = syscmd.Output(ctx, 5*time.Second, "open", "-g", "-b", skydiveBundleID)
-	return err
+	if st, err := d.status(ctx); err != nil {
+		return err
+	} else if st != Open {
+		if _, err := syscmd.Output(ctx, 5*time.Second, "open", "-g", "-b", skydiveBundleID); err != nil {
+			return err
+		}
+	}
+	return voiceOn(ctx, d.status, func() error { return d.listen(ctx, true) })
+}
+
+// voiceOn waits for the session, pressing Start Voice when only the pill
+// comes up: closed with its voice off, Skydive opens with it off again. An
+// open pill gets a moment first, as one on its way to a session shows it too,
+// and another press if the first came too early.
+func voiceOn(ctx context.Context, status func(context.Context) (State, error), press func() error) error {
+	var openSince time.Time
+	return poll(ctx, func() (bool, error) {
+		st, err := status(ctx)
+		if err != nil || st.Active() {
+			return err == nil, err
+		}
+		switch {
+		case st != Open:
+			openSince = time.Time{}
+		case openSince.IsZero():
+			openSince = time.Now()
+		case time.Since(openSince) >= voiceGrace:
+			openSince = time.Now()
+			// Its item is gone when the session began since the read, which
+			// the next one sees.
+			if err := press(); errors.Is(err, errkind.ErrDenied) {
+				return false, err
+			}
+		}
+		return false, nil
+	})
 }
 
 // openFromChatGPT launches Skydive the one way there is: ChatGPT's Open
@@ -182,6 +220,24 @@ func skydiveStatus(text string) bool {
 	}
 	word := strings.TrimRight(text, "…. ")
 	return word != text && !strings.Contains(word, " ")
+}
+
+// listen presses the Session menu's Start Voice or Stop Voice; the session
+// runs on either way. Closed shows Start Voice too, so the service asks only
+// during a session.
+func (skydive) listen(_ context.Context, on bool) error {
+	pid, err := skydivePID()
+	if err != nil {
+		return err
+	}
+	if pid == 0 {
+		return errNoSession
+	}
+	item := itemStopVoice
+	if on {
+		item = itemStartVoice
+	}
+	return pressAppMenu(pid, skydiveMenu, item)
 }
 
 // stop ends the session and hides the composer, so Skydive is back to
