@@ -116,3 +116,20 @@ func TestAppsSeesEachChangeOnTheNextCall(t *testing.T) {
 	}
 	expect("deleted")
 }
+
+// An object of another kind before the first configuration doesn't take its place.
+func TestXcodeConfigurationsAfterAnotherObject(t *testing.T) {
+	object := func(id, comment, body string) string {
+		return "\t\t" + id + " /* " + comment + " */ = {\n\t\t\tisa = " + body + "\n\t\t};\n"
+	}
+	apps := parseXcode("/p/Shop.xcodeproj", []byte(
+		object("T1", "Shop", "PBXNativeTarget;\n\t\t\tbuildConfigurationList = L1 /* x */;\n\t\t\tname = Shop;\n\t\t\tproductType = \"com.apple.product-type.application\";")+
+			object("P1", "Project object", "PBXProject;\n\t\t\tbuildConfigurationList = L1 /* x */;")+
+			object("S1", "Sources", "PBXSourcesBuildPhase;\n\t\t\tfiles = (\n\t\t\t);")+
+			object("C1", "Debug", "XCBuildConfiguration;\n\t\t\tbuildSettings = {\n\t\t\t};\n\t\t\tname = Debug;")+
+			object("C2", "Release", "XCBuildConfiguration;\n\t\t\tbuildSettings = {\n\t\t\t};\n\t\t\tname = Release;")+
+			object("L1", "x", "XCConfigurationList;\n\t\t\tbuildConfigurations = (\n\t\t\t\tC1 /* Debug */,\n\t\t\t\tC2 /* Release */,\n\t\t\t);")))
+	if len(apps) != 1 || !slices.Equal(apps[0].configs, []string{"Debug", "Release"}) {
+		t.Fatalf("got %+v", apps)
+	}
+}

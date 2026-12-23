@@ -39,7 +39,7 @@ func androidApp(path string) (App, bool) {
 }
 
 var (
-	pbxObject  = regexp.MustCompile(`(?ms)^\t\t([0-9A-Za-z_]+)(?: /\*.*?\*/)? = \{\n\t\t\tisa = (PBXNativeTarget|XCConfigurationList|XCBuildConfiguration|PBXProject);\n(.*?)^\t\t\};`)
+	pbxObject  = regexp.MustCompile(`(?ms)^\t\t([0-9A-Za-z_]+)(?: /\*[^\n]*\*/)? = \{\n\t\t\tisa = (PBXNativeTarget|XCConfigurationList|XCBuildConfiguration|PBXProject);\n(.*?)^\t\t\};`)
 	pbxSetting = regexp.MustCompile(`(?m)^\s*"?([A-Za-z_]+)"? = "?(.*?)"?;$`)
 	pbxConfigs = regexp.MustCompile(`(?s)buildConfigurations = \((.*?)\)`)
 	pbxID      = regexp.MustCompile(`(?m)^\s*([0-9A-Za-z_]+)`)
