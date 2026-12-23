@@ -155,3 +155,21 @@ func TestOnDemandReadsOnlyWhenOpen(t *testing.T) {
 		t.Fatalf("open and stale = %+v after %d calls", got, f.calls)
 	}
 }
+
+// The read at start fills a chat's ring for an on-demand agent, and leaves the
+// others to their first call.
+func TestReadOnDemandFillsTheRing(t *testing.T) {
+	reading := Usage{Available: true, CapturedAtMS: 1, Windows: []Window{{ID: "w"}}}
+	f := &onDemand{fixture{next: reading}}
+	s := New(f)
+	s.ReadOnDemand(t.Context())
+	if got := s.One(t.Context(), "fixture", false); got.CapturedAtMS != 1 || f.calls != 1 {
+		t.Fatalf("closed after the start read = %+v after %d calls", got, f.calls)
+	}
+
+	plain := &fixture{next: reading}
+	New(plain).ReadOnDemand(t.Context())
+	if plain.calls != 0 {
+		t.Fatalf("an ordinary agent was read %d times at start", plain.calls)
+	}
+}

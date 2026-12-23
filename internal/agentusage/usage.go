@@ -145,8 +145,8 @@ type Provider interface {
 
 // OnDemand is a Provider whose read starts its CLI as a whole signed-in
 // session (Antigravity's `agy -p /usage`), which can open a browser to sign in
-// again. It is read only when the user opens the limits (All's open); other
-// calls answer its last reading.
+// again. It is read once as the host starts (ReadOnDemand) and when the user
+// opens the limits (All's open); other calls answer its last reading.
 type OnDemand interface {
 	OnDemand()
 }
@@ -199,8 +199,8 @@ func New(providers ...Provider) *Service {
 }
 
 // All reports every provider concurrently, so a slow one does not hold up the
-// popover. open is the user looking at the limits: only then are OnDemand
-// providers read.
+// popover. open is the user looking at the limits: only then does it read
+// OnDemand providers.
 func (s *Service) All(ctx context.Context, open bool) []Usage {
 	return par.Map(s.providers, 0, func(p Provider) Usage { return s.One(ctx, p.Kind(), open) })
 }
@@ -237,6 +237,17 @@ func (s *Service) One(ctx context.Context, kind agent.Kind, open bool) Usage {
 	}
 	s.mu.Unlock()
 	return s.read(ctx, kind)
+}
+
+// ReadOnDemand reads each OnDemand provider once. The host runs it as it
+// starts, so a chat's ring has numbers before the user first opens the limits.
+func (s *Service) ReadOnDemand(ctx context.Context) {
+	par.Map(s.providers, 0, func(p Provider) Usage {
+		if !s.onDemand(p.Kind()) {
+			return Usage{}
+		}
+		return s.read(ctx, p.Kind())
+	})
 }
 
 func (s *Service) onDemand(kind agent.Kind) bool {

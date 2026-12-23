@@ -19,8 +19,8 @@ import (
 // quota and saves no conversation. agy asks Google with its own sign-in.
 
 // OnDemand: agy's /usage is a whole signed-in session, which opens Google's
-// sign-in page when its token doesn't refresh, so it runs only when the user
-// opens the limits.
+// sign-in page when its token doesn't refresh, so it runs only as the
+// host starts and when the user opens the limits.
 func (p *Provider) OnDemand() {}
 
 // Usage is the account's 5-hour and weekly limits per group of models, or

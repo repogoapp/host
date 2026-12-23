@@ -268,6 +268,7 @@ func (h *Host) Start() {
 	h.Services.Usage.ReadCommits(commitSource{h.db})
 	h.spawn(h.Services.Usage.Run)
 	h.spawn(func(ctx context.Context) {
+	h.spawn(h.Services.AgentUsage.ReadOnDemand)
 		everyMinute(ctx, h.Services.Schedules.Tick, h.Services.Reminders.Tick, h.Services.Uploads.Sweep, h.Services.Connect.Tick)
 	})
 	h.spawn(h.Services.Plugins.RunCrons)
