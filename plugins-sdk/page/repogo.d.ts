@@ -1,8 +1,22 @@
-// `window.repogo`: what the RepoGo app gives a project's own HTML pages (an
-// .html page a card's page: link opens). Not on web pages or browser tabs. Calls go
-// through the app to the environment's plugins, the same way cards do.
+// Written by RepoGo's apps/page-bridge (bun run build), from src/api.ts. Don't edit.
+
+// `window.repogo`: what the RepoGo app gives an HTML page's own scripts: an
+// .html page a card's page: link opens, and HTML drawn in a chat reply. Not on
+// web pages or browser tabs. Calls go through the app to the environment's
+// plugins and MCP servers, the same way cards do.
+//
+// It has the attributes' own verbs: `load` is `data-load`, `action` is
+// `data-action`, and `call` reads or runs a method once.
+//
+// A script may read whenever it likes. Anything else (a method that changes
+// something, sending a message, opening a page or a file) runs only while
+// the user is touching the page, as its button would: at any other time it
+// answers `{ error: { code: "NEEDS_TAP" } }`.
 //
 // Reference it from a page's script:  /// <reference path="…/repogo.d.ts" />
+//
+// `repogo.ts` is held to these types, and the plugins SDK's `repogo.d.ts` is
+// this file as written by the build.
 
 /** A plugin's refusal: a code, a sentence, and messages by input field ("/title"). */
 export type RepogoError = {
@@ -16,29 +30,49 @@ export type RepogoAnswer<T = unknown> = { result: T } | { error: RepogoError };
 
 export type Repogo = {
   /**
-   * Runs `<plugin>.<method>` (a query or a mutation) once.
-   * Resolves with the plugin's result or its refusal; never rejects for a refusal.
-   * A method the plugin guards with a question answers `{ error: { code: "CONFIRM", message } }`:
-   * ask the user `message`, then call again with `{ confirmed: true }`.
+   * `data-load`, from a script. Keeps a read live: `onData` runs with its
+   * answer now, and again each time it changes, from any page, card or
+   * agent. A plugin's method is pushed as it changes; an MCP tool is read
+   * again on reconnect and after a write. Returns a function that ends it;
+   * leaving the page ends it too.
    */
-  call<T = unknown>(
-    method: string, input?: Record<string, unknown>, options?: { confirmed?: boolean },
-  ): Promise<RepogoAnswer<T>>;
-
-  /**
-   * Keeps a query live: `onData` runs with its answer now, and again each time
-   * a write changes it, from any page, card or agent. Returns a function that
-   * ends the subscription; leaving the page ends it too.
-   */
-  subscribe<T = unknown>(
+  load<T = unknown>(
     method: string,
     input: Record<string, unknown>,
     onData: (result: T | null, error: RepogoError | null) => void,
   ): () => void;
-  subscribe<T = unknown>(method: string, onData: (result: T | null, error: RepogoError | null) => void): () => void;
+  load<T = unknown>(method: string, onData: (result: T | null, error: RepogoError | null) => void): () => void;
 
-  /** Opens a web page in the project's browser, reusing the tab on that site unless `newTab`. */
+  /**
+   * Reads or runs a method once, named as a card names it (`plugin:notes.list`,
+   * `mcp:linear.get_issue`). Resolves with its result or its refusal; never
+   * rejects for a refusal. A method the plugin guards with a question is
+   * asked by the app, never by the page: a no answers
+   * `{ error: { code: "DECLINED" } }`.
+   */
+  call<T = unknown>(method: string, input?: Record<string, unknown>): Promise<RepogoAnswer<T>>;
+
+  /**
+   * `data-action`, from a script: what a button can do, written the same way
+   * (`send:Deploy it`, `append:…`, `copy:…`, `share:…`, `open:https://…`,
+   * `file:docs/a.md`, `page:…`, `chat:<id>`, or a method, which is `call`).
+   * Resolves `{ result: null }` once done. A page's own state (`set:`,
+   * `toggle:`) is the page's to change.
+   */
+  action<T = unknown>(action: string, input?: Record<string, unknown>): Promise<RepogoAnswer<T>>;
+
+  /**
+   * Calls `apply` with the app's theme now and on every change. Returns a
+   * function that stops it. On a plugin's page; a chat reply has no theme to give yet.
+   */
+  onTheme(apply: (theme: Record<string, unknown>) => void): () => void;
+
+  /** @deprecated `load`, under its earlier name. */
+  subscribe: Repogo["load"];
+  /** @deprecated `action("open:…")` opens a web page; this opens it in the project's browser, on a tap. */
   browse(url: string, options?: { newTab?: boolean }): void;
+  /** @deprecated `action("file:…")`. Opens a file in the app's viewer, on a tap. */
+  openFile(path: string, options?: { line?: number }): void;
 };
 
 declare global {

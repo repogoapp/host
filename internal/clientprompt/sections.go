@@ -48,6 +48,7 @@ func Sections(c device.Client, plugins Plugins, servers []string) []Section {
 		{"response.md", "Response rules", []requirement{feature("markdown")}},
 		{"markdown.md", "Markdown", []requirement{feature("markdown")}},
 		{"mermaid.md", "Mermaid", []requirement{feature("mermaid")}},
+		{"svg.md", "SVG", []requirement{feature("svg")}},
 		{"math.md", "Math", []requirement{feature("math")}},
 		{"cards_connect.md", "Keys and sign-in", []requirement{cards, feature("repogo")}},
 		{"cards.md", "Cards", []requirement{cards}},

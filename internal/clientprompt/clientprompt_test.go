@@ -24,6 +24,7 @@ func TestForPicksByRenderingFeature(t *testing.T) {
 	}{
 		{"markdown", "- Files and folders:"},
 		{"mermaid", "```mermaid"},
+		{"svg", "```svg"},
 		{"math", "# Math"},
 		{"cards", "Use these tags:"},
 	}
