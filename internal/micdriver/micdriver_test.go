@@ -65,13 +65,3 @@ func TestState(t *testing.T) {
 		}
 	}
 }
-
-func TestOsascriptError(t *testing.T) {
-	m := osascriptError.FindStringSubmatch("0:142: execution error: RepoGo Mic isn't signed by RepoGo; not installed. (1)")
-	if m == nil || m[1] != "RepoGo Mic isn't signed by RepoGo; not installed." || m[2] != "1" {
-		t.Fatalf("got %q", m)
-	}
-	if m := osascriptError.FindStringSubmatch("0:142: execution error: User canceled. (-128)"); m == nil || m[2] != "-128" {
-		t.Fatalf("cancel: got %q", m)
-	}
-}

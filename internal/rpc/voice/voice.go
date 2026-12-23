@@ -26,7 +26,7 @@ var installing sync.Mutex
 
 func Register(r *rpc.Router) {
 	rpc.Add(r, "voice.status", status)
-	// Local: the password dialog shows on the Mac, for someone at it.
+	// Local: Installer opens on the Mac, for someone at it.
 	// Detached: a driver copied in with Core Audio not yet restarted is
 	// worse than an install that finishes unobserved.
 	rpc.Add(r, "voice.install", install, rpc.Local, rpc.Detached)
@@ -39,7 +39,7 @@ func status(context.Context, rpc.Caller, rpc.None) (StatusResult, error) {
 	return StatusResult{State: micdriver.Read().State()}, nil
 }
 
-// install installs or updates RepoGo Mic after macOS's password dialog.
+// install installs or updates RepoGo Mic in macOS's Installer.
 func install(ctx context.Context, c rpc.Caller, _ rpc.None) (StatusResult, error) {
 	if runtime.GOOS != "darwin" {
 		return StatusResult{}, errkind.New(errkind.Unavailable, "RepoGo Mic needs a Mac")
@@ -48,7 +48,7 @@ func install(ctx context.Context, c rpc.Caller, _ rpc.None) (StatusResult, error
 		return StatusResult{}, errkind.New(errkind.Unavailable, "RepoGo Mic is already being installed")
 	}
 	defer installing.Unlock()
-	if err := micdriver.Install(ctx, micdriver.Dialog); err != nil {
+	if err := micdriver.Installer(ctx); err != nil {
 		return StatusResult{}, err
 	}
 	return status(ctx, c, rpc.None{})

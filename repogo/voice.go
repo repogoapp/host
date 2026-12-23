@@ -43,7 +43,7 @@ func voiceCommand(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	case "on":
 		fmt.Println("Installing RepoGo Mic. Sound on this Mac, calls and recordings included, stops briefly\n" +
 			"while Core Audio restarts; if a phone's mic is on in Remote Desktop, turn it off and on again after.")
-		if err := micdriver.Install(ctx, micdriver.Terminal); err != nil {
+		if err := micdriver.Install(ctx); err != nil {
 			return err
 		}
 		fmt.Println("RepoGo Mic is installed. When you turn on the mic in Remote Desktop, it becomes this\n" +
@@ -101,7 +101,7 @@ func offerVoice(ctx context.Context) {
 		"It installs RepoGo Mic and asks for your password (later: repogo voice on).", false) != nil {
 		return
 	}
-	if err := micdriver.Install(ctx, micdriver.Terminal); err != nil {
+	if err := micdriver.Install(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return
 	}

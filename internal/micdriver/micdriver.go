@@ -2,7 +2,8 @@
 // that lets a phone's mic be a Mac's default input (`repogo voice` and the
 // desktop app's Voice apps page). The driver ships inside RepoGo Host.app;
 // installing copies it where Core Audio loads drivers from, which needs the
-// user's password.
+// user's password: at a terminal through sudo, and from the desktop app in
+// macOS's Installer, with the signed package that ships beside the driver.
 package micdriver
 
 import (
@@ -13,7 +14,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/repogoapp/host/internal/errkind"
@@ -156,13 +156,9 @@ const removeScript = `set -e
 /bin/rm -rf "$1"
 if /usr/bin/pgrep -x coreaudiod >/dev/null; then /usr/bin/killall coreaudiod; fi`
 
-// Root runs script as root with args as $1…, asking for the user's password
-// its own way: Terminal or Dialog.
-type Root func(ctx context.Context, script string, args ...string) error
-
-// Install puts the bundled driver in place, asking for the user's password
-// through root, and waits for Core Audio to show RepoGo Mic.
-func Install(ctx context.Context, root Root) error {
+// Install puts the bundled driver in place, asking for the user's password at
+// the terminal, and waits for Core Audio to show RepoGo Mic.
+func Install(ctx context.Context) error {
 	bundle, err := Bundled()
 	if err != nil {
 		return err
@@ -171,7 +167,7 @@ func Install(ctx context.Context, root Root) error {
 	if release.IsDev() {
 		want = "" // signed ad hoc by scripts/build-mic-driver.sh
 	}
-	if err := root(ctx, installScript, bundle, Installed, want); err != nil {
+	if err := terminal(ctx, installScript, bundle, Installed, want); err != nil {
 		return errors.New("RepoGo Mic wasn't installed: " + err.Error())
 	}
 	return waitLoaded(ctx)
@@ -181,56 +177,77 @@ func Install(ctx context.Context, root Root) error {
 // A default input that can't be changed back is reported, not fatal.
 func Remove(ctx context.Context) (leftDefault error, err error) {
 	leftDefault = capture.LeaveRepoGoMic()
-	if err := Terminal(ctx, removeScript, Installed); err != nil {
+	if err := terminal(ctx, removeScript, Installed); err != nil {
 		return leftDefault, errors.New("RepoGo Mic wasn't removed: " + err.Error())
 	}
 	return leftDefault, nil
 }
 
-// Terminal runs script as root through sudo, asking for the user's password
+// terminal runs script as root through sudo, asking for the user's password
 // at the terminal. -k uses no earlier sudo and leaves none behind for later ones.
-func Terminal(ctx context.Context, script string, args ...string) error {
+func terminal(ctx context.Context, script string, args ...string) error {
 	cmd := exec.CommandContext(ctx, "/usr/bin/sudo", append([]string{"-k", "/bin/sh", "-c", script, "sh"}, args...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
 }
 
-// dialogScript runs argv's script as root after macOS's own password dialog,
-// quoting every argument, so nothing passed in is read as shell.
-const dialogScript = `on run argv
-	set cmd to "/bin/sh -c " & quoted form of (item 2 of argv) & " sh"
-	repeat with a in rest of rest of argv
-		set cmd to cmd & " " & quoted form of (a as text)
-	end repeat
-	do shell script cmd with prompt (item 1 of argv) with administrator privileges
-end run`
-
-// dialogPrompt is what the password dialog says RepoGo wants.
-const dialogPrompt = "RepoGo wants to install RepoGo Mic, so your phone's mic can be this Mac's default input."
-
-// ErrCanceled is the password dialog closed with Cancel.
+// ErrCanceled is Installer closed before it installed RepoGo Mic. Shipped
+// desktop apps know a cancel by this text and show no error for it.
 var ErrCanceled = errkind.New(errkind.Denied, "the password dialog was canceled")
 
-// Dialog runs script as root after macOS's password dialog, for a host
-// someone uses from the desktop app rather than a terminal.
-func Dialog(ctx context.Context, script string, args ...string) error {
-	out, err := exec.CommandContext(ctx, "/usr/bin/osascript", append([]string{"-e", dialogScript, dialogPrompt, script}, args...)...).CombinedOutput()
-	if err == nil {
-		return nil
-	}
-	m := osascriptError.FindStringSubmatch(strings.TrimSpace(string(out)))
-	switch {
-	case m == nil:
+// Installer opens RepoGo Mic's package in macOS's Installer, for a host
+// someone uses from the desktop app, and returns once Core Audio has the
+// driver or Installer closes. An administrator script would ask for the same
+// password, but under a warning that Apple can't verify it.
+func Installer(ctx context.Context) error {
+	driver, err := Bundled()
+	if err != nil {
 		return err
-	case m[2] == "-128":
-		return ErrCanceled
 	}
-	return errors.New(m[1])
+	// A copy: Installer offers to trash the package it installed, and the
+	// shipped one is part of the app's signature.
+	dir, err := os.MkdirTemp("", "repogo-mic-")
+	if err != nil {
+		return err
+	}
+	pkg := filepath.Join(dir, "RepoGo Mic.pkg")
+	shipped, err := os.ReadFile(filepath.Join(filepath.Dir(driver), "RepoGoMic.pkg"))
+	if err == nil {
+		err = os.WriteFile(pkg, shipped, 0o600)
+	}
+	if err != nil {
+		os.RemoveAll(dir)
+		return errors.New("this host has no RepoGo Mic installer: " + err.Error())
+	}
+	// -W returns when this Installer (-n) quits, whether or not it installed.
+	cmd := exec.Command("/usr/bin/open", "-n", "-W", "-a", "Installer", pkg)
+	if err := cmd.Start(); err != nil {
+		os.RemoveAll(dir)
+		return err
+	}
+	closed := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		os.RemoveAll(dir)
+		close(closed)
+	}()
+	for {
+		if Read().State() == StateReady {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-closed:
+			// Core Audio may still be starting again.
+			if _, err := os.Stat(Installed); err != nil || Version(Installed) != Version(driver) {
+				return ErrCanceled
+			}
+			return waitLoaded(ctx)
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
 }
-
-// osascriptError is a failed script's message and code: "0:42: execution
-// error: RepoGo Mic isn't signed by RepoGo; not installed. (1)".
-var osascriptError = regexp.MustCompile(`execution error: (.*) \((-?\d+)\)$`)
 
 // waitLoaded waits for Core Audio to load RepoGo Mic after its restart.
 func waitLoaded(ctx context.Context) error {
