@@ -75,8 +75,8 @@ func run(ctx context.Context, log *slog.Logger, port int, lan bool, relayFlag *s
 		return err
 	}
 	h.Start()
-	if release.InApp() != "" {
-		go watchAppReplaced(ctx, log, h.Services.Updates.Replaced)
+	if exe, err := os.Executable(); err == nil && release.DesktopApp(exe) != "" {
+		go watchApp(ctx, log, exe, h.Services.Updates.Replaced, func() { stopDeleted(ctx, log) })
 	}
 	// The terminal runs CLIs by name: link them and put ~/.local/bin on its PATH.
 	go h.Services.Tools.FixCommands(ctx)
