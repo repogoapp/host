@@ -12,6 +12,7 @@ import (
 )
 
 type fakeSystem struct {
+	desktop                               bool
 	idle, flag, allowed, isHot, onBattery bool
 	percent                               int
 	lidCalls                              int
@@ -33,7 +34,7 @@ func (f *fakeSystem) setLid(_ context.Context, on bool) error {
 }
 
 func (f *fakeSystem) battery(context.Context) (Battery, error) {
-	return Battery{Present: true, Percent: f.percent, PluggedIn: !f.onBattery}, f.battErr
+	return Battery{Present: !f.desktop, Percent: f.percent, PluggedIn: !f.onBattery}, f.battErr
 }
 
 func newTestKeeper(t *testing.T, sys *fakeSystem, paired *bool) (*Keeper, string) {
@@ -89,7 +90,7 @@ func TestLidHoldNeedsTheRule(t *testing.T) {
 func TestHeatAndLowBatteryReleaseTheLid(t *testing.T) {
 	for name, sys := range map[string]*fakeSystem{
 		"hot":         {allowed: true, percent: 80, isHot: true},
-		"low battery": {allowed: true, percent: 19, onBattery: true},
+		"low battery": {allowed: true, percent: LowBattery - 1, onBattery: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			paired := true
@@ -107,12 +108,35 @@ func TestHeatAndLowBatteryReleaseTheLid(t *testing.T) {
 			}
 		})
 	}
-	sys := &fakeSystem{allowed: true, percent: 10}
+	sys := &fakeSystem{allowed: true, percent: LowBattery - 1}
 	paired := true
 	k, _ := newTestKeeper(t, sys, &paired)
 	k.reconcile(t.Context())
 	if !sys.flag {
 		t.Fatal("a low battery on AC power released the lid")
+	}
+}
+
+// A closed Mac sleeps the moment its lid is let go, so the phones are told first.
+func TestLowBatteryIsReportedBeforeTheLidIsLetGo(t *testing.T) {
+	sys := &fakeSystem{allowed: true, percent: LowBattery, onBattery: true}
+	paired := true
+	k, _ := newTestKeeper(t, sys, &paired)
+	k.reconcile(t.Context())
+	if !sys.flag {
+		t.Fatalf("lid not held at %d%%", LowBattery)
+	}
+	told := false
+	k.onChange = func(b Battery) {
+		if !sys.flag {
+			t.Error("the lid was let go before the reading was reported")
+		}
+		told = b.Low(LowBattery)
+	}
+	sys.percent = LowBattery - 1
+	k.reconcile(t.Context())
+	if !told || sys.flag {
+		t.Fatalf("told=%v flag=%v, want the phones told and the lid let go", told, sys.flag)
 	}
 }
 
@@ -216,7 +240,7 @@ func TestUnreadableBatteryKeepsTheLidAndTheLastReading(t *testing.T) {
 	calls := 0
 	k.onChange = func(Battery) { calls++ }
 	k.reconcile(t.Context())
-	sys.percent, sys.onBattery, sys.battErr = 5, true, errors.New("pmset: exit status 1")
+	sys.percent, sys.onBattery, sys.battErr = LowBattery-1, true, errors.New("pmset: exit status 1")
 	k.reconcile(t.Context())
 	if !sys.flag {
 		t.Fatal("an unreadable battery released the lid")
@@ -279,5 +303,30 @@ func TestBatteryDoesNotWaitOnAHoldInProgress(t *testing.T) {
 	<-done
 	if b, ok := k.Battery(); !ok || b.Percent != 80 {
 		t.Fatalf("Battery = %+v, %v after the tick", b, ok)
+	}
+}
+
+func TestKeepAwakeState(t *testing.T) {
+	for want, sys := range map[string]*fakeSystem{
+		StateUnsupported: {desktop: true, allowed: true},
+		StateOff:         {},
+		StateOn:          {allowed: true},
+	} {
+		if got, err := readKeepAwake(t.Context(), sys); err != nil || got.State != want {
+			t.Errorf("state = %q, %v; want %q", got.State, err, want)
+		}
+	}
+}
+
+func TestDialogErrorTellsACancelFromAFailure(t *testing.T) {
+	failed := errors.New("exit status 1")
+	if err := dialogError("0:12: execution error: User canceled. (-128)\n", failed); !errors.Is(err, ErrCanceled) {
+		t.Errorf("cancel read as %v", err)
+	}
+	if err := dialogError("execution error: visudo: syntax error (1)", failed); err == nil || errors.Is(err, ErrCanceled) {
+		t.Errorf("failure read as %v", err)
+	}
+	if err := dialogError("", nil); err != nil {
+		t.Errorf("success read as %v", err)
 	}
 }

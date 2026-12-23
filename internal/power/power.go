@@ -31,9 +31,11 @@ const SudoersPath = "/etc/sudoers.d/repogo"
 const (
 	pmset    = "/usr/bin/pmset"
 	interval = 30 * time.Second
-	// Below this on battery the lid hold lets the Mac sleep rather than drain it.
-	lowBattery = 20
 )
+
+// LowBattery is the percent below which, on battery, the lid hold lets the
+// Mac sleep: it leaves enough for a clean sleep rather than a dead battery.
+const LowBattery = 5
 
 // system is the machine: system_darwin.go, or a fake in tests.
 type system interface {
@@ -55,8 +57,8 @@ type Battery struct {
 	PluggedIn bool `json:"plugged_in"`
 }
 
-// low reports whether the battery alone is running the Mac, below percent.
-func (b Battery) low(percent int) bool { return b.Present && !b.PluggedIn && b.Percent < percent }
+// Low reports whether the battery alone is running the Mac, below percent.
+func (b Battery) Low(percent int) bool { return b.Present && !b.PluggedIn && b.Percent < percent }
 
 type Keeper struct {
 	log    *slog.Logger
@@ -136,18 +138,33 @@ func (k *Keeper) Release() {
 	}
 }
 
+// reconcile reports the battery before it sets the holds: a closed Mac sleeps
+// as its lid is let go, and the phones hear why only if told first.
 func (k *Keeper) reconcile(ctx context.Context) {
-	if b, changed := k.holdAll(ctx); changed {
+	b, err := k.sys.battery(ctx)
+	if err == nil && k.moved(b) {
 		k.onChange(b)
 	}
+	k.holdAll(ctx, b, err)
 }
 
-// holdAll sets both holds and reports the battery if it moved since last time.
-func (k *Keeper) holdAll(ctx context.Context) (Battery, bool) {
+// moved keeps b as the last reading and reports whether it differs from the one before.
+func (k *Keeper) moved(b Battery) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.hasBatt && b == k.batt {
+		return false
+	}
+	k.batt, k.hasBatt = b, true
+	return true
+}
+
+// holdAll sets both holds for a battery reading, or the error reading it.
+func (k *Keeper) holdAll(ctx context.Context, b Battery, err error) {
 	k.hold.Lock()
 	defer k.hold.Unlock()
 	if k.closed {
-		return Battery{}, false
+		return
 	}
 	want := k.wanted()
 	k.setIdle(want)
@@ -155,25 +172,14 @@ func (k *Keeper) holdAll(ctx context.Context) (Battery, bool) {
 	hot := k.sys.hot()
 	// An unreadable battery is not a low one: the lid hold stands and the
 	// phones keep the last reading.
-	b, err := k.sys.battery(ctx)
 	if err != nil {
 		k.fail("read battery failed", err)
 	}
-	lid := want && k.sys.lidAllowed() && !hot && (err != nil || !b.low(lowBattery))
+	lid := want && k.sys.lidAllowed() && !hot && (err != nil || !b.Low(LowBattery))
 	if lid != k.lid && k.setLid(ctx, lid) {
 		k.log.Info("lid sleep hold", "on", lid, "paired", want, "hot", hot,
 			"battery", b.Percent, "plugged_in", b.PluggedIn)
 	}
-	if err != nil {
-		return Battery{}, false
-	}
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if k.hasBatt && b == k.batt {
-		return Battery{}, false
-	}
-	k.batt, k.hasBatt = b, true
-	return b, true
 }
 
 func (k *Keeper) setIdle(on bool) {

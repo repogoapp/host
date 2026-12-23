@@ -417,7 +417,7 @@ func runUninstall(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	// Removing the rule needs sudo's password, so only with someone at the terminal.
 	if !flagBool(fs, "yes") && stdin.terminal() {
 		fmt.Println("Removing the lid-hold sudoers rule; this asks for your password.")
-		if err := power.Disable(ctx); err == nil {
+		if err := power.Disable(ctx, power.Terminal); err == nil {
 			fmt.Println("Lid hold removed. The Mac sleeps when its lid closes.")
 			return nil
 		}

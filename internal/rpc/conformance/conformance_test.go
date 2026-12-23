@@ -118,6 +118,8 @@ var unchecked = map[string]string{
 	"host.tls_rotate":      "replaces the host's TLS key and drops passthrough sockets; covered in internal/hosttls and internal/wsserver remote_test",
 	"host.permissions":     "local only; runs a fresh probe of macOS permissions, covered in internal/permissions",
 	"host.permissions_ask": "local only; shows a macOS dialog and opens System Settings, covered in internal/permissions",
+	"host.keep_awake":      "local only; reads the Mac's battery and sudoers rule, covered in internal/power",
+	"host.set_keep_awake":  "local only; shows macOS's password dialog and edits sudoers, covered in internal/power",
 	"catalog.read":         "probes every agent CLI as host.setup does; covered with fakes in the catalog family suite",
 
 	"assistants.list":   "reads the user's assistant apps through Accessibility; covered with a fake driver in internal/assistants",

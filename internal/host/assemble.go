@@ -899,11 +899,14 @@ func (h *Host) setupChanged() {
 	}, true))
 }
 
-// batteryChanged tells every paired phone the battery moved; a low one wakes them.
+// batteryChanged tells every paired phone the battery moved; a low one wakes
+// them. The keeper waits on it to let the lid go, so a stuck relay can't hold it.
 func (h *Host) batteryChanged(b power.Battery) {
 	h.emitter.All(b)
 	if h.alerts != nil {
-		h.alerts.Battery(h.ctx, b)
+		ctx, cancel := context.WithTimeout(h.ctx, 10*time.Second)
+		defer cancel()
+		h.alerts.Battery(ctx, b)
 	}
 }
 

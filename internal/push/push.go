@@ -29,7 +29,8 @@ import (
 )
 
 // The low-battery alert goes out once as the Mac's battery alone drops below
-// lowBatteryAt, and not again until it has climbed past lowBatteryRearm.
+// lowBatteryAt, and again below power.LowBattery, where a closed Mac sleeps;
+// neither repeats until it has climbed past lowBatteryRearm or been plugged in.
 const (
 	lowBatteryAt    = 10
 	lowBatteryRearm = 15
@@ -69,8 +70,9 @@ type Notifier struct {
 	send  Sender
 	log   *slog.Logger
 
-	// The low-battery alert has gone out; Battery's one caller owns it.
-	warned bool
+	// The low-battery alert and the one before sleep have gone out; Battery's
+	// one caller owns them.
+	warned, sleeping bool
 }
 
 func New(store *device.Store, send Sender, log *slog.Logger) *Notifier {
@@ -82,7 +84,16 @@ func New(store *device.Store, send Sender, log *slog.Logger) *Notifier {
 func (n *Notifier) Battery(ctx context.Context, b power.Battery) {
 	switch {
 	case b.Percent > lowBatteryRearm || b.PluggedIn:
-		n.warned = false
+		n.warned, n.sleeping = false, false
+	case !n.sleeping && b.Low(power.LowBattery):
+		n.warned, n.sleeping = true, true
+		n.push(ctx, note{
+			title:    "Battery almost empty",
+			body:     fmt.Sprintf("Your environment has %d%% battery left and sleeps if its lid is closed. Plug it in to stay connected.", b.Percent),
+			collapse: "battery",
+			fields:   map[string]string{"host_id": n.hostID()},
+			urgent:   true,
+		})
 	case !n.warned && b.Present && b.Percent < lowBatteryAt:
 		n.warned = true
 		n.push(ctx, note{

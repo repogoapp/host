@@ -14,6 +14,7 @@ import (
 	"github.com/repogoapp/host/internal/hostsetup"
 	"github.com/repogoapp/host/internal/hostupdate"
 	"github.com/repogoapp/host/internal/permissions"
+	"github.com/repogoapp/host/internal/power"
 	"github.com/repogoapp/host/internal/rpc"
 )
 
@@ -46,6 +47,10 @@ type PermissionsResult struct {
 
 type PermissionsAskParams struct {
 	ID permissions.ID `json:"id"`
+}
+
+type SetKeepAwakeParams struct {
+	On bool `json:"on"`
 }
 
 // SetupParams' refresh re-reads every agent's catalog first, for a picker's
@@ -86,6 +91,18 @@ func Register(r *rpc.Router, d Deps) {
 	// on behalf of the host itself rather than the terminal.
 	rpc.Add(r, "host.permissions", d.permissions, rpc.Local)
 	rpc.Add(r, "host.permissions_ask", d.permissionsAsk, rpc.Local)
+	// Local: macOS asks for the password on the Mac, for someone at it.
+	// Detached: the answer may come after the window that asked has closed.
+	rpc.Add(r, "host.keep_awake", keepAwake, rpc.Local)
+	rpc.Add(r, "host.set_keep_awake", setKeepAwake, rpc.Local, rpc.Detached)
+}
+
+func keepAwake(ctx context.Context, _ rpc.Caller, _ rpc.None) (power.KeepAwake, error) {
+	return power.ReadKeepAwake(ctx)
+}
+
+func setKeepAwake(ctx context.Context, _ rpc.Caller, p SetKeepAwakeParams) (power.KeepAwake, error) {
+	return power.SetKeepAwake(ctx, p.On)
 }
 
 func (d Deps) permissions(ctx context.Context, _ rpc.Caller, _ rpc.None) (PermissionsResult, error) {

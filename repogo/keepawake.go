@@ -25,14 +25,14 @@ func keepAwakeCommand(ctx context.Context, _ *flag.FlagSet, args []string) error
 		fmt.Println(status)
 		return nil
 	case "enable":
-		if err := power.Enable(ctx); err != nil {
+		if err := power.Enable(ctx, power.Terminal); err != nil {
 			return err
 		}
 		fmt.Println("The host now keeps this Mac awake with the lid closed while a device is paired,\n" +
-			"unless the Mac runs hot or its battery drops below 20%.")
+			"unless the Mac runs hot or its battery drops below 5%.")
 		return nil
 	case "disable":
-		if err := power.Disable(ctx); err != nil {
+		if err := power.Disable(ctx, power.Terminal); err != nil {
 			return err
 		}
 		fmt.Println("Lid hold removed. The Mac sleeps when its lid closes.")

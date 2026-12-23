@@ -1310,6 +1310,32 @@ Result:
 
 - `ok` bool
 
+## `host.keep_awake`
+
+Local only: refused to a paired device.
+
+Params:
+
+- none
+
+Result:
+
+- `state` string
+
+## `host.set_keep_awake`
+
+Local only: refused to a paired device.
+
+Detached: runs to completion if the caller disconnects.
+
+Params:
+
+- `on` bool
+
+Result:
+
+- `state` string
+
 ## `hosts.list`
 
 Tool (read): The other environments the user switched on for agents here, reached over SSH: each one's id, and whether it is ready or why it can't be used (offline, SSH sign-in failed, RepoGo not installed, not running or too old). Only the user switches one on, in the app under Other Environments; one that isn't here can't be called, so ask them to switch it on. Looks again when the last look is over two minutes old; refresh looks again now.

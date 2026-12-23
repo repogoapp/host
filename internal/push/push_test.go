@@ -251,6 +251,21 @@ func TestLowBatteryAlertsOnceUntilRecovered(t *testing.T) {
 	}
 }
 
+func TestBatteryAlertsAgainBeforeAClosedMacSleeps(t *testing.T) {
+	store, _ := storeWithPhones(t)
+	sender := &pushtest.Sender{}
+	n := New(store, sender, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	for _, percent := range []int{9, power.LowBattery, power.LowBattery - 1, power.LowBattery - 2} {
+		n.Battery(t.Context(), power.Battery{Present: true, Percent: percent})
+	}
+	if len(sender.Calls) != 2 {
+		t.Fatalf("sent %d pushes, want the low one and the one before sleep", len(sender.Calls))
+	}
+	if a := opened(t, store, sender.Calls[1].Payload); a.Title != "Battery almost empty" || !strings.Contains(a.Body, "4%") {
+		t.Fatalf("alert = %+v", a)
+	}
+}
+
 func TestGrantedFiltersTargetsAtTheRelayExpiryBoundary(t *testing.T) {
 	now := time.UnixMilli(1_800_000_000_000)
 	cutoff := now.Add(-7 * 24 * time.Hour).UnixMilli()

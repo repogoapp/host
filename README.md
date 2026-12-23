@@ -235,7 +235,8 @@ served over HTTP, and choose the permission mode of any agent a plugin starts.
   `uninstall` removes only RepoGo's. Codex asks you to trust them once
   (`codex`, then `/hooks`).
 - `keep-awake enable` adds `/etc/sudoers.d/repogo`, which lets the host run
-  `pmset -a disablesleep` and nothing else.
+  `pmset -a disablesleep` and nothing else. The desktop app's **Keep awake with
+  the lid closed** switch adds and removes the same file.
 - `voice on` adds the RepoGo Mic audio driver to
   `/Library/Audio/Plug-Ins/HAL` and restarts Core Audio. While a phone's mic
   is on in Remote Desktop, RepoGo Mic is the default input; turning it off
