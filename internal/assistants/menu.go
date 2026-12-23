@@ -2,6 +2,7 @@ package assistants
 
 import (
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/repogoapp/host/internal/errkind"
@@ -37,4 +38,41 @@ func parseMenu(lines string) menu {
 		}
 	}
 	return m
+}
+
+// window is what an app's window shows: its described elements, in order.
+type window []element
+
+type element struct {
+	button bool
+	// label is its description, which holds still as value changes.
+	label, value string
+}
+
+// button is whether the window shows a button with that label.
+func (w window) button(label string) bool {
+	return slices.ContainsFunc(w, func(e element) bool { return e.button && e.label == label })
+}
+
+// values are the texts of the elements with any of those labels, trimmed.
+func (w window) values(labels ...string) []string {
+	var out []string
+	for _, e := range w {
+		if slices.Contains(labels, e.label) {
+			out = append(out, strings.TrimSpace(e.value))
+		}
+	}
+	return out
+}
+
+// parseWindow reads "1\tMute microphone\tListening" lines: 1 for a button,
+// its label, then its text.
+func parseWindow(lines string) window {
+	var w window
+	for _, line := range strings.Split(lines, "\n") {
+		if part := strings.SplitN(line, "\t", 3); len(part) == 3 {
+			w = append(w, element{button: part[0] == "1", label: part[1], value: part[2]})
+		}
+	}
+	return w
 }

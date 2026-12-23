@@ -112,19 +112,14 @@ func (n *Notifier) BrowserRequest(ctx context.Context, to device.ID, requestID s
 }
 
 // AssistantStopped tells the one device that started a voice assistant's
-// session that it paused or ended as the device left Remote Desktop. Each its
-// own notice; the app shows it as its own alert while open, as a turn's end.
-// The kind is the same for both: shipped apps know only that one.
-func (n *Notifier) AssistantStopped(ctx context.Context, to device.ID, assistant, session string, paused bool) {
+// session that it stopped as the device left Remote Desktop. Each its own
+// notice; the app shows it as its own alert while open, as a turn's end.
+func (n *Notifier) AssistantStopped(ctx context.Context, to device.ID, assistant, session string) {
 	m := note{
 		title:    assistant + " stopped",
-		body:     "Your Remote Desktop connection ended while " + assistant + " was active.",
+		body:     "Your Remote Desktop connection ended, so " + assistant + " was stopped.",
 		collapse: "assistant-stopped:" + session,
 		fields:   map[string]string{"host_id": n.hostID(), "kind": "assistant_stopped"},
-	}
-	if paused {
-		m.title = assistant + " paused"
-		m.body = "Your Remote Desktop connection ended, so " + assistant + "’s voice was paused."
 	}
 	for _, peer := range n.store.Peers() {
 		if peer.ID != to {

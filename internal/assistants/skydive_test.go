@@ -68,3 +68,37 @@ func TestVoiceOn(t *testing.T) {
 		}
 	}
 }
+
+// The launcher as read off a Mac: expanded, shrunk to its pill, voice off.
+func TestLauncher(t *testing.T) {
+	for _, c := range []struct {
+		name, shows string
+		muted, busy bool
+		lines       lines
+	}{
+		{"unreadable", "", false, false, lines{}},
+		{"listening", "0\tInstructions\t\n1\tMute microphone\tListening\n1\tStop Skydive\t\n", false, false, lines{}},
+		{"muted", "0\tInstructions\tng\n1\tUnmute microphone\tMicrophone muted\n", true, false, lines{heard: "ng"}},
+		{"pill", "1\tExpand voice input\tListening\n1\tStop Skydive\t\n1\tExpand voice input\tListening\n", false, false, lines{}},
+		{"muted pill", "1\tExpand voice input\tMicrophone muted\n", true, false, lines{}},
+		{"pill on a step", "1\tExpand voice input\tWorking\n1\tExpand voice input\tResearch flights\n", false, true,
+			lines{action: "Research flights"}},
+		{"working", "1\tMute microphone\tWorking…\n", false, true, lines{}},
+		{"voice off", "1\tSpeak to Skydive\t\n1\tStop Skydive\t\n", false, false, lines{}},
+		{"connecting", "1\tCancel voice connection\tStarting voice…\n", false, false, lines{}},
+	} {
+		w := parseWindow(c.shows)
+		if got := launcherMuted(w); got != c.muted {
+			t.Errorf("%s: muted %t", c.name, got)
+		}
+		if got := launcherBusy(w); got != c.busy {
+			t.Errorf("%s: busy %t", c.name, got)
+		}
+		if got := launcherLines(w); got != c.lines {
+			t.Errorf("%s: lines %+v, want %+v", c.name, got, c.lines)
+		}
+	}
+	if w := parseWindow("0\tMute microphone\t\n"); w.button(skydiveMute) {
+		t.Error("text with a button's label read as the button")
+	}
+}

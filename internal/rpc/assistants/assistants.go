@@ -33,8 +33,8 @@ type ListenParams struct {
 type StopParams struct {
 	ID string `json:"id"`
 	// Left is the caller leaving the Mac (closing Remote Desktop): the voice
-	// then only pauses, the assistant staying open, and the device that
-	// started it is told, as an alert or a push.
+	// then goes off, the assistant staying open, and the device that started
+	// it is told, as an alert or a push.
 	Left bool `json:"left,omitempty"`
 }
 
@@ -50,7 +50,7 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "assistants.start", d.start, rpc.Detached, rpc.MCP, rpc.Asks("Start {{id}} listening on the Mac?"),
 		rpc.Tool("Start a voice assistant listening, by its id; waits until it is. A Skydive that isn't "+
 			"running is opened from ChatGPT first, which comes to the front. Asks the user first."), rpc.Write)
-	// Push to talk's, from a phone: off, the session goes on without hearing.
+	// Mute and Pause Voice, from a phone: off, the session goes on without hearing.
 	// No Tool: an agent turns hearing on only through start, which asks.
 	rpc.Add(r, "assistants.listen", d.listen, rpc.Detached)
 	rpc.Add(r, "assistants.stop", d.stop, rpc.Detached, rpc.MCP, rpc.Tool("End a voice assistant's session "+

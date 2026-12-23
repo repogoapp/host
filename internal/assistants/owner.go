@@ -13,22 +13,37 @@ import (
 // show the Mac again: a reconnect closes its stream before opening the next.
 const ownerGrace = 30 * time.Second
 
-// ownership is which device started each session, whose mic it hears. The
-// session pauses, staying open and the device's, once the device leaves the
-// Mac. It ends once (`finish`), however it ends. Its device is told of a
-// pause, and of an end while it was away or leaving. Sessions started on the
-// Mac, by an agent or by the command line are nobody's.
+// ownership is which device started each session, whose mic it hears. Once it
+// leaves the Mac the voice goes off, the assistant staying open and the
+// device's. A session ends once (`finish`), and its device is told when that,
+// or the voice going off, was for its leaving. Sessions started on the Mac, by
+// an agent or by the command line are nobody's.
 type ownership struct {
 	mu    sync.Mutex
 	grace time.Duration
 	// shows is whether a device has this Mac's screen open; nil until set.
 	shows func(device string) bool
-	// pause pauses a session its device left; set by Run, which has the context.
-	pause func(id, device string) error
+	// leave is Service.leave under Run's context; nil until it runs.
+	leave func(id, device string) error
 	// left is told of each session its device left; nil until set.
-	left    func(Left)
-	by      map[string]owner
+	left func(Left)
+	by   map[string]owner
+	// pending is each session's wait for its device to come back.
 	pending map[string]*time.Timer
+}
+
+// showing is whether the device has the Mac's screen open. Needs mu.
+func (o *ownership) showing(device string) bool { return o.shows != nil && o.shows(device) }
+
+// endWait stops the session's wait, if it has one. Needs mu.
+func (o *ownership) endWait(id string) bool {
+	t := o.pending[id]
+	if t == nil {
+		return false
+	}
+	t.Stop()
+	delete(o.pending, id)
+	return true
 }
 
 // owner is the device a session is, and the session itself, for its notice.
@@ -40,16 +55,13 @@ type owner struct {
 	leaving bool
 }
 
-// Left is a session that paused, or ended, as the device that started it left
-// the Mac.
+// Left is a session that stopped as the device that started it left the Mac.
 type Left struct {
 	Device    string
 	Assistant string
-	// Session is this session's own id, new after each pause, so each notice
+	// Session is this session's own id, new after each stop, so each notice
 	// stands alone.
 	Session string
-	// Paused is whether it's still open, its voice off.
-	Paused bool
 }
 
 // WatchDevices gives the service the screens' view of which devices show
@@ -60,7 +72,7 @@ func (s *Service) WatchDevices(shows func(device string) bool) {
 	s.owned.mu.Unlock()
 }
 
-// OnOwnerLeft tells fn of each session that paused or ended as its device left.
+// OnOwnerLeft tells fn of each session that stopped as its device left.
 func (s *Service) OnOwnerLeft(fn func(Left)) {
 	s.owned.mu.Lock()
 	s.owned.left = fn
@@ -81,17 +93,20 @@ func (s *Service) DeviceShows(device string, open bool) {
 		if by.device != device {
 			continue
 		}
-		if t := o.pending[id]; t != nil {
-			t.Stop()
-			delete(o.pending, id)
-			s.log.Debug("assistants: its device is back, the pause is off", "assistant", id, "device", device)
+		if waited := o.endWait(id); waited && open {
+			s.log.Debug("assistants: its device is back", "assistant", id, "device", device)
 		}
 		if !open {
-			o.pending[id] = time.AfterFunc(o.grace, func() { s.ownerGone(id, device) })
-			s.log.Debug("assistants: its device left the Mac, pausing unless it's back", "assistant", id,
+			s.waitFor(id, device)
+			s.log.Debug("assistants: its device left the Mac, stopping unless it's back", "assistant", id,
 				"device", device, "within", o.grace)
 		}
 	}
+}
+
+// waitFor gives the device the grace to show the Mac again. Needs owned.mu.
+func (s *Service) waitFor(id, device string) {
+	s.owned.pending[id] = time.AfterFunc(s.owned.grace, func() { s.ownerGone(id, device) })
 }
 
 // own records the session as the device's: a phone's start comes from its
@@ -107,13 +122,10 @@ func (s *Service) own(id, device string) {
 		return
 	}
 	o.by[id] = owner{device: device, session: randhex.New(8)}
-	if t := o.pending[id]; t != nil {
-		t.Stop()
-		delete(o.pending, id)
-	}
-	showing := o.shows != nil && o.shows(device)
+	o.endWait(id)
+	showing := o.showing(device)
 	if !showing {
-		o.pending[id] = time.AfterFunc(o.grace, func() { s.ownerGone(id, device) })
+		s.waitFor(id, device)
 	}
 	s.log.Debug("assistants: started by a device", "assistant", id, "device", device, "showing", showing)
 }
@@ -137,11 +149,7 @@ func (s *Service) finish(id string) {
 	o.mu.Lock()
 	by, owned := o.by[id]
 	delete(o.by, id)
-	away := o.pending[id] != nil
-	if away {
-		o.pending[id].Stop()
-		delete(o.pending, id)
-	}
+	away := o.endWait(id)
 	tells := owned && (away || by.leaving)
 	left := o.left
 	o.mu.Unlock()
@@ -157,36 +165,17 @@ func (s *Service) finish(id string) {
 	}
 }
 
-// leave pauses the session's voice as device leaves the Mac, telling the
-// device if the session is its own and wasn't muted already. One not running
-// stays as it is. One that can't be paused stops: it mustn't go on listening.
+// leave turns the session's voice off as device leaves the Mac, the assistant
+// staying open, and tells the device if the session is its own and was still
+// listening. One not running stays as it is. One whose voice won't go off is
+// stopped: it mustn't go on listening.
 func (s *Service) leave(ctx context.Context, id, device string) (Assistant, error) {
 	a, err := s.Get(ctx, id)
 	if err != nil || a.State != Unavailable && !a.State.Active() {
 		return a, err
 	}
-	wasMuted := a.State == Muted
-	a, err = s.hush(ctx, id)
-	if errors.Is(err, errNoSession) {
-		return s.Get(ctx, id)
-	}
-	if err != nil {
-		s.log.Warn("couldn't pause an assistant its device left, stopping it", "assistant", id, "err", err)
-		s.leaving(id, device)
-		return s.stop(ctx, id)
-	}
-	if wasMuted {
-		return a, nil
-	}
-	s.log.Info("assistant paused: its device left", "assistant", id)
-	s.tellPaused(id, device, a.Name)
-	return a, nil
-}
-
-// hush turns the session's voice off, whether it's listening or muted.
-func (s *Service) hush(ctx context.Context, id string) (Assistant, error) {
-	asked := false
-	return s.change(ctx, id, timeout, func(st State) bool { return asked && st != Listening },
+	wasMuted, asked := a.State == Muted, false
+	a, err = s.change(ctx, id, timeout, func(st State) bool { return asked && st != Listening },
 		func(d driver, ctx context.Context) error {
 			if !s.read(ctx, d).State.Active() {
 				return errNoSession
@@ -194,53 +183,68 @@ func (s *Service) hush(ctx context.Context, id string) (Assistant, error) {
 			// Before the press, as in Listen.
 			s.pause(id, true)
 			asked = true
-			return d.hush(ctx)
+			return d.leave(ctx)
 		})
+	switch {
+	case errors.Is(err, errNoSession):
+		return s.Get(ctx, id)
+	case err != nil:
+		s.log.Warn("couldn't turn off the voice of an assistant its device left, stopping it", "assistant", id, "err", err)
+		s.leaving(id, device)
+		return s.stop(ctx, id)
+	case !wasMuted:
+		s.log.Info("assistant's voice off: its device left", "assistant", id)
+		s.tellLeft(id, device, a.Name)
+	}
+	return a, nil
 }
 
-// tellPaused tells the device that its session paused as it left.
-func (s *Service) tellPaused(id, device, name string) {
+// tellLeft tells the device that its session stopped as it left. Resumed, it's
+// another session to it.
+func (s *Service) tellLeft(id, device, name string) {
 	o := &s.owned
 	o.mu.Lock()
-	by := o.by[id]
+	by, left := o.by[id], o.left
 	owned := device != "" && by.device == device
 	if owned {
 		o.by[id] = owner{device: device, session: randhex.New(8)}
 	}
-	left := o.left
 	o.mu.Unlock()
 	if owned && left != nil {
-		left(Left{Device: device, Assistant: name, Session: by.session, Paused: true})
+		left(Left{Device: device, Assistant: name, Session: by.session})
 	}
 }
 
-// ownerGone pauses the session if the device that started it still doesn't
-// show the Mac and the session is still its.
+// ownerGone is the end of a session's wait: it's left if it's still the
+// device's and the device still doesn't show the Mac.
 func (s *Service) ownerGone(id, device string) {
 	o := &s.owned
+	gone := func() bool { return o.by[id].device == device && !o.showing(device) }
 	o.mu.Lock()
-	gone := o.by[id].device == device && (o.shows == nil || !o.shows(device))
-	pause := o.pause
+	leave := o.leave
+	if !gone() {
+		leave = nil
+	}
 	o.mu.Unlock()
-	if !gone || pause == nil {
+	if leave == nil {
 		return
 	}
-	if err := pause(id, device); err != nil {
-		s.log.Warn("couldn't pause or stop an assistant its device left", "assistant", id, "err", err)
+	if err := leave(id, device); err != nil {
+		s.log.Warn("couldn't stop an assistant its device left", "assistant", id, "err", err)
 		return
 	}
 	// The wait is over: an end from now on isn't the device's leaving.
 	o.mu.Lock()
-	if o.by[id].device == device && (o.shows == nil || !o.shows(device)) {
+	if gone() {
 		delete(o.pending, id)
 	}
 	o.mu.Unlock()
 }
 
-// pausesWith makes ownerGone's pauses run under ctx, the service's own.
-func (s *Service) pausesWith(ctx context.Context) {
+// leavesWith makes ownerGone's leaves run under ctx, the service's own.
+func (s *Service) leavesWith(ctx context.Context) {
 	s.owned.mu.Lock()
-	s.owned.pause = func(id, device string) error {
+	s.owned.leave = func(id, device string) error {
 		_, err := s.leave(ctx, id, device)
 		return err
 	}

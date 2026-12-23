@@ -312,7 +312,7 @@ func TestExpiredSenderGrantFallsBackOnlyForChatAlerts(t *testing.T) {
 		if err := store.RegisterPush(phone.ID, "", target); err != nil {
 			t.Fatal(err)
 		}
-		n.AssistantStopped(t.Context(), phone.ID, "Voice", "session", false)
+		n.AssistantStopped(t.Context(), phone.ID, "Voice", "session")
 		n.TurnEnded(t.Context(), TurnEnd{ChatID: "claude:s1", Sender: phone.ID, Kind: "finished"})
 	}
 	registerAndSend(time.Now().Add(-8 * 24 * time.Hour))

@@ -39,11 +39,7 @@ type told struct {
 
 func (t *told) add(l Left) {
 	t.mu.Lock()
-	what := " stopped"
-	if l.Paused {
-		what = " paused"
-	}
-	t.items = append(t.items, l.Device+" "+l.Assistant+what)
+	t.items = append(t.items, l.Device+" "+l.Assistant)
 	t.mu.Unlock()
 }
 
@@ -65,7 +61,7 @@ func ownedService(t *testing.T) (*Service, *fake, *screensFake, *told) {
 	s.OnOwnerLeft(notices.add)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	s.pausesWith(ctx)
+	s.leavesWith(ctx)
 	return s, f, screens, notices
 }
 
@@ -109,7 +105,7 @@ func TestGracePauseTells(t *testing.T) {
 	}
 	testwait.For(t, "the session to pause", func() bool { return f.now() == Muted })
 	testwait.For(t, "the device to be told", func() bool { return notices.count() == 1 })
-	if notices.items[0] != "phone Fake paused" {
+	if notices.items[0] != "phone Fake" {
 		t.Errorf("told %q", notices.items[0])
 	}
 	testwait.For(t, "the wait to end", func() bool { _, waiting := sessionOf(s); return !waiting })
@@ -150,8 +146,8 @@ func TestLeavingPausedIsSilent(t *testing.T) {
 		t.Errorf("after leaving: %+v, %v, app %s; want muted, still open", a, err, f.now())
 	}
 	// Muted by its mic button, its voice would stay connected with nobody there.
-	if f.hushes != 1 {
-		t.Errorf("its voice turned off %d times, want once", f.hushes)
+	if f.leaves != 1 {
+		t.Errorf("its voice turned off %d times, want once", f.leaves)
 	}
 	if notices.count() != 0 {
 		t.Error("told of a pause it made itself")
@@ -166,7 +162,7 @@ func TestLeavingStopsWhatWontPause(t *testing.T) {
 	if _, err := s.Stop(context.Background(), "fake", "phone"); err != nil {
 		t.Fatal(err)
 	}
-	if f.now() != Closed || notices.count() != 1 || notices.items[0] != "phone Fake stopped" {
+	if f.now() != Closed || notices.count() != 1 || notices.items[0] != "phone Fake" {
 		t.Errorf("app %s, told %v; want closed and told it stopped", f.now(), notices.items)
 	}
 }

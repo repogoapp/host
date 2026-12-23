@@ -1,10 +1,12 @@
 package assistants
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +32,12 @@ const (
 
 // voiceGrace is how long an open pill may take to start its own voice.
 const voiceGrace = time.Second
+
+// endGrace is how long a session may take to end by itself with its voice off.
+const endGrace = time.Second
+
+// expandGrace is how long the pill may take to expand.
+const expandGrace = time.Second
 
 // The Session menu's items, by title: Skydive gives them no other names.
 const (
@@ -76,17 +84,10 @@ func (skydive) status(context.Context) (State, error) {
 	}
 	st, err := skydiveState(m)
 	// Its own mic button mutes a session whose voice the menu still has on.
-	if st == Listening && micMuted(pid) {
+	if st == Listening && launcherMuted(readLauncher(pid)) {
 		st = Muted
 	}
 	return st, err
-}
-
-// micMuted is whether the launcher's mic button has the session muted; one
-// that can't be read isn't.
-func micMuted(pid int) bool {
-	muted, _ := appHasButton(pid, skydiveLauncher, skydiveUnmute)
-	return muted
 }
 
 // needsAccess is whether Skydive is installed and the host may not control
@@ -202,35 +203,59 @@ const (
 	// The mic button, by what a press does.
 	skydiveMute   = "Mute microphone"
 	skydiveUnmute = "Unmute microphone"
+	// The mic button with the voice off.
+	skydiveSpeak = "Speak to Skydive"
+	// The pill's text while muted.
+	skydiveMutedText = "Microphone muted"
 )
 
-// lines is Skydive's latest step and what's typed in its Instructions box.
+// readLauncher is what the launcher shows; nothing when it can't be read.
+func readLauncher(pid int) window {
+	w, _ := readAppWindow(pid, skydiveLauncher)
+	return w
+}
+
+// launcherMuted is whether the session is muted, by the mic button or, shrunk
+// to the pill, by its text.
+func launcherMuted(w window) bool {
+	return w.button(skydiveUnmute) || slices.Contains(w.values(skydiveVoice), skydiveMutedText)
+}
+
+// launcherBusy is whether Skydive says it's at work: a step's title, or
+// Working, on whichever voice button shows.
+func launcherBusy(w window) bool {
+	return slices.ContainsFunc(w.values(skydiveVoice, skydiveMute, skydiveUnmute, skydiveSpeak), func(text string) bool {
+		return strings.HasPrefix(text, "Working") || !skydiveStatus(text)
+	})
+}
+
+// launcherLines is Skydive's latest step and what's typed in its Instructions box.
+func launcherLines(w window) lines {
+	var l lines
+	for _, v := range w.values(skydiveVoice) {
+		if !skydiveStatus(v) {
+			l.action = v
+		}
+	}
+	for _, v := range w.values(skydiveInstructions) {
+		l.heard = cmp.Or(v, l.heard)
+	}
+	return l
+}
+
 func (skydive) lines(context.Context) lines {
 	pid, err := skydivePID()
 	if err != nil || pid == 0 {
 		return lines{}
 	}
-	var l lines
-	values, _ := appValues(pid, skydiveLauncher, skydiveVoice)
-	for _, v := range values {
-		if v = strings.TrimSpace(v); !skydiveStatus(v) {
-			l.action = v
-		}
-	}
-	typed, _ := appValues(pid, skydiveLauncher, skydiveInstructions)
-	for _, v := range typed {
-		if v = strings.TrimSpace(v); v != "" {
-			l.heard = v
-		}
-	}
-	return l
+	return launcherLines(readLauncher(pid))
 }
 
 // skydiveStatus is a word Skydive shows on its pill while it isn't on a step:
 // its states, and what it says while one starts ("Connecting…").
 func skydiveStatus(text string) bool {
 	switch text {
-	case "", "Listening", "Working", "Talk or type", "Starting voice…", "Microphone muted":
+	case "", "Listening", "Working", "Talk or type", "Starting voice…", skydiveMutedText:
 		return true
 	}
 	word := strings.TrimRight(text, "…. ")
@@ -241,7 +266,7 @@ func skydiveStatus(text string) bool {
 // so it's back at once. Without that button it's the Session menu's Start
 // Voice or Stop Voice. Closed shows Start Voice too, so the service asks only
 // during a session.
-func (d skydive) listen(ctx context.Context, on bool) error {
+func (skydive) listen(ctx context.Context, on bool) error {
 	pid, err := skydivePID()
 	if err != nil {
 		return err
@@ -253,27 +278,64 @@ func (d skydive) listen(ctx context.Context, on bool) error {
 	if on {
 		button = skydiveUnmute
 	}
-	if shown, _ := appHasButton(pid, skydiveLauncher, button); shown {
+	switch {
+	case showsMic(ctx, pid, button):
 		return pressAppButton(pid, button)
-	}
-	if on {
+	case on:
 		return pressAppMenu(pid, skydiveMenu, itemStartVoice)
 	}
-	return d.hush(ctx)
+	return stopVoice(pid)
 }
 
-// hush presses the Session menu's Stop Voice, if it's there: the session
-// goes on, its voice no longer connected.
-func (skydive) hush(context.Context) error {
-	pid, err := skydivePID()
-	if err != nil || pid == 0 {
-		return err
+// showsMic is whether the launcher has that mic button to press. Its pill has
+// none, so one with its voice connected is expanded first.
+func showsMic(ctx context.Context, pid int, button string) bool {
+	if readLauncher(pid).button(button) {
+		return true
 	}
+	if m, err := readAppMenu(pid, skydiveMenu); err != nil || !m.has(itemStopVoice) {
+		return false
+	}
+	if pressAppButton(pid, skydiveVoice) != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, expandGrace)
+	defer cancel()
+	return poll(ctx, func() (bool, error) { return readLauncher(pid).button(button), nil }) == nil
+}
+
+// stopVoice presses the Session menu's Stop Voice, if it's there: the
+// session goes on, its voice no longer connected.
+func stopVoice(pid int) error {
 	m, err := readAppMenu(pid, skydiveMenu)
 	if err != nil || !m.has(itemStopVoice) {
 		return err
 	}
 	return pressAppMenu(pid, skydiveMenu, itemStopVoice)
+}
+
+// leave turns the voice off, then ends the session it leaves behind, whose
+// Stop button stays; one at work on something goes on with it.
+func (skydive) leave(ctx context.Context) error {
+	pid, err := skydivePID()
+	if err != nil || pid == 0 {
+		return err
+	}
+	// Before the press too, as the text may change with it.
+	busy := launcherBusy(readLauncher(pid))
+	if err := stopVoice(pid); err != nil {
+		return err
+	}
+	// It often ends by itself.
+	wait, cancel := context.WithTimeout(ctx, endGrace)
+	defer cancel()
+	if poll(wait, func() (bool, error) {
+		m, err := readAppMenu(pid, skydiveMenu)
+		return err == nil && !m[itemStop], nil
+	}) == nil || ctx.Err() != nil || busy || launcherBusy(readLauncher(pid)) {
+		return ctx.Err()
+	}
+	return pressAppMenu(pid, skydiveMenu, itemStop)
 }
 
 // stop ends the session and hides the composer, so Skydive is back to

@@ -68,8 +68,9 @@ type driver interface {
 	lines(context.Context) lines
 	start(context.Context) error
 	listen(ctx context.Context, on bool) error
-	// hush turns the session's voice off, staying open, however it was muted.
-	hush(context.Context) error
+	// leave is for a session whose device has gone: its voice goes off, however
+	// it was muted, and it ends if nothing's under way. The app stays open.
+	leave(context.Context) error
 	stop(context.Context) error
 }
 
@@ -227,7 +228,7 @@ func (s *Service) held(id string, st State) State {
 
 // Stop ends the session, closes the assistant and waits until it has.
 // Stopping a closed one is a no-op. leaving is the device asking as it
-// leaves the Mac, "" otherwise: the session then only pauses (owner.go).
+// leaves the Mac, "" otherwise: the assistant then stays open (owner.go).
 func (s *Service) Stop(ctx context.Context, id, leaving string) (Assistant, error) {
 	if leaving != "" {
 		return s.leave(ctx, id, leaving)
@@ -247,7 +248,7 @@ func (s *Service) stop(ctx context.Context, id string) (Assistant, error) {
 
 // Run sends assistants.changed for changes made outside RepoGo until ctx ends.
 func (s *Service) Run(ctx context.Context) {
-	s.pausesWith(ctx)
+	s.leavesWith(ctx)
 	for {
 		wait := watchEvery
 		if slices.ContainsFunc(s.publish(ctx), func(a Assistant) bool { return a.State.Active() }) {

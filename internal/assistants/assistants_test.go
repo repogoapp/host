@@ -21,7 +21,7 @@ type fake struct {
 	said    string
 	starts  int
 	listens int
-	hushes  int
+	leaves  int
 	onStart func()
 	idle    bool // muted, it shows only its open pill, as an idle Skydive does
 	// wontPause is its app refusing to turn its hearing off.
@@ -72,9 +72,9 @@ func (f *fake) listen(_ context.Context, on bool) error {
 	return nil
 }
 
-func (f *fake) hush(ctx context.Context) error {
+func (f *fake) leave(ctx context.Context) error {
 	f.mu.Lock()
-	f.hushes++
+	f.leaves++
 	f.mu.Unlock()
 	return f.listen(ctx, false)
 }

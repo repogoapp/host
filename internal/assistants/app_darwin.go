@@ -71,52 +71,47 @@ static CFArrayRef menuItems(pid_t pid, NSString *menuTitle, int *axerr) {
 	return found;
 }
 
-// collectIn walks an element, in order, adding the value of each one with
-// that description to out, one per line.
-static void collectIn(AXUIElementRef el, NSString *description, NSMutableArray *out, int depth) {
-	if (depth > 12) return;
-	CFTypeRef desc = NULL;
-	AXUIElementCopyAttributeValue(el, kAXDescriptionAttribute, &desc);
-	BOOL match = desc && [(__bridge id)desc isEqual:description];
-	if (desc) CFRelease(desc);
-	if (match) {
-		CFTypeRef value = NULL;
-		AXUIElementCopyAttributeValue(el, kAXValueAttribute, &value);
-		if (value && [(__bridge id)value isKindOfClass:[NSString class]])
-			[out addObject:[(__bridge NSString *)value stringByReplacingOccurrencesOfString:@"\n" withString:@" "]];
-		if (value) CFRelease(value);
-	}
+// flat is an attribute's text on one line, "" for none.
+static NSString *flat(AXUIElementRef el, CFStringRef attribute) {
+	CFTypeRef value = NULL;
+	AXUIElementCopyAttributeValue(el, attribute, &value);
+	NSString *text = value && [(__bridge id)value isKindOfClass:[NSString class]] ? [(__bridge NSString *)value copy] : @"";
+	if (value) CFRelease(value);
+	return [[text componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\n\t"]] componentsJoinedByString:@" "];
+}
+
+// collectIn walks an element, in order, adding each one with a description
+// to out as "button\tdescription\tvalue", button being 1 or 0.
+static void collectIn(AXUIElementRef el, NSMutableString *out, int depth) {
+	if (depth > 60) return;
+	NSString *desc = flat(el, kAXDescriptionAttribute);
+	if (desc.length > 0)
+		[out appendFormat:@"%d\t%@\t%@\n", [flat(el, kAXRoleAttribute) isEqual:(__bridge id)kAXButtonRole], desc, flat(el, kAXValueAttribute)];
 	CFTypeRef children = NULL;
 	if (AXUIElementCopyAttributeValue(el, kAXChildrenAttribute, &children) == kAXErrorSuccess && children) {
-		for (id child in (__bridge NSArray *)children) collectIn((__bridge AXUIElementRef)child, description, out, depth + 1);
+		for (id child in (__bridge NSArray *)children) collectIn((__bridge AXUIElementRef)child, out, depth + 1);
 		CFRelease(children);
 	}
 }
 
-// findValues is collectIn over the app's windows with that title, the
-// values joined by newlines into out, which holds max bytes.
-static int findValues(pid_t pid, const char *windowTitle, const char *description, char *out, int max, int *axerr) {
+// readWindow is collectIn over the app's windows with that title, or NULL
+// when its windows can't be read, with the error in axerr. The caller frees it.
+static char *readWindow(pid_t pid, const char *windowTitle, int *axerr) {
 	@autoreleasepool {
 	AXUIElementRef app = AXUIElementCreateApplication(pid);
 	AXUIElementSetMessagingTimeout(app, 1.0);
 	NSString *title = [NSString stringWithUTF8String:windowTitle];
-	NSString *wanted = [NSString stringWithUTF8String:description];
+	NSMutableString *out = [NSMutableString string];
 	CFTypeRef windows = NULL;
-	NSMutableArray *values = [NSMutableArray array];
 	*axerr = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &windows);
 	if (*axerr == kAXErrorSuccess && windows) {
-		for (id window in (__bridge NSArray *)windows) {
-			CFTypeRef t = NULL;
-			AXUIElementCopyAttributeValue((__bridge AXUIElementRef)window, kAXTitleAttribute, &t);
-			BOOL match = t && [(__bridge id)t isEqual:title];
-			if (t) CFRelease(t);
-			if (match) collectIn((__bridge AXUIElementRef)window, wanted, values, 0);
-		}
+		for (id window in (__bridge NSArray *)windows)
+			if ([flat((__bridge AXUIElementRef)window, kAXTitleAttribute) isEqual:title])
+				collectIn((__bridge AXUIElementRef)window, out, 0);
 		CFRelease(windows);
 	}
 	CFRelease(app);
-	strlcpy(out, [values componentsJoinedByString:@"\n"].UTF8String, max);
-	return (int)values.count;
+	return *axerr == kAXErrorSuccess ? strdup(out.UTF8String) : NULL;
 	}
 }
 
@@ -140,37 +135,6 @@ static AXUIElementRef buttonIn(AXUIElementRef el, NSString *description, int dep
 		CFRelease(children);
 	}
 	return found;
-}
-
-// hasButton is whether the app's windows with that title show a button with
-// that description.
-static int hasButton(pid_t pid, const char *windowTitle, const char *description, int *axerr) {
-	@autoreleasepool {
-	AXUIElementRef app = AXUIElementCreateApplication(pid);
-	AXUIElementSetMessagingTimeout(app, 1.0);
-	NSString *title = [NSString stringWithUTF8String:windowTitle];
-	NSString *wanted = [NSString stringWithUTF8String:description];
-	CFTypeRef windows = NULL;
-	int found = 0;
-	*axerr = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &windows);
-	if (*axerr == kAXErrorSuccess && windows) {
-		for (id window in (__bridge NSArray *)windows) {
-			CFTypeRef t = NULL;
-			AXUIElementCopyAttributeValue((__bridge AXUIElementRef)window, kAXTitleAttribute, &t);
-			BOOL match = t && [(__bridge id)t isEqual:title];
-			if (t) CFRelease(t);
-			if (!match) continue;
-			AXUIElementRef button = buttonIn((__bridge AXUIElementRef)window, wanted, 0);
-			if (!button) continue;
-			CFRelease(button);
-			found = 1;
-			break;
-		}
-		CFRelease(windows);
-	}
-	CFRelease(app);
-	return found;
-	}
 }
 
 // pressButton presses the first button with that description in the app's
@@ -259,7 +223,6 @@ import "C"
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"unsafe"
 )
 
@@ -297,41 +260,23 @@ func readAppMenu(pid int, title string) (menu, error) {
 	return parseMenu(C.GoString(raw)), nil
 }
 
-// appValues are the values of every element with that description in the
-// app's windows with that title, in the windows' order.
-func appValues(pid int, windowTitle, description string) ([]string, error) {
+// readAppWindow reads an app's windows with that title through Accessibility.
+func readAppWindow(pid int, title string) (window, error) {
 	if C.axTrusted() == 0 {
 		return nil, errNotTrusted()
 	}
-	ctitle, cdesc := C.CString(windowTitle), C.CString(description)
+	ctitle := C.CString(title)
 	defer C.free(unsafe.Pointer(ctitle))
-	defer C.free(unsafe.Pointer(cdesc))
-	var buf [4096]C.char
 	var axerr C.int
-	if C.findValues(C.pid_t(pid), ctitle, cdesc, &buf[0], C.int(len(buf)), &axerr) == 0 {
+	raw := C.readWindow(C.pid_t(pid), ctitle, &axerr)
+	if raw == nil {
 		if refused(axerr) {
 			return nil, errNotTrusted()
 		}
-		return nil, nil
+		return nil, fmt.Errorf("couldn't read the app's %s window", title)
 	}
-	return strings.Split(C.GoString(&buf[0]), "\n"), nil
-}
-
-// appHasButton is whether an app's windows with that title show a button with
-// that description.
-func appHasButton(pid int, windowTitle, description string) (bool, error) {
-	if C.axTrusted() == 0 {
-		return false, errNotTrusted()
-	}
-	ctitle, cdesc := C.CString(windowTitle), C.CString(description)
-	defer C.free(unsafe.Pointer(ctitle))
-	defer C.free(unsafe.Pointer(cdesc))
-	var axerr C.int
-	found := C.hasButton(C.pid_t(pid), ctitle, cdesc, &axerr) != 0
-	if refused(axerr) {
-		return false, errNotTrusted()
-	}
-	return found, nil
+	defer C.free(unsafe.Pointer(raw))
+	return parseWindow(C.GoString(raw)), nil
 }
 
 // pressAppButton presses a button in an app's windows by its description;
