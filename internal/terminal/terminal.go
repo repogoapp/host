@@ -393,6 +393,8 @@ func (m *Manager) announce(key string) {
 
 // Attach subscribes the caller to a session's output and returns the scrollback
 // it missed, snapshotted under the append lock so no chunk is lost or doubled.
+// Its terminal queries are left out: the client's terminal would answer them
+// again, and the shell would read the answers as typed.
 func (m *Manager) Attach(caller device.ID, id string) ([]byte, error) {
 	s, err := m.lookup(id)
 	if err != nil {
@@ -408,7 +410,7 @@ func (m *Manager) Attach(caller device.ID, id string) ([]byte, error) {
 	buffered := make([]byte, len(snapshot))
 	copy(buffered, snapshot)
 	s.mu.Unlock()
-	return buffered, nil
+	return withoutQueries(buffered), nil
 }
 
 // Detach stops pushing to one device without touching the shell. A session
