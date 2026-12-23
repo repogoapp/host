@@ -1,6 +1,7 @@
 package chatlive
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -44,7 +45,7 @@ func (m *Manager) StreamTurn(chatID store.ChatID, turnID, prompt string) {
 }
 
 func (m *Manager) relay(chatID store.ChatID, turnID, prompt string, events <-chan agent.Event, cancel func()) {
-	defer cancel()
+	defer func() { cancel() }()
 	defer func() {
 		m.mu.Lock()
 		if m.streaming[chatID]--; m.streaming[chatID] == 0 {
@@ -61,12 +62,26 @@ func (m *Manager) relay(chatID store.ChatID, turnID, prompt string, events <-cha
 		case <-m.ctx.Done():
 			return
 		case event, ok := <-events:
-			if !ok {
+			if ok {
+				if st.apply(event) {
+					return
+				}
+				continue
+			}
+			// Closed before the turn's end: this relay fell behind, as when a
+			// phone stopped reading, and was dropped.
+			cancel()
+			var missed []agent.Event
+			events, cancel, missed = m.rejoin(turnID, st.seq)
+			if len(missed) == 0 {
 				st.push(true)
 				return
 			}
-			if st.apply(event) {
-				return
+			m.log.Info("chatlive: caught up with a turn", "turn", turnID, "missed", len(missed))
+			for _, event := range withoutSettledApprovals(missed) {
+				if st.apply(event) {
+					return
+				}
 			}
 		case <-ticker.C:
 			if st.dirty {
@@ -76,12 +91,57 @@ func (m *Manager) relay(chatID store.ChatID, turnID, prompt string, events <-cha
 	}
 }
 
+// rejoin subscribes to turnID again and takes what it emitted past seq off the
+// replay. None missed means the turn is gone: a dropped subscriber always
+// missed the event that dropped it.
+func (m *Manager) rejoin(turnID string, seq uint64) (<-chan agent.Event, func(), []agent.Event) {
+	events, cancel, err := m.turns.Subscribe(turnID)
+	if err != nil {
+		m.log.Debug("chatlive: cannot rejoin turn", "turn", turnID, "err", err)
+		return nil, func() {}, nil
+	}
+	// Subscribe answers with the whole replay already buffered.
+	var missed []agent.Event
+	for range len(events) {
+		if event := <-events; event.Seq > seq {
+			missed = append(missed, event)
+		}
+	}
+	return events, cancel, missed
+}
+
+// withoutSettledApprovals leaves out each approval that was asked and settled
+// within events, so catching up doesn't alert for one nobody can answer.
+func withoutSettledApprovals(events []agent.Event) []agent.Event {
+	asked, settled := map[string]bool{}, map[string]bool{}
+	over := false
+	for _, e := range events {
+		switch {
+		case e.Kind == agent.EventTurnFinished || e.Kind == agent.EventTurnFailed:
+			over = true
+		case e.Approval == nil:
+		case e.Kind == agent.EventApprovalRequested:
+			asked[e.Approval.CallID] = true
+		case e.Kind == agent.EventApprovalResolved && asked[e.Approval.CallID]:
+			settled[e.Approval.CallID] = true
+		}
+	}
+	return slices.DeleteFunc(events, func(e agent.Event) bool {
+		if e.Approval == nil {
+			return false
+		}
+		return settled[e.Approval.CallID] || over && e.Kind == agent.EventApprovalRequested
+	})
+}
+
 // streamState is one relayed turn's snapshot so far.
 type streamState struct {
 	m      *Manager
 	chatID store.ChatID
 	turnID string
 	prompt string
+	// seq is the last event applied: where to pick up after being dropped.
+	seq uint64
 
 	text  strings.Builder
 	dirty bool
@@ -110,6 +170,7 @@ func (st *streamState) push(done bool) {
 // for the timer, and reports whether the turn ended.
 func (st *streamState) apply(event agent.Event) bool {
 	m, chatID, turnID := st.m, st.chatID, st.turnID
+	st.seq = event.Seq
 	switch event.Kind {
 	case agent.EventTurnStarted:
 		st.timing.StartedAt = event.At
