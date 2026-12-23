@@ -19,6 +19,7 @@ import (
 
 	"github.com/repogoapp/host/internal/errkind"
 	"github.com/repogoapp/host/internal/proctree"
+	"github.com/repogoapp/host/internal/screens/emulator"
 )
 
 // Screen is one live screen: a simulator, an emulator or this machine's display.
@@ -102,13 +103,15 @@ func find(ctx context.Context, id string) (Screen, error) {
 
 // transitions are the boots and shutdowns this host started and hasn't
 // seen finish, which List reports in place of the tools' state.
-var transitions = transitionSet{m: map[string]ScreenState{}, turns: map[string]chan struct{}{}}
+var transitions = transitionSet{m: map[string]ScreenState{}, turns: map[string]chan struct{}{}, moved: make(chan struct{}, 1)}
 
 type transitionSet struct {
 	mu sync.Mutex
 	m  map[string]ScreenState
 	// turns holds a screen's boots and shutdowns to one at a time.
 	turns map[string]chan struct{}
+	// moved wakes Watch when a boot or shutdown starts or ends.
+	moved chan struct{}
 }
 
 // begin waits for the screen's boot or shutdown under way, if any, then
@@ -137,6 +140,7 @@ func (t *transitionSet) set(id string, s ScreenState) {
 	} else {
 		t.m[id] = s
 	}
+	poke(t.moved)
 }
 
 func (t *transitionSet) overlay(screens []Screen) {
@@ -246,11 +250,20 @@ func Shutdown(ctx context.Context, id string) error {
 		_, err := run(ctx, "xcrun", "simctl", "shutdown", d.ID)
 		return err
 	}
-	_, err = run(ctx, androidTool("platform-tools", "adb"), "-s", d.serial, "emu", "kill")
-	return err
+	if _, err = run(ctx, androidTool("platform-tools", "adb"), "-s", d.serial, "emu", "kill"); err != nil {
+		return err
+	}
+	// It answers before it has saved its state and gone.
+	for end := time.Now().Add(shutdownWait); emulator.Running(d.ID) && time.Now().Before(end) && ctx.Err() == nil; {
+		time.Sleep(200 * time.Millisecond)
+	}
+	return nil
 }
 
 const timeout = 10 * time.Second
+
+// shutdownWait bounds the wait for an emulator that was told to stop.
+const shutdownWait = 15 * time.Second
 
 // run returns stdout only, so a tool's warnings on stderr can't break the JSON.
 func run(ctx context.Context, name string, args ...string) ([]byte, error) {

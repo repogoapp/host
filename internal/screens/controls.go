@@ -21,11 +21,13 @@ import (
 )
 
 // Events is the part of the host's emitter the screens use: each screen's
-// live view is a room, screen:<id>, holding its latest view and desktop.
+// live view is a room, screen:<id>, holding its latest view and desktop, and
+// All says the list of them moved.
 type Events interface {
 	Publish(r emit.Room, ev emit.Stateful, judge func(cur emit.Event, ok bool) emit.Verdict) bool
 	Join(d device.ID, r emit.Room) emit.Snapshot
 	Leave(d device.ID, r emit.Room)
+	All(emit.Event)
 }
 
 // Manager keeps one controller per screen a phone looks at or acts on, so
@@ -91,22 +93,25 @@ func room(id string) emit.Room { return emit.Room("screen:" + id) }
 
 // controller is the running screen's controller, made and read on first use.
 func (m *Manager) controller(ctx context.Context, id string) (*controller, error) {
-	c, _, err := m.lookup(ctx, id)
+	c, made, err := m.lookup(ctx, id)
+	if made {
+		c.read(ctx)
+	}
 	return c, err
 }
 
 // current is the screen's controller with its settings just read, so a
 // change made outside the app shows.
 func (m *Manager) current(ctx context.Context, id string) (*controller, error) {
-	c, made, err := m.lookup(ctx, id)
-	if err == nil && !made {
+	c, _, err := m.lookup(ctx, id)
+	if err == nil {
 		c.read(ctx)
 	}
 	return c, err
 }
 
-// lookup finds the screen's controller, or makes and reads it: made says
-// which. One with a live view open is running, so it skips listing the
+// lookup finds the screen's controller, or makes it, its settings not yet
+// read: made says which. One with a live view open is running, so it skips listing the
 // devices. A screen seen shut down, or started again since, loses its
 // controller: what the host set on it went with that run.
 func (m *Manager) lookup(ctx context.Context, id string) (c *controller, made bool, err error) {
@@ -139,7 +144,6 @@ func (m *Manager) lookup(ctx context.Context, id string) (c *controller, made bo
 	if old != nil {
 		go old.closeAgent()
 	}
-	c.read(ctx)
 	return c, true, nil
 }
 

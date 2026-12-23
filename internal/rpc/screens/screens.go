@@ -195,6 +195,22 @@ type SavedRecording struct {
 	Path string `json:"path"`
 }
 
+// CapturesParams narrows the kept screenshots and recordings: to one screen,
+// and to one kind. Absent, each is every one.
+type CapturesParams struct {
+	Screen string             `json:"screen,omitempty"`
+	Kind   core.CaptureFilter `json:"kind,omitempty"`
+}
+
+type CapturesResult struct {
+	Captures []core.Capture `json:"captures" wire:"array"`
+}
+
+// CaptureParams names a capture by the path screens.captures.list gave it.
+type CaptureParams struct {
+	Path string `json:"path"`
+}
+
 // The tools' shared words: what screen to name, and the units.
 const (
 	toolScreen = " `screen` is an id from screens_list (a booted simulator or emulator)."
@@ -211,7 +227,7 @@ func Register(r *rpc.Router, d Deps) {
 	// without its tools lists none.
 	rpc.Add(r, "screens.list", list, rpc.MCP, rpc.Tool("This environment's iOS simulators and Android emulators, and its "+
 		"display: each id, name, platform, OS, form and whether it's booted. Booted ones take the other screens_ tools."),
-		rpc.Read)
+		rpc.Read, rpc.LiveOn("screens.changed"))
 	// boot answers once the device is ready; an Android cold boot takes up to a minute.
 	rpc.Add(r, "screens.boot", d.boot, rpc.Detached, rpc.MCP, rpc.Tool("Boot a simulator or emulator and wait until it's "+
 		"ready (an Android cold boot takes up to a minute)."+toolScreen), rpc.Write)
@@ -277,6 +293,9 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "screens.save_screenshot", d.saveScreenshot, rpc.MCP, rpc.Tool("Save a simulator's or emulator's screen as a "+
 		"PNG and answer its path; to an agent it also answers the picture itself, to look at. Password fields "+
 		"are blacked out."+toolScreen), rpc.Write)
+	// The kept screenshots and recordings, newest first; fs.read and fs.read_range read their paths.
+	rpc.Add(r, "screens.captures.list", d.captures)
+	rpc.Add(r, "screens.captures.delete", d.deleteCapture)
 	// The Mac's desktop. Moves need its live view open; launchpad and icons don't.
 	rpc.Add(r, "screens.desktop.unlock", d.unlock, rpc.Paired)
 	rpc.Add(r, "screens.desktop.switch_space", d.switchSpace)
@@ -415,6 +434,15 @@ func (d Deps) saveScreenshot(ctx context.Context, c rpc.Caller, p ScreenParams) 
 		return SavedScreenshot{Path: path}, nil
 	}
 	return SavedScreenshot{Path: path, Image: &Image{MimeType: "image/jpeg", Data: shot}}, nil
+}
+
+func (d Deps) captures(ctx context.Context, _ rpc.Caller, p CapturesParams) (CapturesResult, error) {
+	captures, err := d.Screens.Captures(ctx, p.Screen, p.Kind)
+	return CapturesResult{Captures: captures}, err
+}
+
+func (d Deps) deleteCapture(_ context.Context, _ rpc.Caller, p CaptureParams) (rpc.Ack, error) {
+	return rpc.OK, d.Screens.DeleteCapture(p.Path)
 }
 
 func (d Deps) unlock(ctx context.Context, c rpc.Caller, p UnlockParams) (UnlockResult, error) {

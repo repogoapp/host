@@ -92,7 +92,7 @@ func (h *harness) open(t *testing.T) *Service {
 	t.Helper()
 	s, err := New(Deps{
 		Paths: containRoot(h.dir), Store: h.db, Terminals: h.terms, Logs: filepath.Join(h.dir, ".logs"),
-		EnvSources: h.bound,
+		EnvSources: h.bound, Ended: func(string) {},
 		Events: emittest.Sink{OnAll: func(ev emit.Event) {
 			h.mu.Lock()
 			h.snaps = append(h.snaps, ev.(Snapshot))
@@ -418,7 +418,7 @@ func TestEndedRunsArePruned(t *testing.T) {
 	}
 }
 
-// Recent counts past the runs kept, newest first, and drops an action the
+// Recent counts past the runs kept, and drops an action the
 // file no longer declares.
 func TestRecentCountsEveryRun(t *testing.T) {
 	h := newHarness(t)
@@ -450,6 +450,36 @@ func TestRecentCountsEveryRun(t *testing.T) {
 	}
 	if recent[1].Last.Status != store.RunExited {
 		t.Fatalf("a's last run %+v, want exited", recent[1].Last)
+	}
+}
+
+// The actions run last are kept in the file's order, whichever ran last.
+func TestRecentKeepsTheFilesOrder(t *testing.T) {
+	var declaredActions []declared
+	for _, name := range []string{"a", "b", "c", "d"} {
+		declaredActions = append(declaredActions, declared{Action: Action{Name: name}})
+	}
+	for _, c := range []struct {
+		ran  string // oldest first
+		want string
+	}{
+		{"cba", "abc"},
+		{"abc", "abc"},
+		{"abcd", "bcd"},
+		{"dcba", "abc"},
+		{"bcda", "acd"},
+	} {
+		var rows []store.ActionRun
+		for i, name := range c.ran {
+			rows = append(rows, store.ActionRun{Action: string(name), StartedAt: int64(i + 1)})
+		}
+		got := ""
+		for _, r := range recent(declaredActions, rows, nil, 3) {
+			got += r.Action.Name
+		}
+		if got != c.want {
+			t.Errorf("ran %s: %s, want %s", c.ran, got, c.want)
+		}
 	}
 }
 

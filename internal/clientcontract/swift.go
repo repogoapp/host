@@ -79,6 +79,7 @@ var methodExports = map[string]bool{
 	"screens.leave": true, "screens.set": true, "screens.rotate": true, "screens.open_url": true,
 	"screens.location": true, "screens.push": true, "screens.shake": true, "screens.memory_warning": true,
 	"screens.screenshot": true, "screens.recording.start": true, "screens.recording.stop": true,
+	"screens.captures.list": true, "screens.captures.delete": true,
 
 	"screens.desktop.unlock":       true,
 	"screens.desktop.switch_space": true, "screens.desktop.open_app": true, "screens.desktop.quit_app": true,
@@ -122,6 +123,8 @@ var appOnlyExports = map[string]bool{
 	"fs.replace": true,
 
 	"projects.hints": true,
+
+	"screens.captures.list": true, "screens.captures.delete": true,
 
 	"mcp.tokens": true, "mcp.delete_token": true, "mcp.sign_ins": true, "mcp.approve_sign_in": true,
 	"mcp.deny_sign_in": true, "mcp.sign_in_tools": true, "mcp.sign_in_status": true, "mcp.token_tools": true,
@@ -1096,6 +1099,7 @@ var EventExports = map[string]string{
 	"schedules.changed":       "Schedules.Changed",
 	"actions.changed":         "Actions.Changed",
 	"plugins.data":            "Plugins.Data",
+	"screens.changed":         "Screens.Changed",
 	"screens.view_changed":    "Screens.ViewChanged",
 	"screens.desktop_changed": "Screens.DesktopChanged",
 	"plugins.logged":          "Plugins.Logged",

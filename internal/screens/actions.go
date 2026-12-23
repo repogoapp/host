@@ -170,7 +170,8 @@ const maxScreenshot = 5 << 20
 // Screenshot is the screen as a JPEG, halved until its longer side is under
 // twice maxSize when that's set (0 keeps it whole). A Mac's own display isn't
 // offered it as a control, but answers it for what asks, such as the phone's
-// Remote Desktop Live Activity, from the session a live view holds.
+// Remote Desktop Live Activity, from the session a live view holds. A whole
+// one is also kept for the gallery; a small one only feeds a view.
 func (m *Manager) Screenshot(ctx context.Context, id string, maxSize int) ([]byte, error) {
 	if id == DisplayID {
 		return m.displayScreenshot(ctx, maxSize)
@@ -188,7 +189,13 @@ func (m *Manager) Screenshot(ctx context.Context, id string, maxSize int) ([]byt
 	if err != nil {
 		return nil, err
 	}
-	return fitJPEG(shot, maxSize)
+	if shot, err = fitJPEG(shot, maxSize); err != nil {
+		return nil, err
+	}
+	if maxSize <= 0 {
+		m.keepScreenshot(id, shot)
+	}
+	return shot, nil
 }
 
 // displayScreenshot is a Mac's display from its live view's framebuffer:

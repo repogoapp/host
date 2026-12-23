@@ -24,6 +24,8 @@ import (
 	"sync"
 
 	"golang.org/x/net/http2"
+
+	"github.com/repogoapp/host/internal/procscan"
 )
 
 const service = "/android.emulation.control.EmulatorController/"
@@ -58,10 +60,28 @@ func Run(consolePort int) string {
 	return filepath.Base(file)
 }
 
+// Running is whether an emulator runs the AVD, by its discovery file alone. One
+// that crashed leaves the file, so its process is checked too.
+func Running(avd string) bool {
+	for _, dir := range RunningDirs() {
+		files, _ := filepath.Glob(filepath.Join(dir, "pid_*.ini"))
+		for _, file := range files {
+			pid, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(filepath.Base(file), "pid_"), ".ini"))
+			if err != nil || readIni(file)["avd.id"] != avd {
+				continue
+			}
+			if _, alive := procscan.Started(pid); alive {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // discovery is the discovery file of the emulator on consolePort and what
 // it holds; nil values when there is none.
 func discovery(consolePort int) (file string, values map[string]string) {
-	for _, dir := range runningDirs() {
+	for _, dir := range RunningDirs() {
 		files, _ := filepath.Glob(filepath.Join(dir, "pid_*.ini"))
 		for _, file := range files {
 			if values := readIni(file); values["port.serial"] == strconv.Itoa(consolePort) {
@@ -72,10 +92,10 @@ func discovery(consolePort int) (file string, values map[string]string) {
 	return "", nil
 }
 
-// runningDirs are where emulators write their discovery files: the Mac's
+// RunningDirs are where emulators write their discovery files: the Mac's
 // caches, Windows' temp folder (%TEMP%\avd\running), and on Linux the
 // runtime folder or /tmp/android-$USER.
-func runningDirs() []string {
+func RunningDirs() []string {
 	if runtime.GOOS == "windows" {
 		return []string{filepath.Join(os.TempDir(), "avd", "running")}
 	}

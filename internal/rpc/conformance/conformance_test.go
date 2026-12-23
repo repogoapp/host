@@ -206,7 +206,8 @@ var unchecked = map[string]string{
 	"forward.pipe_send":    "same",
 	"forward.pipe_close":   "same",
 	"projects.detect_icon": "needs a real project directory; covered by the project core",
-	"projects.hints":       "shells out to simctl and lists every listening socket; covered in internal/actions and internal/project",
+	"projects.run_app":     "builds an app with Xcode; covered in internal/project and internal/hints",
+	"projects.hints":       "reads the machine's simulators and listening sockets; covered in internal/project, internal/screens and internal/actions",
 
 	"chats.start": "spawns an agent; covered in internal/chat and the Manager",
 
@@ -240,6 +241,8 @@ var unchecked = map[string]string{
 	"screens.launch":                      "opens an app on a running device",
 	"screens.recording.start":             "records a running device",
 	"screens.recording.stop":              "records a running device",
+	"screens.captures.list":               "names screens through simctl and the Android SDK; covered in internal/screens",
+	"screens.captures.delete":             "deletes a kept capture; covered in internal/screens",
 	"screens.desktop.unlock":              "needs the paired phone's live Mac display",
 	"screens.desktop.switch_space":        "needs the Mac display's live view",
 	"screens.desktop.open_app":            "needs the Mac display's live view",

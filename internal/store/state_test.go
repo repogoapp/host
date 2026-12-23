@@ -376,6 +376,7 @@ func TestStateTablesHaveOneWriter(t *testing.T) {
 		"schedules":           {"schedules.go"},
 		"action_runs":         {"actionruns.go"},
 		"action_counts":       {"actionruns.go"},
+		"app_devices":         {"appdevices.go"},
 		"reminders":           {"reminders.go"},
 		"plugin_keys":         {"pluginkeys.go"},
 		"mcp_tokens":          {"mcptokens.go"},

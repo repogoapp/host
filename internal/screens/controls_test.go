@@ -22,6 +22,7 @@ func (f *fakeEvents) Publish(_ emit.Room, ev emit.Stateful, _ func(emit.Event, b
 }
 func (f *fakeEvents) Join(device.ID, emit.Room) emit.Snapshot { return emit.Snapshot{} }
 func (f *fakeEvents) Leave(device.ID, emit.Room)              {}
+func (f *fakeEvents) All(emit.Event)                          {}
 
 func testController(d Screen) (*controller, *fakeEvents) {
 	events := &fakeEvents{}

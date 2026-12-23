@@ -1946,6 +1946,23 @@ Result:
 - `sims` [object{Install}]
 - `ports` [object{Port}]
 - `actions` [object{Recent}]
+- `apps` [object{App}] (omitted when empty) (nullable)
+- `phones` [object{Phone}] (omitted when empty) (nullable)
+- `app_runs` [object{AppRun}] (omitted when empty) (nullable)
+- `checking` bool (omitted when empty)
+
+## `projects.run_app`
+
+Params:
+
+- `path` string: The project's folder
+- `screen_id` string: The simulator or emulator, as screens.list gives it, or the phone, as projects.hints does
+- `app_id` string: The app's id there, as projects.hints gives it
+- `configuration` string (omitted when empty)
+
+Result:
+
+- `run` object{Run}
 
 ## `projects.rename`
 
@@ -2197,6 +2214,8 @@ Result:
 ## `screens.list`
 
 Tool (read): This environment's iOS simulators and Android emulators, and its display: each id, name, platform, OS, form and whether it's booted. Booted ones take the other screens_ tools.
+
+Live on: `screens.changed`
 
 Params:
 
@@ -2517,6 +2536,27 @@ Result:
 
 - `path` string
 - `image` object{Image} (omitted when empty) (nullable)
+
+## `screens.captures.list`
+
+Params:
+
+- `screen` string (omitted when empty)
+- `kind` string (omitted when empty)
+
+Result:
+
+- `captures` [object{Capture}]
+
+## `screens.captures.delete`
+
+Params:
+
+- `path` string
+
+Result:
+
+- `ok` bool
 
 ## `screens.desktop.unlock`
 

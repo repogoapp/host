@@ -1,0 +1,11 @@
+{
+  "run": {
+    "id": "id",
+    "action": "action",
+    "mode": "mode",
+    "status": "status",
+    "started_at": 1,
+    "ended_at": 1,
+    "exit_code": 1
+  }
+}

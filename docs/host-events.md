@@ -288,6 +288,11 @@ Signal: not replayed; a missed one is recovered by refetching.
 
 - `schedules` [object{Schedule}]
 
+## `screens.changed`
+
+Signal: not replayed; a missed one is recovered by refetching.
+
+
 ## `screens.desktop_changed`
 
 Stateful, key `desktop`: the last one is handed to a device joining the room; `revision` orders them within an `epoch`.

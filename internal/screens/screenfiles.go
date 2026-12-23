@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 )
 
 // Screenshots and recordings saved for agents and `repogo screens`: each a
-// new file under the host's tmp/screens, swept after a day.
+// new file under the host's tmp/screens, swept by age and size.
 
 // SaveScreenshot writes the screen as a PNG under the host's folder, a new
 // file each time, and answers its path.
@@ -123,16 +124,22 @@ func (c *controller) knowPanel(ctx context.Context) error {
 	return err
 }
 
-// screenFileAge is how long a screenshot or recording stays: long enough to
-// share or look at, then each new one sweeps the old.
-const screenFileAge = 24 * time.Hour
+// Each new screenshot or recording sweeps the old: those past
+// screenFileAge, then the oldest while the folder holds over screenFileBytes.
+const (
+	screenFileAge   = 30 * 24 * time.Hour
+	screenFileBytes = 2 << 30
+)
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+// fileID is a screen's id as its files' names carry it.
+func fileID(id string) string { return unsafeName.ReplaceAllString(id, "-") }
 
 // newScreenFile makes a new, empty file under the host's folder for
 // screens, never an existing one, and answers its path.
 func newScreenFile(id, ext string) (string, error) {
-	name := unsafeName.ReplaceAllString(id, "-") + "-" + strconv.FormatInt(time.Now().UnixMilli(), 10)
+	name := fileID(id) + "-" + strconv.FormatInt(time.Now().UnixMilli(), 10)
 	dir, err := apphome.Path("tmp", "screens")
 	if err != nil {
 		return "", err
@@ -140,7 +147,7 @@ func newScreenFile(id, ext string) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	sweepScreenFiles(dir, time.Now().Add(-screenFileAge))
+	sweepScreenFiles(dir, time.Now().Add(-screenFileAge), screenFileBytes)
 	for i := 0; i < 10; i++ {
 		path := filepath.Join(dir, name+ext)
 		if i > 0 {
@@ -158,15 +165,34 @@ func newScreenFile(id, ext string) (string, error) {
 	return "", errors.New("couldn't name the file")
 }
 
-// sweepScreenFiles removes the files in dir last changed before cutoff.
-func sweepScreenFiles(dir string, cutoff time.Time) {
+// sweepScreenFiles removes the files in dir last changed before cutoff, then
+// the oldest of the rest while they hold more than limit bytes.
+func sweepScreenFiles(dir string, cutoff time.Time, limit int64) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
+	var kept []os.FileInfo
+	var total int64
 	for _, e := range entries {
-		if info, err := e.Info(); err == nil && info.Mode().IsRegular() && info.ModTime().Before(cutoff) {
-			os.Remove(filepath.Join(dir, e.Name()))
+		info, err := e.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if info.ModTime().Before(cutoff) {
+			os.Remove(filepath.Join(dir, info.Name()))
+			continue
+		}
+		kept = append(kept, info)
+		total += info.Size()
+	}
+	slices.SortFunc(kept, func(a, b os.FileInfo) int { return a.ModTime().Compare(b.ModTime()) })
+	for _, info := range kept {
+		if total <= limit {
+			return
+		}
+		if os.Remove(filepath.Join(dir, info.Name())) == nil {
+			total -= info.Size()
 		}
 	}
 }

@@ -156,6 +156,8 @@ type Deps struct {
 	EnvSources EnvSources
 	// Events hears a project's snapshot after every change, for every device.
 	Events emit.Sink
+	// Ended hears the project of every run that exits. It must not block.
+	Ended func(project string)
 	// Logs is the folder detached runs write their output to.
 	Logs string
 	// Redact learns each env source's values, so no log keeps them.
@@ -194,7 +196,7 @@ func New(d Deps) (*Service, error) {
 		unset bool
 	}{
 		{"Paths", d.Paths == nil}, {"Store", d.Store == nil}, {"Terminals", d.Terminals == nil},
-		{"EnvSources", d.EnvSources == nil}, {"Events", d.Events == nil}, {"Logs", d.Logs == ""}, {"Redact", d.Redact == nil}, {"Log", d.Log == nil},
+		{"EnvSources", d.EnvSources == nil}, {"Events", d.Events == nil}, {"Ended", d.Ended == nil}, {"Logs", d.Logs == ""}, {"Redact", d.Redact == nil}, {"Log", d.Log == nil},
 	} {
 		if f.unset {
 			missing = append(missing, f.name)
@@ -243,7 +245,8 @@ type Recent struct {
 	Last   Run    `json:"last"`
 }
 
-// Recent is the project's n most recently started actions, newest first.
+// Recent is the project's n most recently started actions, in the file's
+// order, so running one again doesn't move it.
 // One actions.json no longer declares is left out: it can't run again.
 func (s *Service) Recent(project string, n int) ([]Recent, error) {
 	dir, err := s.d.Paths.Contain(project)
@@ -263,6 +266,21 @@ func (s *Service) Recent(project string, n int) ([]Recent, error) {
 		return nil, err
 	}
 	return recent(declaredActions, rows, counts, n), nil
+}
+
+// LastRuns is each of a project's actions' newest run, by the action's name,
+// StartCommand's included.
+func (s *Service) LastRuns(project string) (map[string]Run, error) {
+	dir, err := s.d.Paths.Contain(project)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.d.Store.ActionRuns(dir)
+	out := map[string]Run{}
+	for name, r := range newest(rows) {
+		out[name] = runOf(r)
+	}
+	return out, err
 }
 
 // Run executes one blocking action and answers with its captured output.
@@ -342,6 +360,17 @@ func (s *Service) Start(caller device.ID, project, name string, sent map[string]
 	return runOf(row), err
 }
 
+// StartCommand starts a command the host itself wrote, detached, as Start does
+// a declared action: name is what its runs go by, and one still running is answered.
+func (s *Service) StartCommand(caller device.ID, project, name, cmd string) (Run, error) {
+	dir, err := s.d.Paths.Contain(project)
+	if err != nil {
+		return Run{}, err
+	}
+	row, err := s.startDetached(caller, dir, dir, declared{Action: Action{Name: name, Cmd: cmd}}, nil)
+	return runOf(row), err
+}
+
 func (s *Service) start(caller device.ID, project, name string, sent map[string]map[string]string) (store.ActionRun, error) {
 	dir, action, err := s.resolve(project, name)
 	if err != nil {
@@ -364,6 +393,10 @@ func (s *Service) start(caller device.ID, project, name string, sent map[string]
 			return func(store.ActionRun) { _ = s.d.Terminals.Close(sessionID) }, nil
 		})
 	}
+	return s.startDetached(caller, dir, cwd, action, env)
+}
+
+func (s *Service) startDetached(caller device.ID, dir, cwd string, action declared, env map[string]string) (store.ActionRun, error) {
 	return s.begin(caller, dir, action, ModeDetached, func(run *store.ActionRun) (func(store.ActionRun), error) {
 		out, err := os.OpenFile(s.logPath(run.ID), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
@@ -470,6 +503,9 @@ func (s *Service) settleLocked(run store.ActionRun, status string, exitCode *int
 		_ = os.Remove(s.logPath(id))
 	}
 	s.announceLocked(run.Path)
+	if status == store.RunExited {
+		s.d.Ended(run.Path)
+	}
 }
 
 // Stop ends a run this host holds; ErrUnknownRun covers one already ended.
@@ -637,22 +673,37 @@ func (s *Service) announceLocked(dir string) {
 
 func (s *Service) logPath(id string) string { return filepath.Join(s.d.Logs, id+".log") }
 
-// recent keeps each declared action's newest run, newest first, up to n.
+// recent keeps the n declared actions run last, each with its newest run, in
+// the order they're declared.
 func recent(declaredActions []declared, rows []store.ActionRun, counts map[string]int, n int) []Recent {
-	newest := map[string]store.ActionRun{}
-	for _, r := range rows {
-		if r.StartedAt >= newest[r.Action].StartedAt {
-			newest[r.Action] = r
-		}
-	}
+	last := newest(rows)
 	out := []Recent{}
 	for _, a := range declaredActions {
-		if r, ok := newest[a.Name]; ok {
+		if r, ok := last[a.Name]; ok {
 			out = append(out, Recent{Action: a.Action, Runs: max(counts[a.Name], 1), Last: runOf(r)})
 		}
 	}
-	slices.SortStableFunc(out, func(a, b Recent) int { return cmp.Compare(b.Last.StartedAt, a.Last.StartedAt) })
-	return out[:min(n, len(out))]
+	if len(out) <= n {
+		return out
+	}
+	byStart := slices.Clone(out)
+	slices.SortStableFunc(byStart, func(a, b Recent) int { return cmp.Compare(b.Last.StartedAt, a.Last.StartedAt) })
+	kept := map[string]bool{}
+	for _, r := range byStart[:n] {
+		kept[r.Action.Name] = true
+	}
+	return slices.DeleteFunc(out, func(r Recent) bool { return !kept[r.Action.Name] })
+}
+
+// newest is each action's most recently started run.
+func newest(rows []store.ActionRun) map[string]store.ActionRun {
+	out := map[string]store.ActionRun{}
+	for _, r := range rows {
+		if r.StartedAt >= out[r.Action].StartedAt {
+			out[r.Action] = r
+		}
+	}
+	return out
 }
 
 // sameProcess is whether the run's process is still the one it started:

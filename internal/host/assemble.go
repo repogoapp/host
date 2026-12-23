@@ -661,7 +661,9 @@ func (h *Host) openProjects() error {
 	acts, err := actions.New(actions.Deps{
 		Paths: projectFiles, Store: h.db, Terminals: terminals, EnvSources: envSources,
 		Events: h.emitter,
-		Logs:   h.state("action-runs"), Redact: h.redact, Log: h.log,
+		// Hints is assembled after the actions it lists; no run ends before then.
+		Ended: func(project string) { h.Services.Hints.ActionEnded(project) },
+		Logs:  h.state("action-runs"), Redact: h.redact, Log: h.log,
 	})
 	if err != nil {
 		return err
@@ -751,7 +753,7 @@ func (h *Host) openProjects() error {
 	s.Git, s.Watch = gitService, h.watch
 	s.Terminals = terminals
 	s.Actions = acts
-	if s.Hints, err = hints.New(hints.System(hints.Deps{Paths: projectFiles, Actions: acts, Log: h.log})); err != nil {
+	if s.Hints, err = hints.New(hints.System(hints.Deps{Paths: projectFiles, Actions: acts, Store: h.db, Log: h.log})); err != nil {
 		return err
 	}
 	s.Updates = hostupdate.New(update)

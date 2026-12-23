@@ -17,7 +17,11 @@
       },
       "bundle_id": "bundle_id",
       "app": "app",
-      "installed_at": 1
+      "installed_at": 1,
+      "launched_at": 1,
+      "configuration": "configuration",
+      "builds": 1,
+      "opens": 1
     }
   ],
   "ports": [
@@ -55,5 +59,89 @@
         "exit_code": 1
       }
     }
-  ]
+  ],
+  "apps": [
+    {
+      "name": "name",
+      "kind": "kind",
+      "platforms": [
+        "platforms"
+      ],
+      "path": "path",
+      "ids": [
+        "ids"
+      ],
+      "icon": "icon",
+      "devices": [
+        {
+          "id": "id",
+          "name": "name",
+          "platform": "ios",
+          "app_id": "app_id",
+          "version": "version",
+          "configuration": "configuration",
+          "builds": 1,
+          "last_build_at": 1,
+          "opens": 1,
+          "opens_from": "opens_from",
+          "last_used_at": 1,
+          "checked_at": 1
+        }
+      ],
+      "run_on": [
+        {
+          "platform": "ios",
+          "app_id": "app_id",
+          "configurations": [
+            "configurations"
+          ]
+        }
+      ]
+    }
+  ],
+  "phones": [
+    {
+      "id": "id",
+      "name": "name",
+      "model": "model",
+      "platform": "ios",
+      "os": {
+        "name": "name",
+        "version": "version",
+        "api_level": 1
+      },
+      "form": "phone",
+      "status": "status"
+    }
+  ],
+  "app_runs": [
+    {
+      "screen_id": "screen_id",
+      "app_id": "app_id",
+      "last": {
+        "id": "id",
+        "action": "action",
+        "mode": "mode",
+        "status": "status",
+        "started_at": 1,
+        "ended_at": 1,
+        "exit_code": 1
+      },
+      "screen": {
+        "kind": "simulator",
+        "platform": "ios",
+        "id": "id",
+        "name": "name",
+        "os": {
+          "name": "name",
+          "version": "version",
+          "api_level": 1
+        },
+        "state": "shutdown",
+        "form": "phone",
+        "user": "user"
+      }
+    }
+  ],
+  "checking": true
 }

@@ -341,10 +341,14 @@ func (m *Manager) Stream(ctx context.Context, req StreamRequest, phone Phone, se
 	if err != nil {
 		return err
 	}
-	c, err := m.current(ctx, req.Screen)
+	c, _, err := m.lookup(ctx, req.Screen)
 	if err != nil {
 		return err
 	}
+	// The settings take several commands to read, and the picture needs none
+	// of them. A view closed meanwhile lets the read finish: one cut short
+	// would send blank settings to whoever else is watching.
+	go c.read(context.WithoutCancel(ctx))
 	if req.AudioOnly && c.d.Kind != KindDisplay {
 		return newError(errkind.Invalid, "", "Only a Mac takes a call; open its screen instead.")
 	}

@@ -214,3 +214,26 @@ CREATE TABLE IF NOT EXISTS turn_chats (
   created_at INTEGER NOT NULL   -- ms
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_turn_chats_age ON turn_chats(created_at);
+
+-- Each app seen on a simulator or phone: how many builds of it went there and
+-- how many times it was opened, counted by its install and launch marks
+-- changing. One writer: appdevices.go.
+CREATE TABLE IF NOT EXISTS app_devices (
+  device_id     TEXT    NOT NULL,  -- simulator UDID, iPhone identifier or Android serial number
+  app_id        TEXT    NOT NULL,  -- bundle ID or package
+  kind          TEXT    NOT NULL,  -- simulator | phone
+  platform      TEXT    NOT NULL,  -- ios | android
+  device_name   TEXT    NOT NULL,
+  version       TEXT    NOT NULL,
+  install       TEXT    NOT NULL,  -- what a new build changes; '' once it's gone from the device
+  builds        INTEGER NOT NULL,
+  last_build_at INTEGER NOT NULL,  -- ms; 0 when unknown
+  launch        TEXT    NOT NULL,  -- what a new launch changes; '' before the first seen
+  opens         INTEGER NOT NULL,
+  opens_from    TEXT    NOT NULL,  -- device: the device's own count | seen: the host's
+  last_used_at  INTEGER NOT NULL,  -- ms; 0 when unknown
+  checked_at    INTEGER NOT NULL,  -- ms
+  configuration TEXT,              -- debug | release; NULL when the phone doesn't say
+  PRIMARY KEY (device_id, app_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_app_devices_app ON app_devices(app_id);

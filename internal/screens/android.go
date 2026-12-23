@@ -33,23 +33,7 @@ func ListAndroid(ctx context.Context) ([]Screen, error) {
 	}
 	var screens []Screen
 	for _, avd := range strings.Fields(string(out)) {
-		name := strings.ReplaceAll(avd, "_", " ")
-		form := FormPhone
-		switch {
-		case hasHinge(avd):
-			form = FormFoldable
-		case strings.Contains(strings.ToLower(name), "tablet"):
-			form = FormTablet
-		}
-		screens = append(screens, Screen{
-			Kind:     KindEmulator,
-			Platform: PlatformAndroid,
-			ID:       avd,
-			Name:     name,
-			OS:       avdOS(avd),
-			State:    StateShutdown,
-			Form:     form,
-		})
+		screens = append(screens, avdScreen(avd))
 	}
 	running := runningAVDs(ctx)
 	for i := range screens {
@@ -59,6 +43,47 @@ func ListAndroid(ctx context.Context) ([]Screen, error) {
 	}
 	sortDevices(screens)
 	return screens, nil
+}
+
+// avdScreen is an AVD as a screen, shut down until something says it runs.
+func avdScreen(avd string) Screen {
+	name := strings.ReplaceAll(avd, "_", " ")
+	form := FormPhone
+	switch {
+	case hasHinge(avd):
+		form = FormFoldable
+	case strings.Contains(strings.ToLower(name), "tablet"):
+		form = FormTablet
+	}
+	return Screen{Kind: KindEmulator, Platform: PlatformAndroid, ID: avd, Name: name, OS: avdOS(avd), State: StateShutdown, Form: form}
+}
+
+// Emulator is the AVD called avd as a screen, read from its files and its
+// emulator's alone; false when it's been deleted.
+func Emulator(avd string) (Screen, bool) {
+	if avd == "" || filepath.Base(avd) != avd {
+		return Screen{}, false
+	}
+	if _, err := readFile(avdHome(), avd+".ini"); err != nil {
+		return Screen{}, false
+	}
+	s := []Screen{avdScreen(avd)}
+	if emulator.Running(avd) {
+		s[0].State = StateBooted
+	}
+	transitions.overlay(s)
+	return s[0], true
+}
+
+// AndroidTools is adb and the SDK's folder, each "" when this machine has none.
+func AndroidTools() (adb, sdk string) {
+	for _, dir := range androidSDKs() {
+		if _, err := os.Stat(dir); err == nil {
+			sdk = dir
+			break
+		}
+	}
+	return androidTool("platform-tools", "adb"), sdk
 }
 
 // runningAVDs maps AVD name to adb serial for each running emulator.

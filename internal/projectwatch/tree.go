@@ -34,6 +34,14 @@ func watchTree(path string, kick func(file string, created bool), lost func()) (
 	}, lost)
 }
 
+// Tree calls onPath with each path that changes under dirs, for a caller with
+// its own idea of what matters, and lost when the system dropped some. Where
+// the system watches folder by folder, only dirs' own entries are seen. False
+// where there is no tree watcher.
+func Tree(dirs []string, onPath func(path string), lost func()) (stop func(), ok bool) {
+	return watchEvents(dirs, func(string) bool { return false }, func(path string, _ bool) { onPath(path) }, lost)
+}
+
 // worktreeFile is changed relative to root, or "" when it is git's own state
 // or the checkout folder itself.
 func worktreeFile(root, gitdir, changed string) string {
