@@ -5,8 +5,10 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -15,6 +17,7 @@ import (
 	"github.com/bytedance/sonic"
 
 	"github.com/repogoapp/host/internal/agent"
+	"github.com/repogoapp/host/internal/errkind"
 	"github.com/repogoapp/host/internal/session"
 )
 
@@ -59,6 +62,7 @@ func (c *Sessions) List() ([]session.Meta, error) {
 	var out []session.Meta
 	byID := map[string]*session.Meta{}
 	var order []string
+	forks := map[string]historyBase{}
 
 	// The YYYY/MM/DD nesting is an implementation detail of how Codex files
 	// rollouts; walking is more robust than reconstructing the date layout.
@@ -91,6 +95,9 @@ func (c *Sessions) List() ([]session.Meta, error) {
 			m = &session.Meta{ID: peeked.id, Agent: agent.KindCodex, Cwd: peeked.cwd, Title: titles[peeked.id]}
 			byID[peeked.id] = m
 			order = append(order, peeked.id)
+			if peeked.base.ThreadID != "" {
+				forks[peeked.id] = peeked.base
+			}
 		}
 		m.Paths = append(m.Paths, path)
 		m.SizeBytes += info.Size()
@@ -125,9 +132,56 @@ func (c *Sessions) List() ([]session.Meta, error) {
 		// Filenames embed an ISO timestamp, so lexical order is chronological —
 		// which is the order the segments must be read in.
 		sort.Strings(m.Paths)
-		out = append(out, *m)
+	}
+	for _, id := range order {
+		inherit(id, byID, forks)
+		out = append(out, *byID[id])
 	}
 	return out, err
+}
+
+// inherit gives a fork the history its rollout only points at: its parent's
+// rollouts up to the byte it was forked at, and before them its parent's own
+// base. Until its first turn says otherwise, it also runs on what its parent does.
+func inherit(id string, threads map[string]*session.Meta, forks map[string]historyBase) {
+	m, seen := threads[id], map[string]bool{id: true}
+	for {
+		base := forks[id]
+		parent := threads[base.ThreadID]
+		if parent == nil || seen[base.ThreadID] {
+			return
+		}
+		id = base.ThreadID
+		seen[id] = true
+		segments := make([]session.Segment, len(parent.Paths))
+		for i, path := range parent.Paths {
+			segments[i] = session.Segment{Session: id, Path: path, End: math.MaxInt64}
+		}
+		segments[len(segments)-1].End = base.End
+		m.Base = append(segments, m.Base...)
+		if m.Model == "" {
+			m.Model, m.ModelAt = parent.Model, parent.ModelAt
+		}
+		if m.ContextUsed == 0 {
+			m.ContextUsed, m.ContextSize = parent.ContextUsed, parent.ContextSize
+		}
+		m.Settings = m.Settings.Or(parent.Settings)
+	}
+}
+
+// Delete refuses a thread another was forked from, as Codex does: the fork's
+// earlier messages are only in this thread's rollout.
+func (c *Sessions) Delete(m session.Meta) error {
+	all, err := c.List()
+	if err != nil {
+		return err
+	}
+	for _, other := range all {
+		if slices.ContainsFunc(other.Base, func(s session.Segment) bool { return s.Session == m.ID }) {
+			return fmt.Errorf("%w: another chat was forked from this one and still reads its messages; delete the fork first", errkind.ErrInvalid)
+		}
+	}
+	return session.RemoveFiles(m)
 }
 
 // titles reads Codex's own index, which maps session id to the name shown in
@@ -234,6 +288,11 @@ func (c *Sessions) peek(path string, info os.FileInfo) peekResult {
 		}
 		switch l.Type {
 		case "session_meta":
+			// A fork of an older thread copies its parent's lines after its own.
+			if out.id != "" {
+				return true
+			}
+			out.base = l.Payload.HistoryBase
 			out.id, out.cwd = l.Payload.SessionID, l.Payload.Cwd
 			out.subagent = l.Payload.subagent(path)
 			// Read on to the first turn's model, which a long last turn can push
@@ -635,6 +694,15 @@ type codexSessionMeta struct {
 	// Where the child's own work starts: a forked subagent begins with a copy
 	// of its parent's history, which this many lines hold.
 	HistoryStart int `json:"subagent_history_start_ordinal"`
+	// Set on a fork, whose rollout has none of its parent's lines.
+	HistoryBase historyBase `json:"history_base"`
+}
+
+// historyBase is where a fork's history starts: another thread's rollout, up
+// to a byte.
+type historyBase struct {
+	ThreadID string `json:"thread_id"`
+	End      int64  `json:"end_byte_offset"`
 }
 
 // subagent is the rollout at path as a subagent's, or nil when it is a
@@ -802,6 +870,9 @@ type peekResult struct {
 	modelAt time.Time
 
 	settings session.Settings
+
+	// base is a fork's; see codexSessionMeta.HistoryBase.
+	base historyBase
 
 	// A rollout a subagent wrote: its own thread, spawned by parent. Not a
 	// chat of its own, and not part of its parent's, which it shares a

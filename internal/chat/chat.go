@@ -27,6 +27,8 @@ type Sender interface {
 	StopChat(chatID string) error
 	List() []agent.TurnStatus
 	Wait(ctx context.Context, turnID string) (agent.TurnStatus, string, error)
+	// Fork copies an agent's session into a new one and answers its id.
+	Fork(ctx context.Context, kind agent.Kind, req agent.ForkRequest) (string, error)
 	// AnswerOnce is an agent's answer off any chat, as a new chat's title is named.
 	AnswerOnce(ctx context.Context, kind agent.Kind, model, prompt string) (string, error)
 }

@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"io"
+	"math"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/repogoapp/host/internal/agent"
@@ -24,6 +26,11 @@ const (
 // offset it stopped at; an agent is mid-write often enough that a half-line is
 // the normal case.
 func ReadFile(path string, byteOffset int64, p Provider, sessionID string, startSeq uint64) ([]agent.Event, int64, error) {
+	return readUntil(path, byteOffset, math.MaxInt64, p, sessionID, startSeq)
+}
+
+// readUntil is ReadFile over the bytes before end.
+func readUntil(path string, byteOffset, end int64, p Provider, sessionID string, startSeq uint64) ([]agent.Event, int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, byteOffset, err
@@ -42,7 +49,7 @@ func ReadFile(path string, byteOffset int64, p Provider, sessionID string, start
 		seq      = startSeq
 	)
 
-	r := bufio.NewReaderSize(f, 64<<10)
+	r := bufio.NewReaderSize(io.LimitReader(f, end-byteOffset), 64<<10)
 	var longLine []byte
 	for {
 		line, err := r.ReadSlice('\n')
@@ -74,12 +81,6 @@ func ReadFile(path string, byteOffset int64, p Provider, sessionID string, start
 	return events, consumed, nil
 }
 
-// readSegment is ReadFile from the start of a file.
-func readSegment(path string, p Provider, sessionID string, startSeq uint64) ([]agent.Event, error) {
-	events, _, err := ReadFile(path, 0, p, sessionID, startSeq)
-	return events, err
-}
-
 // ReadAll parses every segment of a session in order, carrying the sequence
 // across file boundaries so the result reads as one conversation, then names
 // each row's turn from the whole of it.
@@ -98,15 +99,18 @@ func ReadAll(m Meta, p Provider) ([]agent.Event, error) {
 }
 
 func readSegments(m Meta, p Provider) ([]agent.Event, error) {
-	files := m.Files()
-	if len(files) == 1 {
-		return readSegment(files[0], p, m.ID, 0)
+	segments := slices.Clone(m.Base)
+	for _, path := range m.Files() {
+		segments = append(segments, Segment{Path: path, End: math.MaxInt64})
 	}
 	var all []agent.Event
 	var seq uint64
-	for _, f := range files {
-		events, err := readSegment(f, p, m.ID, seq)
+	for _, s := range segments {
+		events, _, err := readUntil(s.Path, 0, s.End, p, m.ID, seq)
 		if err != nil {
+			if len(segments) == 1 {
+				return nil, err
+			}
 			// A missing or unreadable segment loses that slice of history but
 			// must not lose the rest.
 			continue

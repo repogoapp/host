@@ -106,26 +106,11 @@ func (r *runner) Steer(ctx context.Context, turnID string, req agent.TurnRequest
 // a thread keeps the servers it opened with.
 func (r *runner) acquireSession(ctx context.Context, req agent.TurnRequest) (*liveSession, error) {
 	epoch := r.pool.Epoch()
-	var servers []agent.MCPServer
-	if r.deps.MCP != nil {
-		servers = r.deps.MCP(ctx, req.Cwd)
-	}
-	own := r.deps.Tools != nil && r.deps.Tools.On(req.Cwd)
-	var instructions string
-	if r.deps.Instructions != nil {
-		instructions = r.deps.Instructions(req)
-	}
-	raw, _ := json.Marshal(struct {
-		Servers      []agent.MCPServer
-		Own          bool
-		Instructions string
-	}{servers, own, instructions})
-	sum := sha256.Sum256(raw)
-	fingerprint := hex.EncodeToString(sum[:])
+	o := r.opening(ctx, req)
 	if s, ok := r.pool.Get(req.ChatID); ok {
 		s.mu.Lock()
 		matches := s.cwd == req.Cwd && (req.SessionID == "" || req.SessionID == s.id)
-		same := matches && s.fingerprint == fingerprint && !s.closed
+		same := matches && s.fingerprint == o.fingerprint && !s.closed
 		// A chat on its own app server moves to the background server once
 		// that runs, so the terminal can open the thread too.
 		if same && !s.shared && r.background != nil && r.background.running() {
@@ -149,11 +134,56 @@ func (r *runner) acquireSession(ctx context.Context, req agent.TurnRequest) (*li
 		}
 		r.pool.Retire(req.ChatID, s)
 	}
-	s, err := r.startSession(ctx, req, servers, own, instructions)
+	return r.openSession(ctx, epoch, req, o, false)
+}
+
+// Fork copies the thread into a new one, which stays open for its first
+// message with the tools and instructions a new chat's thread gets.
+func (r *runner) Fork(ctx context.Context, req agent.ForkRequest) (string, error) {
+	turn := agent.TurnRequest{SessionID: req.SessionID, Cwd: req.Cwd, Device: req.Device}
+	s, err := r.openSession(ctx, r.pool.Epoch(), turn, r.opening(ctx, turn), true)
+	if err != nil {
+		return "", err
+	}
+	r.pool.Release(s.key, s)
+	return s.id, nil
+}
+
+// opening is what a thread opens with besides its turn's settings; the
+// fingerprint changes when any of it does.
+type opening struct {
+	servers      []agent.MCPServer
+	own          bool
+	instructions string
+	fingerprint  string
+}
+
+func (r *runner) opening(ctx context.Context, req agent.TurnRequest) opening {
+	var o opening
+	if r.deps.MCP != nil {
+		o.servers = r.deps.MCP(ctx, req.Cwd)
+	}
+	o.own = r.deps.Tools != nil && r.deps.Tools.On(req.Cwd)
+	if r.deps.Instructions != nil {
+		o.instructions = r.deps.Instructions(req)
+	}
+	raw, _ := json.Marshal(struct {
+		Servers      []agent.MCPServer
+		Own          bool
+		Instructions string
+	}{o.servers, o.own, o.instructions})
+	sum := sha256.Sum256(raw)
+	o.fingerprint = hex.EncodeToString(sum[:])
+	return o
+}
+
+// openSession starts a session and pools it, leased to the caller.
+func (r *runner) openSession(ctx context.Context, epoch uint64, req agent.TurnRequest, o opening, fork bool) (*liveSession, error) {
+	s, err := r.startSession(ctx, req, o, fork)
 	if err != nil {
 		return nil, err
 	}
-	s.fingerprint = fingerprint
+	s.fingerprint = o.fingerprint
 	if !r.pool.Put(epoch, s.key, s, s.reapable, s.close) {
 		s.close()
 		return nil, errors.New("Codex session closed during startup")
@@ -173,10 +203,12 @@ func (r *runner) acquireSession(ctx context.Context, req agent.TurnRequest) (*li
 }
 
 // startSession joins Codex's background server, or starts an app server of
-// the chat's own, and opens the thread the chat names, or a new one. A resume
-// that fails is the turn's error: a fresh thread would answer in a different
-// conversation than the one on the user's screen.
-func (r *runner) startSession(ctx context.Context, req agent.TurnRequest, servers []agent.MCPServer, own bool, instructions string) (*liveSession, error) {
+// the chat's own, and opens the thread the chat names, a fork of it, or a new
+// one. A resume that fails is the turn's error: a fresh thread would answer in
+// a different conversation than the one on the user's screen.
+func (r *runner) startSession(ctx context.Context, req agent.TurnRequest, o opening, fork bool) (*liveSession, error) {
+	servers := o.servers
+	resume := req.SessionID != "" && !fork
 	s := newLiveSession(req.Cwd, r.deps.Log)
 	s.owned = &r.owned
 	handlers := codexappserver.Handlers{Request: s.respond}
@@ -185,15 +217,15 @@ func (r *runner) startSession(ctx context.Context, req agent.TurnRequest, server
 	}
 	// On the background server the server itself holds the writer lock, so
 	// only a resume it refuses says another app has the thread.
-	if !s.shared && req.SessionID != "" && threadOpenElsewhere(r.home, req.SessionID) {
+	if !s.shared && resume && threadOpenElsewhere(r.home, req.SessionID) {
 		return nil, errOpenElsewhere
 	}
 	projectEnv := r.deps.ProjectEnvFor(req.Cwd)
-	if own {
+	if o.own {
 		// The shared server keeps a thread's entry while it holds the thread,
 		// so a thread it may hold answers to the token it opened with.
 		var token string
-		if s.shared && req.SessionID != "" {
+		if s.shared && resume {
 			token = r.tokens.get(req.SessionID)
 		}
 		entry, release := r.deps.Tools.Attach(s, req, token)
@@ -220,7 +252,7 @@ func (r *runner) startSession(ctx context.Context, req agent.TurnRequest, server
 		s.close()
 		return nil, fmt.Errorf("initialize Codex: %w", withStderr(err, client))
 	}
-	params := threadParams(req, servers, instructions)
+	params := threadParams(req, servers, o.instructions)
 	if s.shared {
 		if env := shellEnv(projectEnv); env != nil {
 			if params.Config == nil {
@@ -231,23 +263,29 @@ func (r *runner) startSession(ctx context.Context, req agent.TurnRequest, server
 	}
 	var thread codexappserver.ThreadResponse
 	var err error
-	if req.SessionID == "" {
-		thread, err = client.ThreadStart(open, params)
-	} else {
-		params.ThreadID = req.SessionID
+	params.ThreadID = req.SessionID
+	switch {
+	case fork:
+		thread, err = client.ThreadFork(open, params)
+	case resume:
 		thread, err = client.ThreadResume(open, params)
+	default:
+		thread, err = client.ThreadStart(open, params)
 	}
 	if err != nil {
 		s.close()
-		if req.SessionID != "" && strings.Contains(err.Error(), "already has an active writer") {
+		if fork {
+			return nil, fmt.Errorf("fork Codex chat: %w", withStderr(err, client))
+		}
+		if resume && strings.Contains(err.Error(), "already has an active writer") {
 			return nil, errOpenElsewhere
 		}
-		if req.SessionID != "" {
+		if resume {
 			return nil, fmt.Errorf("reopen Codex chat: %w", withStderr(err, client))
 		}
 		return nil, fmt.Errorf("start Codex chat: %w", withStderr(err, client))
 	}
-	if req.SessionID != "" && thread.Thread.ID != req.SessionID {
+	if resume && thread.Thread.ID != req.SessionID {
 		s.close()
 		return nil, fmt.Errorf("reopen Codex chat: Codex opened %s instead of %s", thread.Thread.ID, req.SessionID)
 	}

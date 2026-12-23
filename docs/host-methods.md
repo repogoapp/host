@@ -460,6 +460,23 @@ Result:
 - `turn_id` string
 - `state` string
 
+## `chats.fork`
+
+Detached: runs to completion if the caller disconnects.
+
+Params:
+
+- `chat_id` string
+- `turn` object{Turn} (omitted when empty) (nullable)
+- `idempotency_key` string (omitted when empty)
+
+Result:
+
+- `chat_id` string
+- `turn_id` string (omitted when empty)
+- `state` string (omitted when empty)
+- `send_error` string (omitted when empty)
+
 ## `chats.wait`
 
 Tool (read): Wait for a turn chats.start or chats.send returned to end, then return its state, its chat_id and the agent's last message. A timeout leaves it running; wait again.

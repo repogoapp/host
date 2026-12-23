@@ -73,6 +73,9 @@ func Construct(deps agent.Dependencies, factories ...Factory) (*Registry, error)
 			r.Adapters = append(r.Adapters, c)
 			caps = append(caps, agent.CapabilityRun)
 		}
+		if _, ok := p.(agent.Forker); ok {
+			caps = append(caps, agent.CapabilityFork)
+		}
 		if c, ok := p.(agentcatalog.Provider); ok {
 			r.Catalogs = append(r.Catalogs, c)
 			caps = append(caps, agent.CapabilityModels)

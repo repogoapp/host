@@ -9,6 +9,7 @@ const (
 	methodInitialize = "initialize"
 	methodNewSession = "session/new"
 	methodLoad       = "session/load"
+	methodFork       = "session/fork"
 	methodPrompt     = "session/prompt"
 	methodCancel     = "session/cancel"
 	methodUpdate     = "session/update"
@@ -60,10 +61,15 @@ type agentCapabilities struct {
 	MCPCapabilities struct {
 		HTTP bool `json:"http"`
 	} `json:"mcpCapabilities"`
+	// SessionCapabilities names what else sessions can do; Fork is an empty
+	// object where session/fork is offered.
+	SessionCapabilities struct {
+		Fork *struct{} `json:"fork"`
+	} `json:"sessionCapabilities"`
 }
 
-// sessionParams opens a session (session/new) or reopens one (session/load,
-// with SessionID). MCPServers is required, so it is never nil.
+// sessionParams opens a session (session/new), or with SessionID reopens one
+// (session/load) or copies it into a new one (session/fork). MCPServers is required, so it is never nil.
 type sessionParams struct {
 	SessionID  string      `json:"sessionId,omitempty"`
 	Cwd        string      `json:"cwd"`

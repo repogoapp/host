@@ -32,7 +32,7 @@ var methodExports = map[string]bool{
 
 	"chats.list": true, "chats.info": true, "chats.sync": true,
 	"chats.messages": true, "chats.subagent": true, "chats.workflow": true, "chats.tools_subscribe": true,
-	"chats.tools_unsubscribe": true, "chats.send": true, "chats.start": true, "chats.resolve": true,
+	"chats.tools_unsubscribe": true, "chats.send": true, "chats.start": true, "chats.fork": true, "chats.resolve": true,
 	"chats.pin": true, "chats.update": true, "chats.delete": true, "chats.stop": true,
 	"chats.subscribe": true, "chats.unsubscribe": true, "chats.queue": true, "chats.handoff": true,
 
@@ -489,7 +489,8 @@ func (g *swiftGen) conformance(t reflect.Type) string {
 		return "Codable"
 	}
 	// The phone caches each chat's newest transcript rows to paint on open.
-	if (t.PkgPath() == "github.com/repogoapp/host/internal/chatwire" && (t.Name() == "Message" || t.Name() == "Tool" || t.Name() == "Todo")) ||
+	if (t.PkgPath() == "github.com/repogoapp/host/internal/chatwire" && (t.Name() == "Message" || t.Name() == "ChatEvent" || t.Name() == "Tool" || t.Name() == "Todo")) ||
+		(t.PkgPath() == "github.com/repogoapp/host/internal/store" && t.Name() == "ForkEvent") ||
 		(t.PkgPath() == "github.com/repogoapp/host/internal/chatlive" && t.Name() == "Appended") ||
 		(t.PkgPath() == "github.com/repogoapp/host/internal/toollabel" && t.Name() == "Lines") {
 		return "Codable"
@@ -647,7 +648,7 @@ func (g *swiftGen) assignNames() {
 		}
 		if t.PkgPath() == "github.com/repogoapp/host/internal/store" {
 			switch t.Name() {
-			case "Chat", "ChatCursor", "Queue", "QueuedTurn", "SyncParams", "SyncResult":
+			case "Chat", "ChatCursor", "ForkEvent", "Queue", "QueuedTurn", "SyncParams", "SyncResult":
 				family = "chats"
 			case "Schedule":
 				family = "schedules"

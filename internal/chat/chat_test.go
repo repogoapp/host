@@ -20,16 +20,25 @@ type recorder struct {
 	last agent.TurnRequest
 	n    int
 	// steers counts the turns asked to join the running one.
-	steers int
-	live   []agent.TurnStatus
+	steers  int
+	live    []agent.TurnStatus
+	sendErr error
+	fork    func(agent.ForkRequest) (string, error)
 }
 
 func (r *recorder) List() []agent.TurnStatus { return r.live }
 
 func (r *recorder) Send(req agent.TurnRequest) (agent.TurnStatus, error) {
+	if r.sendErr != nil {
+		return agent.TurnStatus{}, r.sendErr
+	}
 	r.last = req
 	r.n++
 	return agent.TurnStatus{TurnID: "turn-1", State: agent.StateQueued}, nil
+}
+
+func (r *recorder) Fork(_ context.Context, _ agent.Kind, req agent.ForkRequest) (string, error) {
+	return r.fork(req)
 }
 
 func (r *recorder) AnswerOnce(context.Context, agent.Kind, string, string) (string, error) {

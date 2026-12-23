@@ -369,6 +369,7 @@ func TestStateAttachesFromAPathWithAnApostrophe(t *testing.T) {
 func TestStateTablesHaveOneWriter(t *testing.T) {
 	writers := map[string][]string{
 		"chat_marks":          {"marks.go", "import.go", "delete.go"},
+		"chat_events":         {"chatevents.go", "delete.go"},
 		"project_marks":       {"projectmarks.go"},
 		"voice_numbers":       {"voice.go", "delete.go"},
 		"queued_turns":        {"queue.go"},

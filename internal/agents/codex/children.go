@@ -20,6 +20,14 @@ import (
 // result names its thread id (older Codex) or its task path (newer).
 func (c *Sessions) Children(meta session.Meta) ([]session.Child, error) {
 	rollouts := c.childRollouts(meta.ID)
+	own := len(rollouts)
+	seen := map[string]bool{}
+	for _, base := range meta.Base {
+		if !seen[base.Session] {
+			seen[base.Session] = true
+			rollouts = append(rollouts, c.childRollouts(base.Session)...)
+		}
+	}
 	if len(rollouts) == 0 {
 		return nil, nil
 	}
@@ -27,7 +35,11 @@ func (c *Sessions) Children(meta session.Meta) ([]session.Child, error) {
 
 	byThread := map[string][]childRollout{}
 	var order []string
-	for _, r := range rollouts {
+	for i, r := range rollouts {
+		// A fork's parent goes on spawning; only calls the fork copied are its.
+		if i >= own && cmp.Or(spawns[r.ThreadID], spawns[r.AgentPath]) == "" {
+			continue
+		}
 		if byThread[r.ThreadID] == nil {
 			order = append(order, r.ThreadID)
 		}

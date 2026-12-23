@@ -55,8 +55,41 @@ type Message struct {
 	Text  string `json:"text,omitempty"`
 	Tool  *Tool  `json:"tool,omitempty"`
 
+	// Event is set on a chat_event row: something RepoGo did to the chat.
+	Event *ChatEvent `json:"event,omitempty"`
+
 	// Unix milliseconds; zero when the transcript line carried none.
 	At int64 `json:"at,omitempty"`
+}
+
+// ChatEvent is something RepoGo did to a chat, drawn as one line between its
+// messages. A client that doesn't know the type still shows the title.
+type ChatEvent struct {
+	Type  store.ChatEventType `json:"type"`
+	Title string              `json:"title"`
+
+	// Fork is set on type fork.
+	Fork *store.ForkEvent `json:"fork,omitempty"`
+}
+
+// chatEvent reads a chat_event row's text; nil when it isn't one.
+func chatEvent(text string) *ChatEvent {
+	var saved store.ChatEvent
+	if json.Unmarshal([]byte(text), &saved) != nil {
+		return nil
+	}
+	out := &ChatEvent{Type: saved.Type}
+	switch saved.Type {
+	case store.ChatEventFork:
+		out.Fork, out.Title = &store.ForkEvent{}, "Forked from another chat"
+		if json.Unmarshal(saved.Data, out.Fork) != nil {
+			return nil
+		}
+		if out.Fork.MidReply {
+			out.Title = "Forked while the original was replying"
+		}
+	}
+	return out
 }
 
 // Tool is one tool call on the chat lane. A call and its result are two
@@ -193,6 +226,9 @@ func (b *Builder) Messages(kind agent.Kind, rows []store.Message) []Message {
 		if m.Kind == string(agent.EventText) {
 			// The recap is for the chat list and the voice agent, not the chat.
 			out[i].Text = turnsummary.Strip(m.Text)
+		}
+		if m.Kind == string(agent.EventChatEvent) {
+			out[i].Text, out[i].Event = "", chatEvent(m.Text)
 		}
 		if m.Tool == "" {
 			continue

@@ -102,6 +102,13 @@ func fakeAppServer() {
 			}
 			thread = p.ThreadID
 			reply(map[string]any{"thread": map[string]any{"id": thread}, "model": "gpt-5"})
+		case "thread/fork":
+			if p.ThreadID == "missing" {
+				send(map[string]any{"id": f.ID, "error": map[string]any{"code": -32600, "message": "no rollout found"}})
+				continue
+			}
+			thread = "fork-of-" + p.ThreadID
+			reply(map[string]any{"thread": map[string]any{"id": thread}, "model": "gpt-5"})
 		case "turn/steer":
 			if active == "" || planning {
 				send(map[string]any{"id": f.ID, "error": map[string]any{"code": -32600, "message": "no active turn to steer"}})

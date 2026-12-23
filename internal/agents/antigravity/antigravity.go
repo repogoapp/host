@@ -95,6 +95,7 @@ func New(deps agent.Dependencies) *Provider {
 		Steers:      true,
 		MCPOverHTTP: true,
 		Adopt:       p.adoptable,
+		Past:        p.past,
 		Process:     p.process,
 		Label:       label,
 		Output:      p.output,
@@ -146,6 +147,11 @@ func (p *Provider) Steer(ctx context.Context, turnID string, req agent.TurnReque
 	return p.run.Steer(ctx, turnID, req)
 }
 
+// Fork copies a chat with agy's own fork, also one its app is answering.
+func (p *Provider) Fork(ctx context.Context, req agent.ForkRequest) (string, error) {
+	return p.run.Fork(ctx, req)
+}
+
 // Sessions is Antigravity's chats: RepoGo's, and the ones agy ran on its own.
 func (p *Provider) Sessions() session.Provider { return &history{host: p.run.Chats(), p: p} }
 
@@ -160,6 +166,11 @@ func (p *Provider) adoptable(id string) (string, bool) {
 		return "", false
 	}
 	return c.cwd, true
+}
+
+// past is a conversation's turns from its log.
+func (p *Provider) past(id string) ([]agent.Event, error) {
+	return session.ReadAll(session.Meta{ID: id, Path: p.sessionLog(id)}, p.Sessions())
 }
 
 func (p *Provider) ToolRow(call agent.ToolCall) chatwire.Tool  { return p.run.ToolRow(call) }

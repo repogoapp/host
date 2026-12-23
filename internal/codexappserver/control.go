@@ -28,13 +28,13 @@ type ThreadParams struct {
 	Config map[string]any `json:"config,omitempty"`
 	// DeveloperInstructions is added to Codex's own, never replacing them.
 	DeveloperInstructions string `json:"developerInstructions,omitempty"`
-	// ExcludeTurns leaves the thread's history out of thread/resume's
-	// answer. We read only its id and settings, and a long thread's history
+	// ExcludeTurns leaves the thread's history out of thread/resume's and
+	// thread/fork's answer. We read only its id and settings, and a long thread's history
 	// passed the 16 MiB message cap, so it could never reopen.
 	ExcludeTurns bool `json:"excludeTurns,omitempty"`
 }
 
-// ThreadResponse is what thread/start and thread/resume answer with.
+// ThreadResponse is what thread/start, thread/resume and thread/fork answer with.
 type ThreadResponse struct {
 	Thread struct {
 		ID string `json:"id"`
@@ -55,6 +55,15 @@ func (c *Client) ThreadResume(ctx context.Context, p ThreadParams) (ThreadRespon
 	p.ExcludeTurns = true
 	var out ThreadResponse
 	err := c.Call(ctx, "thread/resume", p, &out)
+	return out, err
+}
+
+// ThreadFork copies the thread p.ThreadID, as far as its rollout goes, into a
+// new thread and opens that; the original need not be loaded.
+func (c *Client) ThreadFork(ctx context.Context, p ThreadParams) (ThreadResponse, error) {
+	p.ExcludeTurns = true
+	var out ThreadResponse
+	err := c.Call(ctx, "thread/fork", p, &out)
 	return out, err
 }
 

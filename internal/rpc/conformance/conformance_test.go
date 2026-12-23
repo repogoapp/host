@@ -211,6 +211,7 @@ var unchecked = map[string]string{
 	"projects.hints":       "reads the machine's simulators and listening sockets; covered in internal/project, internal/screens and internal/actions",
 
 	"chats.start": "spawns an agent; covered in internal/chat and the Manager",
+	"chats.fork":  "spawns an agent; covered in internal/chat and the agents' packages",
 
 	"ports.list": "shells out to list every listening socket on the machine; covered in internal/ports",
 	"ports.kill": "signals real processes",

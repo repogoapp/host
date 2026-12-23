@@ -9,6 +9,7 @@ import (
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/chat"
+	"github.com/repogoapp/host/internal/host"
 	"github.com/repogoapp/host/internal/idempotency"
 	"github.com/repogoapp/host/internal/rpc"
 	"github.com/repogoapp/host/internal/rpc/chats"
@@ -45,11 +46,14 @@ type keyed struct {
 	turns turnStates
 	db    *store.Store
 	root  string
+	// providers holds each agent's own files.
+	providers string
 }
 
 func keyedRouter(t *testing.T) keyed {
 	t.Helper()
-	th := testhost.New(t)
+	var providers string
+	th := testhost.New(t, func(c *host.Config) { providers = c.ProviderRoot })
 	d := th.ChatDeps
 	rec := &counting{}
 	d.Sender = rec
@@ -63,7 +67,7 @@ func keyedRouter(t *testing.T) keyed {
 		Chats: svc, Live: th.Config.Live,
 		Keys: idempotency.New(th.Config.Store), Turns: turns, TurnChats: th.Config.Store,
 	})
-	return keyed{r, rec, turns, th.Config.Store, th.Root}
+	return keyed{r, rec, turns, th.Config.Store, th.Root, providers}
 }
 
 var phone = rpc.Caller{Device: "phone", Scope: rpc.ScopeRemote}

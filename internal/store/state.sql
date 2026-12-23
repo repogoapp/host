@@ -14,6 +14,18 @@ CREATE TABLE IF NOT EXISTS chat_marks (
   PRIMARY KEY (agent, session_id)
 );
 
+-- What RepoGo did to a chat that its transcript doesn't say, such as a fork:
+-- the import places each among the chat's rows by its time. One writer:
+-- RecordFork (chatevents.go).
+CREATE TABLE IF NOT EXISTS chat_events (
+  agent      TEXT    NOT NULL,
+  session_id TEXT    NOT NULL,
+  at         INTEGER NOT NULL,  -- unix ms
+  type       TEXT    NOT NULL,  -- a ChatEventType
+  data       TEXT    NOT NULL,  -- JSON, shaped by type
+  PRIMARY KEY (agent, session_id, at, type)
+) WITHOUT ROWID;
+
 -- The user's name for this host, shared by every device. One row; none is
 -- unnamed, and the host answers the machine's own name. The last rename to
 -- arrive wins. One writer: SetHostName (hostname.go).

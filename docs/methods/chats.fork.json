@@ -1,0 +1,6 @@
+{
+  "chat_id": "chat_id",
+  "turn_id": "turn_id",
+  "state": "state",
+  "send_error": "send_error"
+}

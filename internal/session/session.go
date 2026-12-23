@@ -47,6 +47,11 @@ type Meta struct {
 	// new rollout file each time a session is resumed under the same session_id.
 	Paths []string `json:"paths,omitempty"`
 
+	// Base is the history a fork reads from the sessions it was forked from,
+	// oldest first, for an agent that keeps none of it in the fork's own
+	// files (Codex). The files are those sessions', not this one's.
+	Base []Segment `json:"-"`
+
 	UpdatedAt time.Time `json:"updated_at"`
 	SizeBytes int64     `json:"size_bytes"`
 
@@ -68,6 +73,13 @@ type Meta struct {
 
 	// Settings is what the newest turn ran with, as the transcript records it.
 	Settings Settings `json:"settings"`
+}
+
+// Segment is the start of another session's file, up to the byte End.
+type Segment struct {
+	Session string
+	Path    string
+	End     int64
 }
 
 // Settings is a turn's configuration read back from a transcript, in the
@@ -281,6 +293,11 @@ func (s *Store) Delete(id string) error {
 	if deleter, ok := provider.(Deleter); ok {
 		return deleter.Delete(meta)
 	}
+	return RemoveFiles(meta)
+}
+
+// RemoveFiles deletes a session's own files; one already gone is fine.
+func RemoveFiles(meta Meta) error {
 	for _, path := range meta.Files() {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -289,7 +306,8 @@ func (s *Store) Delete(id string) error {
 	return nil
 }
 
-// Deleter removes native state that is not part of the readable transcript files.
+// Deleter is a Provider for which deleting a session is more than removing
+// its transcript files.
 type Deleter interface{ Delete(Meta) error }
 
 // Renamer is a Provider that keeps a user-chosen title in its own files, so

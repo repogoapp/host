@@ -273,3 +273,23 @@ func TestToolSendsKindAndLegacyIcon(t *testing.T) {
 		}
 	}
 }
+
+// A chat_event row leaves as a typed event with its title, not its stored text;
+// a type this build doesn't name keeps only the type.
+func TestChatEvent(t *testing.T) {
+	b := New(nil)
+	send := func(text string) Message {
+		return b.Messages("claude", []store.Message{{Index: 3, Kind: "chat_event", Text: text, At: 30}})[0]
+	}
+	m := send(`{"type":"fork","data":{"from_chat":"claude:a","mid_reply":true}}`)
+	if m.Text != "" || m.Event == nil || m.Event.Type != store.ChatEventFork || m.Event.Title == "" ||
+		*m.Event.Fork != (store.ForkEvent{FromChat: "claude:a", MidReply: true}) {
+		t.Errorf("fork sent as %+v", m)
+	}
+	if m := send(`{"type":"later","data":{}}`); m.Event == nil || m.Event.Type != "later" || m.Event.Fork != nil {
+		t.Errorf("unknown type sent as %+v", m.Event)
+	}
+	if m := send("not json"); m.Event != nil || m.Text != "" {
+		t.Errorf("malformed event sent as %+v", m)
+	}
+}

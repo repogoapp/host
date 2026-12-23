@@ -181,11 +181,16 @@ func TestUpdateWithNoFieldsAnswersTheRow(t *testing.T) {
 type sender struct {
 	last agent.TurnRequest
 	wait agent.TurnStatus
+	fork func(agent.ForkRequest) (string, error)
 }
 
 func (s *sender) Send(req agent.TurnRequest) (agent.TurnStatus, error) {
 	s.last = req
 	return agent.TurnStatus{TurnID: "turn-1", State: agent.StateRunning}, nil
+}
+
+func (s *sender) Fork(_ context.Context, _ agent.Kind, req agent.ForkRequest) (string, error) {
+	return s.fork(req)
 }
 
 func (s *sender) AnswerOnce(context.Context, agent.Kind, string, string) (string, error) {

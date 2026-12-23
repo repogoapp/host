@@ -36,6 +36,14 @@
         "background": true,
         "file": "file"
       },
+      "event": {
+        "type": "type",
+        "title": "title",
+        "fork": {
+          "from_chat": "from_chat",
+          "mid_reply": true
+        }
+      },
       "at": 1
     }
   ],

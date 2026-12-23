@@ -66,6 +66,9 @@ type Config struct {
 	// the agent's own session id: the folder it ran in. A turn sent to one
 	// makes it RepoGo's, reopening the agent's session.
 	Adopt func(session string) (cwd string, ok bool)
+	// Past is the turns of a chat the agent started outside RepoGo, from the
+	// agent's own record, which has them all; its file here doesn't.
+	Past func(session string) ([]agent.Event, error)
 	// Process picks the process a chat's turns run on from the agent's
 	// session id, for an agent that keeps sessions in more than one place.
 	// Nil runs every chat on the launch Find gives.

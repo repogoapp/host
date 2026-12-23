@@ -33,10 +33,29 @@ const (
 	prime64  = 1099511628211
 )
 
-// eventRows is events as rows, chained. The hash covers each column as
-// stored, so a row changed in any column it keeps breaks the chain there.
-// FNV-1a because a collision only costs a row left stale until it changes.
-func eventRows(events []agent.Event) []row {
+// eventRows is events as rows, chained.
+func eventRows(events []agent.Event) []row { return chained(unchainedRows(events)) }
+
+func unchainedRows(events []agent.Event) []row {
+	rows := make([]row, len(events))
+	for i, e := range events {
+		r := row{kind: string(e.Kind)}
+		r.tool, r.text = eventCols(e)
+		if e.TurnID != "" {
+			r.turn = e.TurnID
+		}
+		if e.At != 0 {
+			r.at = e.At
+		}
+		rows[i] = r
+	}
+	return rows
+}
+
+// chained sets each row's chain. The hash covers each column as stored, so a
+// row changed in any column it keeps breaks the chain there. FNV-1a because a
+// collision only costs a row left stale until it changes.
+func chained(rows []row) []row {
 	h := uint64(offset64)
 	mix := func(s string) {
 		for i := 0; i < len(s); i++ {
@@ -58,23 +77,13 @@ func eventRows(events []agent.Event) []row {
 		}
 	}
 
-	rows := make([]row, len(events))
-	for i, e := range events {
-		r := row{kind: string(e.Kind)}
-		r.tool, r.text = eventCols(e)
-		if e.TurnID != "" {
-			r.turn = e.TurnID
-		}
-		if e.At != 0 {
-			r.at = e.At
-		}
+	for i, r := range rows {
 		mix(r.kind)
 		mixCol(r.turn)
 		mixCol(r.text)
 		mixCol(r.tool)
 		mixCol(r.at)
-		r.chain = int64(h)
-		rows[i] = r
+		rows[i].chain = int64(h)
 	}
 	return rows
 }
@@ -129,7 +138,7 @@ type batch struct {
 	now int64
 
 	upsert, truncate, chainAt, prior, setTurn, setStatus, unresolve, dropEmptyMarks *sql.Stmt
-	releaseModel, resetModel, markStale                                             *sql.Stmt
+	releaseModel, resetModel, markStale, chatEvents                                 *sql.Stmt
 }
 
 func (s *Store) newBatch() (*batch, error) {
@@ -145,6 +154,7 @@ func (s *Store) newBatch() (*batch, error) {
 		{&b.upsert, sessionUpsert},
 		{&b.truncate, `DELETE FROM events WHERE sid = ? AND idx >= ?`},
 		{&b.chainAt, `SELECT chain FROM events WHERE sid = ? AND idx = ?`},
+		{&b.chatEvents, chatEventsQuery},
 		{&b.markStale, `UPDATE sessions SET search_stale = 1 WHERE sid = ?`},
 		{&b.prior, `SELECT sid, event_count, content_hash, synced_at, updated_at, size_bytes, last_turn_key, last_turn_started_at, last_turn_finished_at,
 			model_turn_key FROM sessions WHERE agent = ? AND session_id = ?`},
@@ -170,7 +180,7 @@ func (s *Store) newBatch() (*batch, error) {
 // Close releases the statements and rolls back an uncommitted transaction.
 func (b *batch) Close() {
 	for _, st := range []*sql.Stmt{b.upsert, b.truncate, b.chainAt, b.markStale, b.prior, b.setTurn, b.setStatus,
-		b.unresolve, b.dropEmptyMarks, b.releaseModel, b.resetModel} {
+		b.unresolve, b.dropEmptyMarks, b.releaseModel, b.resetModel, b.chatEvents} {
 		if st != nil {
 			st.Close()
 		}
@@ -199,16 +209,20 @@ func (b *batch) syncEntry(e Entry) (listed, moved bool, err error) {
 	default:
 		return false, false, err
 	}
+	own, err := chatEventRows(b.chatEvents, kind, id)
+	if err != nil {
+		return false, false, err
+	}
 	// The sweep and a chat's flush parse the same file apart; the one that read
 	// it first can write last. Its shorter rows would read as a rewrite.
-	if syncedAt > 0 && readBefore(e, storedUpdated, storedSize, oldCount) {
+	if syncedAt > 0 && readBefore(e, len(own), storedUpdated, storedSize, oldCount) {
 		return listed, false, nil
 	}
 	// A row a hook placed ahead of its file has no reply or events until now;
 	// at most the title and model write 1 took from the request.
 	moved = syncedAt == 0
 
-	rows := eventRows(e.Events)
+	rows := chained(withChatEvents(unchainedRows(e.Events), own))
 	keep := 0
 	if listed && oldCount > 0 {
 		if keep, err = b.kept(priorSID, rows, oldCount, storedHash); err != nil {
@@ -256,7 +270,7 @@ func (b *batch) syncEntry(e Entry) (listed, moved bool, err error) {
 	var title string
 	agentTitled := collapseSpace(e.Meta.Title) != ""
 	if err := b.upsert.QueryRow(kind, id, e.Meta.Cwd, titleFor(e.Meta, e.Events), summaryOf(e.Events), e.Meta.Path,
-		createdAt(e.Meta, e.Events), e.Meta.UpdatedAt.UnixMilli(), e.Meta.SizeBytes, len(e.Events), chainOf(rows, len(rows)), b.now,
+		createdAt(e.Meta, e.Events), e.Meta.UpdatedAt.UnixMilli(), e.Meta.SizeBytes, len(rows), chainOf(rows, len(rows)), b.now,
 		e.Meta.ContextUsed, e.Meta.ContextSize, model, modelLabel, modelAt,
 		string(e.Meta.Settings.PermissionMode), e.Meta.Settings.Mode, e.Meta.Settings.ReasoningLevel, e.Meta.Settings.FastMode,
 		lastMessageAt(e.Events), b.s.rev.Add(1), agentTitled, bump).Scan(&sid, &title, &searchHash); err != nil {
@@ -376,10 +390,10 @@ func (r row) message(index int) Message {
 
 // readBefore reports whether e is an older read of the file than the stored
 // one: an earlier time and no larger, a smaller file at the same time, or the
-// same file read before its last rows landed. An earlier time on a larger file
-// is a newer read: the file only grows, so the clock was set back, and trusting
-// the time would drop every write until it caught up.
-func readBefore(e Entry, storedUpdated, storedSize int64, storedCount int) bool {
+// same file read before its last rows landed (own is how many rows aren't the
+// file's). An earlier time on a larger file is a newer read: the file only
+// grows, so the clock was set back.
+func readBefore(e Entry, own int, storedUpdated, storedSize int64, storedCount int) bool {
 	updated, size := e.Meta.UpdatedAt.UnixMilli(), e.Meta.SizeBytes
 	switch {
 	case updated < storedUpdated:
@@ -389,7 +403,7 @@ func readBefore(e Entry, storedUpdated, storedSize int64, storedCount int) bool 
 	case size != storedSize:
 		return size < storedSize
 	}
-	return len(e.Events) < storedCount
+	return len(e.Events)+own < storedCount
 }
 
 // transcriptStatus is the state the transcript records, and when. Only Codex

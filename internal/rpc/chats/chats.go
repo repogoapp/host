@@ -66,6 +66,8 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "chats.start", d.start, rpc.Detached, rpc.MCP, rpc.NotFromChild, rpc.NotRemote, rpc.Tool("Start a new chat in a project with "+
 		"its first message. Started by an agent, it runs under the calling chat, out of the drawer, "+
 		"with no broader permissions; child false opens a normal chat for the user instead."), rpc.Write)
+	// Copies a chat into a new one, with a first message or none.
+	rpc.Add(r, "chats.fork", d.fork, rpc.Detached)
 	rpc.Add(r, "chats.wait", d.wait, rpc.MCP, rpc.Tool("Wait for a turn chats.start or chats.send returned to end, "+
 		"then return its state, its chat_id and the agent's last message. A timeout leaves it running; wait again."), rpc.Read)
 	rpc.Add(r, "chats.resolve", d.resolve, rpc.MCP, rpc.Tool("Resolve a chat (moves it to the done pile) or unresolve it."), rpc.Write)
@@ -216,6 +218,29 @@ func (d Deps) start(ctx context.Context, c rpc.Caller, a StartParams) (StartResu
 		return StartResult{}, err
 	}
 	out, _, err = idempotency.Do(ctx, d.Keys, scope, "chats.start", key, request, run)
+	return out, err
+}
+
+func (d Deps) fork(ctx context.Context, c rpc.Caller, a ForkParams) (ForkResult, error) {
+	key := a.IdempotencyKey
+	a.IdempotencyKey = ""
+	out, replayed, err := idempotency.Do(ctx, d.Keys, keyScope(c), "chats.fork", key, a, func() (ForkResult, error) {
+		turn := a.Turn
+		if turn != nil {
+			sent := *turn
+			sent.Device, sent.From = c.Device, from(c)
+			turn = &sent
+		}
+		f, err := d.Chats.Fork(ctx, a.ChatID, c.Device, turn)
+		out := ForkResult{ChatID: f.ChatID, TurnID: f.Turn.TurnID, State: f.Turn.State}
+		if f.SendErr != nil {
+			out.SendError = f.SendErr.Error()
+		}
+		return out, err
+	})
+	if replayed && out.TurnID != "" {
+		out.State = d.stateNow(out.TurnID)
+	}
 	return out, err
 }
 

@@ -26,6 +26,7 @@ const (
 	CapabilityHistory    = "history"
 	CapabilityHooks      = "hooks"
 	CapabilityShipping   = "shipping"
+	CapabilityFork       = "fork"
 )
 
 // InstallProvider is an agent whose CLI the host can find, install, update

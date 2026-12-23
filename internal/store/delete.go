@@ -139,11 +139,14 @@ func selectChats(db querier, query string, args ...any) ([]ChatID, error) {
 	return ids, rows.Err()
 }
 
-// dropChatState removes one deleted chat's marks and voice number, and frees
+// dropChatState removes one deleted chat's marks, events and voice number, and frees
 // the chats it started back to the drawer. Only that chat's: one missing from
 // the cache may be not yet re-imported, and its state is still the user's.
 func (s *Store) dropChatState(tx *sql.Tx, kind, sessionID string) (freed []ChatID, err error) {
 	if _, err := tx.Exec(`DELETE FROM state.chat_marks WHERE agent = ? AND session_id = ?`, kind, sessionID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(`DELETE FROM state.chat_events WHERE agent = ? AND session_id = ?`, kind, sessionID); err != nil {
 		return nil, err
 	}
 	if _, err := tx.Exec(`DELETE FROM state.voice_numbers WHERE agent = ? AND session_id = ?`, kind, sessionID); err != nil {

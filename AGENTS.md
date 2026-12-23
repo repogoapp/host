@@ -70,7 +70,7 @@ them; comments explain why, in one line, only where it isn't obvious.
 | `rpc/registry` | Wiring table only; every service required | needs helper funcs |
 | `host` | Build and wire every service (`New`), admit devices (`Listen`), run owned workers (`Start`), stop admission, cancel, wait, then close storage (`Close`) | a second assembly anywhere else |
 | `testhost` | `host.New` on temporary dirs with process-level integrations stubbed | wiring of its own |
-| `chat` | Chat workflows: send, start, resolve, delete, ship | a transport type |
+| `chat` | Chat workflows: send, start, fork, resolve, delete, ship | a transport type |
 | `repogo` | Flags, runtime file, production `host.Config`, update/restart, start | over ~200 lines |
 | `hostinfo`, `hostsetup`, `hostupdate`, `release`, `service` | The host itself: health, whether the machine is ready, verified releases, self-update with rollback, the background service | chat or project state |
 | `agent` | Turn lifecycle and shared CLI mechanics | provider registry or provider dispatch |

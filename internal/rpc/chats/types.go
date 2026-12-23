@@ -166,6 +166,26 @@ type StartResult struct {
 	State  agent.TurnState `json:"state"`
 }
 
+// ForkParams copies the chat ChatID as it stands into a new one, which Turn is
+// then sent into; without a Turn the copy waits for its first message.
+type ForkParams struct {
+	ChatID store.ChatID `json:"chat_id"`
+	Turn   *chat.Turn   `json:"turn,omitempty"`
+	// IdempotencyKey names this fork, so a repeat after a lost reply makes one
+	// chat. Only a device's counts.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+}
+
+// ForkResult is the new chat and its turn; TurnID and State are empty when
+// nothing was sent. SendError is why the message didn't go: the chat exists,
+// so a client sends to it again rather than forking twice.
+type ForkResult struct {
+	ChatID    store.ChatID    `json:"chat_id"`
+	TurnID    string          `json:"turn_id,omitempty"`
+	State     agent.TurnState `json:"state,omitempty"`
+	SendError string          `json:"send_error,omitempty"`
+}
+
 // WaitParams names a turn, as chats.start and chats.send return it. TimeoutMS
 // is how long to wait; zero is waitDefault, and it is capped at waitMax.
 type WaitParams struct {

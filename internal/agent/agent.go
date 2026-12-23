@@ -150,6 +150,10 @@ const (
 	// Never drawn as a message; it starts a reply the way a prompt does.
 	EventAgentTurn EventKind = "agent_turn"
 
+	// Something RepoGo did to the chat, such as forking it. Never from a
+	// transcript: the store adds these rows (store.ChatEvent).
+	EventChatEvent EventKind = "chat_event"
+
 	EventText         EventKind = "text"
 	EventReasoning    EventKind = "reasoning"
 	EventToolCall     EventKind = "tool_call"

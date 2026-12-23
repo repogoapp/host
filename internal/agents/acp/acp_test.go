@@ -35,7 +35,8 @@ type frame struct {
 }
 
 // fakeAgent answers like an ACP agent over stdio, choosing what a prompt does
-// from its text. REPOGO_FAKE_ACP_LOAD=1 makes it able to reopen sessions.
+// from its text. REPOGO_FAKE_ACP_LOAD=1 makes it able to reopen sessions,
+// and REPOGO_FAKE_ACP_FORK=1 to fork them.
 func fakeAgent() {
 	out := json.NewEncoder(os.Stdout)
 	in := bufio.NewScanner(os.Stdin)
@@ -90,7 +91,17 @@ func fakeAgent() {
 		}
 		switch f.Method {
 		case "initialize":
-			reply(f.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": os.Getenv("REPOGO_FAKE_ACP_LOAD") == "1"}})
+			caps := map[string]any{"loadSession": os.Getenv("REPOGO_FAKE_ACP_LOAD") == "1"}
+			if os.Getenv("REPOGO_FAKE_ACP_FORK") == "1" {
+				caps["sessionCapabilities"] = map[string]any{"fork": map[string]any{}}
+			}
+			reply(f.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": caps})
+		case "session/fork":
+			var p sessionParams
+			_ = json.Unmarshal(f.Params, &p)
+			id := "fork-of-" + p.SessionID
+			models[id], modes[id] = "fast", "default"
+			reply(f.ID, map[string]any{"sessionId": id, "configOptions": options(id)})
 		case "session/new":
 			sessions++
 			id := fmt.Sprintf("s%d", sessions)
@@ -157,6 +168,8 @@ func fakeAgent() {
 				var r elicitResult
 				_ = json.Unmarshal(next("901", "").Result, &r)
 				chunk(fmt.Sprintf("%s %v", r.Action, r.Content["answer"]))
+			case text == "session":
+				chunk(session)
 			case text == "pid":
 				chunk(fmt.Sprint(os.Getpid()))
 			case text == "fail":
