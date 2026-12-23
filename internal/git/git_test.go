@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -465,5 +466,30 @@ func TestARepoWithNoCommitsDiffsAgainstTheEmptyTree(t *testing.T) {
 	patch, err := svc.Patch(context.Background(), dir, "HEAD", "", "a.txt")
 	if err != nil || !strings.Contains(patch.Text, "+a") {
 		t.Errorf("patch = %q, %v, want +a", patch.Text, err)
+	}
+}
+
+func TestFilesListsTrackedNewAndSubmoduleFilesButNotIgnored(t *testing.T) {
+	svc, dir := repo(t)
+	module := filepath.Join(filepath.Dir(dir), "module")
+	initRepo(t, module)
+	write(t, module, "inner.go", "package inner\n")
+	commit(t, module, "module")
+	gitCmd(t, dir, "-c", "protocol.file.allow=always", "submodule", "add", module, "sub")
+	write(t, dir, ".gitignore", "ignored.txt\n")
+	write(t, dir, "ignored.txt", "x")
+	write(t, dir, "né w.txt", "x")
+
+	got, err := svc.Files(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	want := []string{".gitignore", ".gitmodules", "README.md", "né w.txt", "sub/inner.go"}
+	if !slices.Equal(got, want) {
+		t.Errorf("Files = %q, want %q", got, want)
+	}
+	if _, err := svc.Files(context.Background(), filepath.Dir(dir)); !errors.Is(err, files.ErrOutsideRoots) {
+		t.Errorf("outside a root: %v", err)
 	}
 }

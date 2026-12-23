@@ -18,8 +18,14 @@ type Watcher interface {
 	Stop(caller device.ID)
 }
 
+// Git names a project's files, for a path that doesn't lead to one.
+type Git interface {
+	Files(ctx context.Context, path string) ([]string, error)
+}
+
 type Deps struct {
 	Files *files.Service
+	Git   Git
 	Watch Watcher
 }
 
@@ -70,6 +76,18 @@ type ReadRangeResult struct {
 	Content []byte `json:"content" wire:"array"`
 	Size    int64  `json:"size"`
 	ModTime int64  `json:"mod_time"`
+}
+
+// LocateParams finds the files a chat's links and images name: absolute, under
+// `~/`, or relative to Project, at most files.MaxLocatePaths of them.
+type LocateParams struct {
+	Project string   `json:"project"`
+	Paths   []string `json:"paths" wire:"array"`
+}
+
+// LocateResult answers each path in the order asked.
+type LocateResult struct {
+	Files []files.Located `json:"files" wire:"array"`
 }
 
 // ListParams lists one folder: inside a root all of it, and past the roots
@@ -147,6 +165,7 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "fs.unwatch", d.unwatch)
 	rpc.Add(r, "fs.read", d.read)
 	rpc.Add(r, "fs.read_range", d.readRange)
+	rpc.Add(r, "fs.locate", d.locate)
 	rpc.Add(r, "fs.write", d.write)
 	rpc.Add(r, "fs.replace", d.replace)
 	rpc.Add(r, "fs.search", d.search)
@@ -175,6 +194,11 @@ func (d Deps) read(_ context.Context, _ rpc.Caller, a ReadParams) (ReadResult, e
 func (d Deps) readRange(_ context.Context, _ rpc.Caller, a ReadRangeParams) (ReadRangeResult, error) {
 	file, err := d.Files.ReadRange(a.Path, a.Scope, a.Offset, a.Length)
 	return ReadRangeResult{Path: file.Path, Offset: a.Offset, Content: file.Content, Size: file.Size, ModTime: file.ModTime}, err
+}
+
+func (d Deps) locate(ctx context.Context, _ rpc.Caller, a LocateParams) (LocateResult, error) {
+	found, err := d.Files.Locate(ctx, a.Project, a.Paths, d.Git.Files)
+	return LocateResult{Files: found}, err
 }
 
 func (d Deps) write(_ context.Context, _ rpc.Caller, a WriteParams) (WriteResult, error) {

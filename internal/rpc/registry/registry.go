@@ -212,7 +212,7 @@ func New(cfg Config) (*rpc.Router, error) {
 	pairing.Register(r, pairing.Deps{
 		Store: cfg.Devices, Pairer: cfg.Pairer, Addr: cfg.Addr, PairHost: cfg.PairHost, Name: cfg.Host.Name, Log: cfg.Log,
 	})
-	fsrpc.Register(r, fsrpc.Deps{Files: cfg.Files, Watch: cfg.Watch})
+	fsrpc.Register(r, fsrpc.Deps{Files: cfg.Files, Git: cfg.Git, Watch: cfg.Watch})
 	projectsrpc.Register(r, projectsrpc.Deps{
 		Projects: cfg.Projects, Self: cfg.Devices.Identity().ID, Store: cfg.Store, Sync: cfg.ProjectSync, Files: cfg.Files,
 		Hints: cfg.Hints,

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/repogoapp/host/internal/files"
+	"github.com/repogoapp/host/internal/git"
 	ghcore "github.com/repogoapp/host/internal/github"
 	"github.com/repogoapp/host/internal/jsonrpc"
 	"github.com/repogoapp/host/internal/projectsync"
@@ -29,7 +30,7 @@ type roots = files.StaticRoots
 func register(t *testing.T, svc *files.Service) *rpc.Router {
 	t.Helper()
 	router := rpc.New(slog.New(slog.DiscardHandler))
-	fsrpc.Register(router, fsrpc.Deps{Files: svc, Watch: &recordWatch{}})
+	fsrpc.Register(router, fsrpc.Deps{Files: svc, Git: git.New(svc, slog.New(slog.DiscardHandler)), Watch: &recordWatch{}})
 	db, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +161,7 @@ func TestFilesystemRPCGuards(t *testing.T) {
 		}
 		t.Run(method, func(t *testing.T) {
 			for _, p := range []string{`{`, `[]`, `{"path":1}`} {
-				if p == `{"path":1}` && (method == "fs.watch" || method == "fs.unwatch") {
+				if p == `{"path":1}` && (method == "fs.watch" || method == "fs.unwatch" || method == "fs.locate") {
 					p = `{"paths":1}` // no path field; a wrong-typed set is the same mistake
 				}
 				if p == `{"paths":1}` && method == "fs.unwatch" {

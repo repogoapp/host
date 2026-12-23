@@ -917,6 +917,17 @@ Result:
 - `size` int
 - `mod_time` int
 
+## `fs.locate`
+
+Params:
+
+- `project` string
+- `paths` [string]
+
+Result:
+
+- `files` [object{Located}]
+
 ## `fs.write`
 
 Params:

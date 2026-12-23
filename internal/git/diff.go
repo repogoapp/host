@@ -122,6 +122,25 @@ func untrackedFiles(ctx context.Context, dir string) ([]FileChange, error) {
 	return out, nil
 }
 
+// Files lists every file under path, relative to it: tracked, tracked in its
+// submodules, and new. What git ignores is left out.
+func (s *Service) Files(ctx context.Context, path string) ([]string, error) {
+	dir, err := s.paths.Contain(path)
+	if err != nil {
+		return nil, err
+	}
+	// Two calls: git refuses --recurse-submodules with --others.
+	tracked, err := run(ctx, dir, "ls-files", "--cached", "--recurse-submodules", "-z")
+	if err != nil {
+		return nil, err
+	}
+	untracked, err := run(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, err
+	}
+	return strings.FieldsFunc(tracked+untracked, func(r rune) bool { return r == 0 }), nil
+}
+
 const devNull = "/dev/null"
 
 // countLines is how many lines a new file adds. Streamed in chunks so a large
