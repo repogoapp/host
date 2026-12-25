@@ -239,10 +239,9 @@ func (s *Service) Submit(ctx context.Context, flowID, stepID, value string) (Flo
 			err = ErrInvalid.Errorf("paste the code the page shows")
 			break
 		}
-		// The CLI's own exit says how the sign-in went (CLIEnded); its output
-		// is never the reason, as it can echo what was typed.
-		if s.d.CLIs.LoginComplete(ctx, snapshot.target.CLI, value) != nil {
-			err = errSignIn
+		// The CLI's own exit says how the sign-in went (CLIEnded).
+		if failed := s.d.CLIs.LoginComplete(ctx, snapshot.target.CLI, value); failed != nil {
+			err = signInFailure(failed)
 		} else if snapshot.adding {
 			// Signed in: now the account is named, seeing which it is.
 			next = s.nameStep(ctx, snapshot)
@@ -492,9 +491,17 @@ func waitingLocked(flows map[string]*flow, flowID, stepID string) (*flow, error)
 	return f, nil
 }
 
-// errSignIn is a CLI sign-in that ended without signing in, worded here
-// because the CLI's own output can echo what was typed.
+// errSignIn is a CLI sign-in that ended without saying why.
 var errSignIn = errkind.New(errkind.Unavailable, "The sign-in didn't finish. Try again.")
+
+// signInFailure is a failed CLI sign-in as the user is told it: what clilogin
+// made fit to show, else errSignIn, as any other error can hold what was typed.
+func signInFailure(err error) error {
+	if errors.Is(err, clilogin.ErrNotSaved) || errors.Is(err, clilogin.ErrRefused) {
+		return err
+	}
+	return errSignIn
+}
 
 // safeCode keeps an OAuth error code (access_denied) and nothing else.
 func safeCode(code string) string {

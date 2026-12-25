@@ -42,12 +42,12 @@ func (in *Inventory) LoginStart(ctx context.Context, kind string) (clilogin.Code
 		Style:   t.Spec.LoginStyle,
 		Port:    t.Spec.LoginPort,
 		Read:    t.Spec.LoginRead,
-		OnEnd: func(ok bool) {
-			if ok && t.Spec.AfterSignIn != nil {
+		OnEnd: func(err error) {
+			if err == nil && t.Spec.AfterSignIn != nil {
 				t.Spec.AfterSignIn(after, path)
 			}
 			if in.loginEnded != nil {
-				in.loginEnded(kind, ok)
+				in.loginEnded(kind, err)
 			}
 			in.changed()
 		},

@@ -348,11 +348,11 @@ func TestCLIDeviceSignInEndsWithTheCLI(t *testing.T) {
 	if flow.Step == nil || flow.Step.Kind != StepBrowser || flow.Step.UserCode != "ABCD-1234" || flow.Step.Redirect != RedirectNone {
 		t.Fatalf("start = %+v", flow)
 	}
-	f.s.CLIEnded("codex", true)
+	f.s.CLIEnded("codex", nil)
 	if got, _ := f.s.Get(flow.ID); got.State != Waiting {
 		t.Fatalf("another CLI's end moved it: %+v", got)
 	}
-	f.s.CLIEnded("gh", true)
+	f.s.CLIEnded("gh", nil)
 	if got, _ := f.s.Get(flow.ID); got.State != Succeeded {
 		t.Fatalf("after = %+v", got)
 	}
@@ -433,7 +433,7 @@ func TestCLIAccountsSignInAndAdd(t *testing.T) {
 	if again.State != Waiting || again.Step == nil || again.Step.ID != "code" {
 		t.Fatalf("again = %+v", again)
 	}
-	f.s.CLIEnded("aws", true)
+	f.s.CLIEnded("aws", nil)
 
 	add := f.begin(t, StartParams{Target: "cli:aws", Account: "another"})
 	if add.Step == nil || add.Step.ID != "code" || len(f.clis.accountLogins) != 2 {
@@ -463,8 +463,8 @@ func TestCLIAccountsSignInAndAdd(t *testing.T) {
 	}
 
 	failed := f.begin(t, StartParams{Target: "cli:aws", Account: "another"})
-	f.s.CLIEnded("aws", false)
-	if got, _ := f.s.Get(failed.ID); got.State != Failed || len(f.clis.discarded) != 1 {
+	f.s.CLIEnded("aws", clilogin.ErrNotSaved)
+	if got, _ := f.s.Get(failed.ID); got.State != Failed || got.Reason != clilogin.ErrNotSaved.Error() || len(f.clis.discarded) != 1 {
 		t.Fatalf("failed add = %+v, discarded %v", got, f.clis.discarded)
 	}
 
@@ -562,7 +562,7 @@ func TestASecondSubmitWaitsForTheFirst(t *testing.T) {
 func TestACLIThatEndsAtOnceEndsItsFlow(t *testing.T) {
 	f := newFixture(t)
 	f.clis.installs["github"] = clitool.Install{Name: "GitHub", Installed: true}
-	f.clis.started = func() { f.s.CLIEnded("github", true) }
+	f.clis.started = func() { f.s.CLIEnded("github", nil) }
 	if flow := f.begin(t, StartParams{Target: "cli:github"}); flow.State != Succeeded || flow.Step != nil {
 		t.Fatalf("flow = %+v", flow)
 	}
@@ -599,6 +599,18 @@ func TestACLIsOutputIsNeverTheReason(t *testing.T) {
 	done, err := f.s.Submit(ctx, flow.ID, flow.Step.ID, "pasted-secret-123")
 	if err != nil || done.State != Failed || strings.Contains(done.Reason, "pasted-secret") {
 		t.Fatalf("submit = %+v, %v", done, err)
+	}
+
+	// What clilogin scrubbed is the reason, however the flow hears it.
+	f.clis.refuse = clilogin.ErrRefused.Errorf("Login failed: expired code")
+	flow = f.begin(t, StartParams{Target: "cli:claude"})
+	if done, _ := f.s.Submit(ctx, flow.ID, flow.Step.ID, "x"); done.Reason != "Login failed: expired code" {
+		t.Fatalf("submit reason = %q", done.Reason)
+	}
+	flow = f.begin(t, StartParams{Target: "cli:claude"})
+	f.s.CLIEnded("claude", f.clis.refuse)
+	if done, _ := f.s.Get(flow.ID); done.Reason != "Login failed: expired code" {
+		t.Fatalf("ended reason = %q", done.Reason)
 	}
 }
 

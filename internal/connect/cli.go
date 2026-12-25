@@ -191,7 +191,7 @@ var errSignOut = errkind.New(errkind.Unavailable, "The sign-out didn't finish. T
 
 // CLIEnded is told when a CLI's sign-in ends, however it was started, and ends
 // every flow waiting on it: the CLI runs one sign-in for all of them.
-func (s *Service) CLIEnded(kind string, ok bool) {
+func (s *Service) CLIEnded(kind string, err error) {
 	s.mu.Lock()
 	var ended []Flow
 	var naming, discard []flow
@@ -201,7 +201,7 @@ func (s *Service) CLIEnded(kind string, ok bool) {
 		}
 		if f.adding {
 			switch {
-			case !ok:
+			case err != nil:
 				discard = append(discard, *f)
 			case f.working || (f.Step != nil && f.Step.ID == stepAccountName):
 				// A pasted code's submit asks the name itself.
@@ -212,10 +212,10 @@ func (s *Service) CLIEnded(kind string, ok bool) {
 			}
 		}
 		f.working = false
-		if ok {
+		if err == nil {
 			f.end(Succeeded, "", s.d.Now())
 		} else {
-			f.end(Failed, errSignIn.Error(), s.d.Now())
+			f.end(Failed, reason(signInFailure(err)), s.d.Now())
 		}
 		ended = append(ended, f.Flow)
 	}

@@ -45,6 +45,12 @@ var (
 	ErrNoPaste    = errkind.New(errkind.Invalid, "sign-in: this sign-in finishes on the web page, not with a pasted code")
 	ErrPortInUse  = errkind.New(errkind.Unavailable, "sign-in: the CLI's callback port is in use on this environment")
 	ErrBusy       = errkind.New(errkind.Unavailable, "Another sign-in of this CLI is still open. Finish or close it first.")
+	// ErrNotSaved is a CLI that couldn't write its login to the Mac's keychain,
+	// in words that say what to do about it.
+	ErrNotSaved = errkind.New(errkind.Unavailable, "Couldn't save the sign-in on this environment. If its keychain is locked, unlock it there and try again.")
+	// ErrRefused is a CLI that failed and said why: its last line, scrubbed of
+	// what was pasted, is the detail.
+	ErrRefused = errkind.New(errkind.Unavailable, "sign-in")
 )
 
 // ansi is the colour a CLI prints even into a pipe.
@@ -107,8 +113,8 @@ type Spec struct {
 	Read func(line string, c *Code) bool
 
 	// OnEnd runs once the CLI exits, after the sign-in stops reading as
-	// pending; ok is a clean exit.
-	OnEnd func(ok bool)
+	// pending; err is nil for a clean exit.
+	OnEnd func(err error)
 }
 
 // Logins holds at most one waiting sign-in per key. Log is required.
@@ -141,10 +147,14 @@ type login struct {
 	// its end is not reported, so it can't end the flow that replaced it.
 	superseded bool
 
-	// done closes when the CLI exits; err and last are set before.
+	// pasted is the code handed to the CLI, kept out of its error and the log.
+	pasted string
+	// stopped is whether RepoGo ended the CLI: cancelled or timed out.
+	stopped func() bool
+
+	// done closes when the CLI exits; err is set before.
 	done chan struct{}
 	err  error
-	last string
 }
 
 // Start runs the CLI and returns once it has printed its code; the same
@@ -241,6 +251,7 @@ func launch(lg *login, s Spec, log *slog.Logger) (*exec.Cmd, *os.File, <-chan st
 		return nil, nil, nil, ErrNoCode
 	}
 	lg.code, lg.stdin, lg.stop = code, stdin, stop
+	lg.stopped = func() bool { return ctx.Err() != nil }
 	return cmd, out, last, nil
 }
 
@@ -286,13 +297,20 @@ const quietLine = 300 * time.Millisecond
 func read(out io.Reader, s Spec, expires time.Time, found chan<- Code, last chan<- string) {
 	code := Code{Style: cmp.Or(s.Style, StyleDevice), ExpiresAtMS: expires.UnixMilli()}
 	sent, line := false, ""
+	// prompt is what the current line already said when it paused: the CLI's
+	// question, which its answer's error is printed after.
+	prompt := ""
 	scan := func(raw string, partial bool) {
 		t := strings.TrimSpace(ansi.ReplaceAllString(raw, ""))
 		if t == "" {
 			return
 		}
+		if partial && prompt == "" {
+			prompt = t
+		}
 		if !partial {
-			line = t
+			line = strings.TrimSpace(strings.TrimPrefix(t, prompt))
+			prompt = ""
 		}
 		if sent {
 			return
@@ -358,8 +376,9 @@ func read(out io.Reader, s Spec, expires time.Time, found chan<- Code, last chan
 	}
 }
 
-func (l *Logins) finish(key string, lg *login, cmd *exec.Cmd, out *os.File, last <-chan string, onEnd func(bool)) {
+func (l *Logins) finish(key string, lg *login, cmd *exec.Cmd, out *os.File, last <-chan string, onEnd func(error)) {
 	err := cmd.Wait()
+	stopped := lg.stopped()
 	lg.stop()
 	// A child the CLI left behind can hold the pipe open; the exit is the end.
 	var line string
@@ -378,9 +397,16 @@ func (l *Logins) finish(key string, lg *login, cmd *exec.Cmd, out *os.File, last
 	if l.pending[key] == lg {
 		delete(l.pending, key)
 	}
-	superseded := lg.superseded
+	superseded, pasted := lg.superseded, lg.pasted
 	l.mu.Unlock()
-	lg.err, lg.last = err, line
+	line = scrub(line, pasted)
+	lg.err = err
+	// What a stopped CLI printed last is not why it ended.
+	if err != nil && !stopped {
+		if said := failure(line); said != nil {
+			lg.err = said
+		}
+	}
 	close(lg.done)
 	if superseded {
 		l.Log.Info("sign-in: stopped for another account's", "key", key)
@@ -393,12 +419,12 @@ func (l *Logins) finish(key string, lg *login, cmd *exec.Cmd, out *os.File, last
 		l.Log.Info("sign-in: signed in", "key", key, "out", line)
 	}
 	if onEnd != nil {
-		onEnd(err == nil)
+		onEnd(lg.err)
 	}
 }
 
 // Complete hands the CLI the code the user pasted and waits for it to exit.
-// The CLI's own last line is the error when the code is refused.
+// The CLI's own last line, scrubbed, is the error when the code is refused.
 func (l *Logins) Complete(ctx context.Context, key, code string) error {
 	l.mu.Lock()
 	lg := l.pending[key]
@@ -414,6 +440,9 @@ func (l *Logins) Complete(ctx context.Context, key, code string) error {
 	if code == "" || strings.ContainsAny(code, "\r\n") {
 		return fmt.Errorf("%w: the code is empty", errkind.ErrInvalid)
 	}
+	l.mu.Lock()
+	lg.pasted = code
+	l.mu.Unlock()
 	if _, err := io.WriteString(lg.stdin, code+"\n"); err != nil {
 		return err
 	}
@@ -424,13 +453,7 @@ func (l *Logins) Complete(ctx context.Context, key, code string) error {
 	case <-time.After(completeTimeout):
 		return fmt.Errorf("sign-in: %s is still working on the code", key)
 	}
-	if lg.err != nil {
-		if lg.last != "" {
-			return fmt.Errorf("sign-in: %s", lg.last)
-		}
-		return fmt.Errorf("sign-in: %w", lg.err)
-	}
-	return nil
+	return lg.err
 }
 
 // Cancel stops a waiting sign-in after the grace; one approved in the

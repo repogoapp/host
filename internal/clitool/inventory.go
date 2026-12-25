@@ -45,7 +45,7 @@ type Inventory struct {
 	events   emit.Sink
 	onChange func()
 	// loginEnded hears which sign-in ended and how, set once at assembly.
-	loginEnded func(kind string, ok bool)
+	loginEnded func(kind string, err error)
 	log        *slog.Logger
 
 	// KeyDir holds the API keys saved for CLIs (APIKey), one file each; set
@@ -56,7 +56,7 @@ type Inventory struct {
 }
 
 // OnLoginEnd tells f each sign-in's end by kind, however it was started.
-func (in *Inventory) OnLoginEnd(f func(kind string, ok bool)) { in.loginEnded = f }
+func (in *Inventory) OnLoginEnd(f func(kind string, err error)) { in.loginEnded = f }
 
 // NewInventory is an empty inventory; the host adds each tool. changed is
 // told when a sign-in ends, however it ended, and when an install or update

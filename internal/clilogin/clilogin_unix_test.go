@@ -27,7 +27,7 @@ func TestCancelStopsTheCLIsChildren(t *testing.T) {
 	_, err := l.Start("cli", Spec{
 		Command: cli, Env: []string{"DIR=" + dir}, Timeout: time.Minute,
 		Read:  func(line string, c *Code) bool { c.URL = line; return true },
-		OnEnd: func(ok bool) { ended <- ok },
+		OnEnd: func(err error) { ended <- err == nil },
 	})
 	if err != nil {
 		t.Fatal(err)

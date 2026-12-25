@@ -23,6 +23,9 @@ if [ "$1" = paste ]; then
   printf 'Paste code here > '
   read code
   [ "$code" = good ] && { echo "Signed in"; exit 0; }
+  [ "$code" = locked ] && { echo "Couldn't save your login. If your Mac's keychain is locked, unlock it."; exit 1; }
+  [ "$code" = silent ] && exit 1
+  case "$code" in echo-*) echo "Login failed: $code at https://example.com/x?code=$code"; exit 1;; esac
   echo "Login failed: bad code"; exit 1
 fi
 echo "CODE-1234"
@@ -54,7 +57,7 @@ func spec(t *testing.T, mode string, ended chan bool) (Spec, string) {
 			}
 			return c.URL != "" && (mode == "paste" || c.UserCode != "")
 		},
-		OnEnd: func(ok bool) { ended <- ok },
+		OnEnd: func(err error) { ended <- err == nil },
 	}, dir
 }
 
@@ -127,6 +130,22 @@ func TestPastedCodeRefusedSaysWhy(t *testing.T) {
 	}
 	if err := l.Complete(context.Background(), "cli", "good"); !errors.Is(err, ErrNotWaiting) {
 		t.Fatalf("Complete after the end = %v", err)
+	}
+}
+
+func TestALoginTheKeychainRefusedSaysSo(t *testing.T) {
+	l := Logins{Log: quiet()}
+	s, _ := spec(t, "paste", nil)
+	ended := make(chan error, 1)
+	s.OnEnd = func(err error) { ended <- err }
+	if _, err := l.Start("cli", s); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Complete(context.Background(), "cli", "locked"); !errors.Is(err, ErrNotSaved) {
+		t.Fatalf("Complete = %v", err)
+	}
+	if err := <-ended; !errors.Is(err, ErrNotSaved) {
+		t.Fatalf("OnEnd = %v", err)
 	}
 }
 
@@ -240,7 +259,7 @@ func TestTTYSignInRunsOnATerminal(t *testing.T) {
 			}
 			return c.URL != ""
 		},
-		OnEnd: func(ok bool) { ended <- ok },
+		OnEnd: func(err error) { ended <- err == nil },
 	}
 	l := Logins{Log: quiet()}
 	code, err := l.Start("cli", s)

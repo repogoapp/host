@@ -229,11 +229,11 @@ func (in *Inventory) AccountLoginStart(ctx context.Context, kind, id string, add
 		TTY:     t.Spec.LoginTTY,
 		Style:   t.Spec.LoginStyle,
 		Read:    t.Spec.LoginRead,
-		OnEnd: func(ok bool) {
+		OnEnd: func(err error) {
 			in.dropListing(kind)
 			in.announceAccounts(kind)
 			if in.loginEnded != nil {
-				in.loginEnded(kind, ok)
+				in.loginEnded(kind, err)
 			}
 			in.changed()
 		},
