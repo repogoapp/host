@@ -93,3 +93,28 @@ func TestKillPortRefusesTheHost(t *testing.T) {
 		t.Fatalf("signalled %d", got)
 	}
 }
+
+func TestEmulatorToolsAreNeverChecked(t *testing.T) {
+	for command, want := range map[string]bool{
+		"qemu-system-aarch64-headless": true, "qemu-system-x86_64.exe": true, "qemu-system-x86": true, "netsimd": true,
+		"node": false, "java": false, "adb": false, "": false,
+	} {
+		if got := emulatorTool(command); got != want {
+			t.Errorf("emulatorTool(%q) = %v", command, got)
+		}
+	}
+}
+
+// A server sharing a port number with an emulator (one on IPv6, one on IPv4)
+// isn't asked either: the check could reach the emulator.
+func TestAskableLeavesTheEmulatorsPortsAlone(t *testing.T) {
+	got := askable([]listener{
+		{port: 5554, pid: 1, command: "qemu-system-aarch64"},
+		{port: 5554, pid: 2, command: "node"},
+		{port: 3000, pid: 2, command: "node"},
+		{port: 4000, pid: 9, command: "repogo"},
+	}, 9)
+	if len(got) != 1 || got[0].port != 3000 {
+		t.Fatalf("askable = %+v, want port 3000 alone", got)
+	}
+}

@@ -139,6 +139,9 @@ var probeClient = &http.Client{
 			return forward.DialPort(ctx, port, probeTimeout)
 		},
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		// A handshake outlives its request: without a limit of its own, a
+		// listener that never replies holds the connection for good.
+		TLSHandshakeTimeout: probeTimeout,
 	},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }

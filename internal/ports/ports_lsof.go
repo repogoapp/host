@@ -20,7 +20,7 @@ func listPlatformPorts(ctx context.Context) []listener {
 	var ports []listener
 	seen := map[[2]int]bool{} // one row per pid:port — IPv4 and IPv6 both report it
 	pid, command := 0, ""
-	for _, line := range strings.Split(lsof(ctx, "-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"), "\n") {
+	for _, line := range strings.Split(lsof(ctx, "+c", "0", "-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"), "\n") {
 		if line == "" {
 			continue
 		}

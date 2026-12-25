@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strings"
 	"syscall"
 
 	"github.com/repogoapp/host/internal/errkind"
@@ -35,15 +37,28 @@ type listener struct {
 // are installed tools and apps started from a bare terminal, not a project's
 // dev server. Failure yields an empty list.
 func ListPorts(ctx context.Context, dir string) []Port {
-	self := os.Getpid()
-	var others []listener
-	for _, l := range listPlatformPorts(ctx) {
-		if l.pid != self {
-			others = append(others, l)
-		}
-	}
+	others := askable(listPlatformPorts(ctx), os.Getpid())
 	home, _ := os.UserHomeDir()
 	return ports(others, webProbes.web(ctx, others), portlessRoutes(), dir, home)
+}
+
+// askable is the listeners a web request may go to: none of the host's own,
+// nor any on a port the emulator has too, since a check dials the port alone.
+func askable(all []listener, self int) []listener {
+	emulators := map[int]bool{}
+	for _, l := range all {
+		if emulatorTool(l.command) {
+			emulators[l.port] = true
+		}
+	}
+	return slices.DeleteFunc(all, func(l listener) bool { return l.pid == self || emulators[l.port] })
+}
+
+// emulatorTool is whether command is the Android emulator or its network
+// simulator, whose ports must never be sent a web request: the emulator reads
+// one as a debugger's message gigabytes long, and its modem spins for good.
+func emulatorTool(command string) bool {
+	return strings.HasPrefix(command, "qemu-system") || strings.HasPrefix(command, "netsimd")
 }
 
 // ports keeps the listeners that serve pages, minus those running in home

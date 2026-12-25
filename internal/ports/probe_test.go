@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -43,13 +44,18 @@ func TestAnswersHTTPFailsASilentSocketWithinTheTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	go func() { // accepts and never replies, as adb does to HTTP
+	hungUp := make(chan struct{}, 2) // the HTTP check, then the HTTPS one
+	go func() {                      // accepts and never replies, as adb does to HTTP
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			defer conn.Close()
+			go func() {
+				io.Copy(io.Discard, conn)
+				conn.Close()
+				hungUp <- struct{}{}
+			}()
 		}
 	}()
 
@@ -61,6 +67,13 @@ func TestAnswersHTTPFailsASilentSocketWithinTheTimeout(t *testing.T) {
 	}
 	if waited := time.Since(start); waited > probeTimeout+300*time.Millisecond {
 		t.Fatalf("waited %v, want about %v", waited, probeTimeout)
+	}
+	for range 2 {
+		select {
+		case <-hungUp:
+		case <-time.After(testwait.Timeout):
+			t.Fatal("a check left its connection open")
+		}
 	}
 }
 
