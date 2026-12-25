@@ -32,13 +32,13 @@ Example:
     <Section label="Plans">
       <Data name="plans" method="plugin:plans.plans.list">
         <Each in="plans" as="plan">
-          <Item icon="doc.text" label="{{plan.title}}" action="plugin:plans.move">
+          <Item icon="file-text" label="{{plan.title}}" action="plugin:plans.move">
             <Param name="id" value="{{plan.id}}"/>
             <Param name="status" value="complete"/>
             <Badge show="plan.status=complete" color="success">Done</Badge>
           </Item>
         </Each>
-        <Empty><Item icon="tray" iconColor="gray" label="No plans yet"/></Empty>
+        <Empty><Item icon="inbox" iconColor="gray" label="No plans yet"/></Empty>
       </Data>
     </Section>
   </List>

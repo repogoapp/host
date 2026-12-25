@@ -73,17 +73,17 @@ function httpAddresses(option: HTTPOption | undefined): HTTPAddresses | undefine
 export type Handler = (payload: any, ctx: Context) => unknown | Promise<unknown>;
 
 /**
- * How a device draws a plugin, as a card Item draws its tile: a symbol on a
+ * How a device draws a plugin, as a card Item draws its tile: an icon on a
  * coloured tile, a site's favicon, or a picture.
  */
 export type PluginIcon =
   | {
-      /** An SF Symbol, drawn on iOS; Android and the web draw its nearest unless given their own. */
-      symbol: string;
-      /** A Material Symbol name, for Android. */
-      android?: string;
-      /** A Lucide icon name, for the web. */
-      web?: string;
+      /** A Lucide icon name (lucide.dev), the same on every platform. */
+      name: string;
+      /** An SF Symbol drawn in its place on Apple's platforms. */
+      sfIcon?: string;
+      /** A Material Symbol drawn in its place on Android. */
+      androidIcon?: string;
       /** The tile's colour, one of the cards' named colours: blue, green, orange, red, purple, pink, teal, yellow, gray, accent, success, warning, danger. Gray unless set. */
       color?: string;
     }

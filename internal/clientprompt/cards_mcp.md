@@ -26,10 +26,10 @@ Example:
   <Section label="Projects">
     <Data name="projects" method="mcp:neon.list_projects">
       <Each in="projects" as="p">
-        <Item icon="cylinder" label="{{p.name}}" subtitle="{{p.region_id}}"/>
+        <Item icon="database" label="{{p.name}}" subtitle="{{p.region_id}}"/>
       </Each>
       <Failed as="problem">
-        <Item icon="exclamationmark.triangle" iconColor="orange" label="{{problem.message}}"/>
+        <Item icon="triangle-alert" iconColor="orange" label="{{problem.message}}"/>
       </Failed>
     </Data>
   </Section>

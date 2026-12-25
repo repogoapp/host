@@ -4,10 +4,12 @@
       "name": "name",
       "title": "title",
       "icon": {
+        "name": "name",
+        "sf_icon": "sf_icon",
+        "android_icon": "android_icon",
+        "color": "color",
         "symbol": "symbol",
         "android": "android",
-        "web": "web",
-        "color": "color",
         "site": "site",
         "image": "image"
       },

@@ -98,7 +98,7 @@ func TestCreateLinksThePluginsTab(t *testing.T) {
 	}
 	body, _ := os.ReadFile(tab)
 	want := strings.Replace(existing, "  </Section>\n  <Section label=\"Other\">",
-		"    <Item icon=\"puzzlepiece.extension.fill\" iconColor=\"blue\" label=\"Fly\" action=\"page:~/.repogo/plugins/fly/pages/index.ui\"/>\n  </Section>\n  <Section label=\"Other\">", 1)
+		"    <Item icon=\"puzzle\" iconColor=\"blue\" label=\"Fly\" action=\"page:~/.repogo/plugins/fly/pages/index.ui\"/>\n  </Section>\n  <Section label=\"Other\">", 1)
 	if string(body) != want {
 		t.Fatalf("plugin.ui =\n%s\nwant\n%s", body, want)
 	}
@@ -169,7 +169,7 @@ func TestCreateSkipsCommentsInThePluginsTab(t *testing.T) {
 	}
 	body, _ := os.ReadFile(tab)
 	want := strings.Replace(existing, "    <Item label=\"A\"/>\r\n",
-		"    <Item label=\"A\"/>\r\n    <Item icon=\"puzzlepiece.extension.fill\" iconColor=\"blue\" label=\"Fly\" action=\"page:~/.repogo/plugins/fly/pages/index.ui\"/>\r\n", 1)
+		"    <Item label=\"A\"/>\r\n    <Item icon=\"puzzle\" iconColor=\"blue\" label=\"Fly\" action=\"page:~/.repogo/plugins/fly/pages/index.ui\"/>\r\n", 1)
 	if string(body) != want {
 		t.Fatalf("plugin.ui =\n%q\nwant\n%q", body, want)
 	}
@@ -263,7 +263,7 @@ func TestCreateSkipsAttributeValuesInThePluginsTab(t *testing.T) {
 	}
 	body, _ := os.ReadFile(tab)
 	want := strings.Replace(existing, "  </Section>\n</List>",
-		"    <Item icon=\"puzzlepiece.extension.fill\" iconColor=\"blue\" label=\"Fly\" action=\"page:~/.repogo/plugins/fly/pages/index.ui\"/>\n  </Section>\n</List>", 1)
+		"    <Item icon=\"puzzle\" iconColor=\"blue\" label=\"Fly\" action=\"page:~/.repogo/plugins/fly/pages/index.ui\"/>\n  </Section>\n</List>", 1)
 	if string(body) != want {
 		t.Fatalf("plugin.ui =\n%s\nwant\n%s", body, want)
 	}

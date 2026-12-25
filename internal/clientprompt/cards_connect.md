@@ -52,7 +52,7 @@ Several: one card with a heading and a caption saying where they're saved
 its icon and title and its Connect under it.
 
 A known service's icon is its favicon, as above (write & as &amp;); a key
-with no service of its own is an SF Symbol. Every Connect takes
+with no service of its own is a Lucide icon. Every Connect takes
 width="fill". Leave out title: the button labels itself and updates live
 (Add NAME, Connect, Sign in; then NAME is set, Sentry connected, Signed in
 as octocat). help is an https page with the value; note says where it

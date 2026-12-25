@@ -13,9 +13,12 @@ func TestPluginIconReadsEachDeclaredForm(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "icon.png"), []byte{0x89, 'P', 'N', 'G'}, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	symbol := pluginIcon(json.RawMessage(`{"symbol":"shippingbox.fill","android":"deployed_code","web":"package","color":"green"}`), dir)
-	if symbol == nil || *symbol != (Icon{Symbol: "shippingbox.fill", Android: "deployed_code", Web: "package", Color: "green"}) {
-		t.Fatalf("a symbol: %+v", symbol)
+	named := pluginIcon(json.RawMessage(`{"name":"package","sfIcon":"shippingbox.fill","androidIcon":"deployed_code","color":"green"}`), dir)
+	if named == nil || *named != (Icon{Name: "package", SFIcon: "shippingbox.fill", AndroidIcon: "deployed_code", Color: "green"}) {
+		t.Fatalf("a named icon: %+v", named)
+	}
+	if got := pluginIcon(json.RawMessage(`{"symbol":"shippingbox.fill","android":"deployed_code"}`), dir); got == nil || *got != (Icon{Symbol: "shippingbox.fill", Android: "deployed_code"}) {
+		t.Fatalf("the names from before Lucide: %+v", got)
 	}
 	if got := pluginIcon(json.RawMessage(`{"site":"vercel.com"}`), dir); got == nil || got.Site != "vercel.com" {
 		t.Fatalf("a site: %+v", got)

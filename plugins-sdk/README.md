@@ -86,7 +86,7 @@ the id cards, crons and URLs call it by. What a device shows is its own:
 ```ts
 export default definePlugin({
   title: "Ship",                  // the name shown; the folder's when unset
-  icon: { symbol: "shippingbox.fill", android: "deployed_code", web: "package", color: "green" },
+  icon: { name: "package", color: "green" },
   // icon: { site: "vercel.com" }, // or a site's favicon as the tile
   // icon: { image: "icon.png" },  // or a picture: a file in its folder (PNG, JPEG or WebP, ≤ 64 KB) or an https URL
   description: "CI, push and GitHub for main", // under its name on a device, and to the agent
@@ -94,9 +94,10 @@ export default definePlugin({
 });
 ```
 
-The icon is drawn as a card Item's tile: `symbol` is an SF Symbol (iOS),
-`android` a Material Symbol and `web` a Lucide name, each falling back to the SF
-Symbol's nearest, on a tile of `color` (the cards' named colours). A `site` or
+The icon is drawn as a card Item's tile: `name` is a Lucide
+name (lucide.dev), the same on every platform, on a tile of `color` (the cards'
+named colours). `sfIcon` (an SF Symbol) and `androidIcon` (a Material Symbol)
+draw in its place on Apple's platforms and on Android, as they do in a card. A `site` or
 `image` is the tile itself.
 
 Renaming the title never breaks a call; renaming the folder does. An image

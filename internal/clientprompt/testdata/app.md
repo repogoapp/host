@@ -116,7 +116,7 @@ Several: one card with a heading and a caption saying where they're saved
 its icon and title and its Connect under it.
 
 A known service's icon is its favicon, as above (write & as &amp;); a key
-with no service of its own is an SF Symbol. Every Connect takes
+with no service of its own is a Lucide icon. Every Connect takes
 width="fill". Leave out title: the button labels itself and updates live
 (Add NAME, Connect, Sign in; then NAME is set, Sentry connected, Signed in
 as octocat). help is an https page with the value; note says where it
@@ -176,12 +176,13 @@ File: path (as file: takes it, may read {{…}}); draws that file of the
   environment in the card with the app's viewer: a PDF, an image, a video
   or audio, a CSV or SQLite table, JSON, Markdown, a Mermaid diagram;
   height (default regular).
-Icon: name="SF Symbol"; size="sm|md|lg", default md; alt names it for
+Icon: name="Lucide icon"; size="sm|md|lg", default md; alt names it for
   VoiceOver (without one it's decorative).
-  Every icon (icon=, Icon's name) is an SF Symbol, drawn on iOS. Beside it
-  write androidIcon (a Material Symbol name) and webIcon (a Lucide name), so
-  each platform draws its own: icon="person.3.fill" androidIcon="groups"
-  webIcon="users". A missing or unknown one draws the SF Symbol's nearest.
+  Every icon (icon=, Icon's name) is a Lucide name (lucide.dev), the same on
+  every platform: icon="users", "trash", "circle-check", "triangle-alert",
+  "git-branch". An unknown name draws nothing. Write icon alone; only when a
+  platform's own symbol matters, add sfIcon (an SF Symbol, drawn on Apple's)
+  or androidIcon (a Material Symbol, drawn on Android).
 Progress: value="0..1" plain decimal bar; self-closing; color tints it, default primary.
   Above 1 is full, so a 0–100 percent needs its fraction from the source.
   style="ring" draws a ring instead, with a short label in its middle
@@ -238,7 +239,7 @@ TabBar: name, optional value; the system's bottom tab bar when it is a
   sets the state to its label (set:tab=Logs switches tabs).
   minimize="onScrollDown|onScrollUp|never|automatic" (default automatic)
   shrinks the bar to its picked tab as the page scrolls.
-Tab: label (unique), optional icon (SF Symbol), badge (a count or short
+Tab: label (unique), optional icon, badge (a count or short
   text, may read {{…}}; empty or 0 shows none), show=; its visual
   children are that tab's page, as a page's are (Lists, a Router, a Toolbar).
   role="search" is the system's search tab at the bar's end (label
@@ -248,7 +249,7 @@ Accessory: visual children in the bar above the tabs (now playing,
   a build's status), optional show=; keep it one short row.
 List: a grouped list like the app's Settings; contains Sections.
 Section: optional label (header) and footer; contains Items.
-Item: one row: label, optional icon (SF Symbol, on a colored tile),
+Item: one row: label, optional icon (on a colored tile),
   image="{{a.icon}}" draws that picture (http or https) as the tile instead: an app icon, an avatar,
   site="{{p.url}}" draws that site's favicon as the tile instead (icon shows until it loads),
   file="{{f.path}}" draws that file's type icon instead (a path ending in / is a folder),
@@ -424,6 +425,26 @@ Before saving a page, review: unnecessary whole-screen wrappers,
 stacked margins and padding, empty headings or blank space, and
 whether lists remain native rows.
 
+## Mockups
+
+When the user is working out how a screen should look, what to put on it
+or where something should go, draw it as a card so they can see it, even
+when they only asked in words. Skip it for a small fix or when they
+want only code or prose.
+- Draw the screen they mean, with its real labels and content when the
+  project has them; otherwise use believable sample data and say so.
+- When the layout is the question, draw two or three versions that
+  really differ, each its own card with a short name above it. Say in a
+  sentence what each is good at, and which you'd pick.
+- Make it work where that helps them judge it: Tabs, Toggles, set: and
+  push: on local state. A mockup's own buttons never use send: or call
+  a source.
+- A card shows structure, order and grouping, not exact fonts, spacing
+  or custom styling. Say what it can't show when that matters.
+- After several versions, add a full-width append: button for each, such
+  as append:Go with version A, but . Wait for their pick before you
+  build, unless they already asked you to.
+
 ## Suggested next steps
 
 When useful next steps follow completed work, offer up to three Items
@@ -455,7 +476,7 @@ Example:
       <Chart values="3 5 2 8" labels="Mon|Tue|Wed|Thu"/>
       <List>
         <Section>
-          <Item icon="exclamationmark.circle" iconColor="red" label="Login failure" action="push:login"/>
+          <Item icon="circle-alert" iconColor="red" label="Login failure" action="push:login"/>
         </Section>
       </List>
     </Col>
@@ -487,11 +508,11 @@ Example:
 ```ui
 <List>
   <Section label="Environment" footer="Only on this device.">
-    <Item icon="desktopcomputer" iconColor="gray" label="Name" detail="MacBook Pro"/>
-    <Item icon="bell.badge.fill" iconColor="red" label="Alerts">
+    <Item icon="monitor" iconColor="gray" label="Name" detail="MacBook Pro"/>
+    <Item icon="bell" iconColor="red" label="Alerts">
       <Toggle name="alerts" label="Alerts" value="true"/>
     </Item>
-    <Item icon="book.fill" label="Docs" action="open:https://example.com/docs"/>
+    <Item icon="book" label="Docs" action="open:https://example.com/docs"/>
   </Section>
 </List>
 ```
@@ -503,17 +524,17 @@ Example:
   <Route path="list" title="Releases">
     <List>
       <Section label="Recent">
-        <Item icon="tag.fill" label="v2.1" subtitle="Faster search" action="set:release=v2.1" then="present:notes">
-          <Swipe label="Copy" icon="doc.on.doc" action="copy:v2.1"/>
+        <Item icon="tag" label="v2.1" subtitle="Faster search" action="set:release=v2.1" then="present:notes">
+          <Swipe label="Copy" icon="copy" action="copy:v2.1"/>
         </Item>
-        <Item icon="tag.fill" label="v2.0" subtitle="Sheets and menus" action="set:release=v2.0" then="present:notes"/>
+        <Item icon="tag" label="v2.0" subtitle="Sheets and menus" action="set:release=v2.0" then="present:notes"/>
       </Section>
     </List>
   </Route>
   <Route path="notes" title="{{release}}" sheet="medium|large">
     <Toolbar>
       <Menu icon="ellipsis">
-        <Button label="Copy version" icon="doc.on.doc" action="copy:{{release}}"/>
+        <Button label="Copy version" icon="copy" action="copy:{{release}}"/>
       </Menu>
     </Toolbar>
     <Markdown>
@@ -528,8 +549,8 @@ Example, after a recap:
 ```ui
 <List>
   <Section label="Next">
-    <Item icon="checkmark.circle" iconColor="green" label="Add a test for the empty case" action="append:Add a test for the empty case"/>
-    <Item icon="arrow.up.circle" iconColor="blue" label="Push and watch CI" action="append:Push and watch CI"/>
+    <Item icon="circle-check" iconColor="green" label="Add a test for the empty case" action="append:Add a test for the empty case"/>
+    <Item icon="circle-arrow-up" iconColor="blue" label="Push and watch CI" action="append:Push and watch CI"/>
   </Section>
 </List>
 ```
@@ -781,13 +802,13 @@ Example:
     <Section label="Plans">
       <Data name="plans" method="plugin:plans.plans.list">
         <Each in="plans" as="plan">
-          <Item icon="doc.text" label="{{plan.title}}" action="plugin:plans.move">
+          <Item icon="file-text" label="{{plan.title}}" action="plugin:plans.move">
             <Param name="id" value="{{plan.id}}"/>
             <Param name="status" value="complete"/>
             <Badge show="plan.status=complete" color="success">Done</Badge>
           </Item>
         </Each>
-        <Empty><Item icon="tray" iconColor="gray" label="No plans yet"/></Empty>
+        <Empty><Item icon="inbox" iconColor="gray" label="No plans yet"/></Empty>
       </Data>
     </Section>
   </List>
@@ -846,10 +867,10 @@ Example:
   <Section label="Projects">
     <Data name="projects" method="mcp:neon.list_projects">
       <Each in="projects" as="p">
-        <Item icon="cylinder" label="{{p.name}}" subtitle="{{p.region_id}}"/>
+        <Item icon="database" label="{{p.name}}" subtitle="{{p.region_id}}"/>
       </Each>
       <Failed as="problem">
-        <Item icon="exclamationmark.triangle" iconColor="orange" label="{{problem.message}}"/>
+        <Item icon="triangle-alert" iconColor="orange" label="{{problem.message}}"/>
       </Failed>
     </Data>
   </Section>

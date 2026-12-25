@@ -9,19 +9,35 @@ import (
 )
 
 // Icon is how a device draws a plugin, as a card Item draws its tile: a
-// symbol on a coloured tile (Symbol on iOS, Android and Web their own names,
-// Color one of the cards' named colours), a site's favicon, or a picture.
+// Lucide icon on a coloured tile (SFIcon and AndroidIcon their platforms' own
+// in its place, Color one of the cards' named colours), a favicon, or a picture.
 type Icon struct {
+	Name        string `json:"name,omitempty"`
+	SFIcon      string `json:"sf_icon,omitempty"`
+	AndroidIcon string `json:"android_icon,omitempty"`
+	Color       string `json:"color,omitempty"`
+	// Symbol and Android are the names a plugin written before Name gives: an
+	// SF Symbol and a Material Symbol. Phones still draw them.
 	Symbol  string `json:"symbol,omitempty"`
 	Android string `json:"android,omitempty"`
-	Web     string `json:"web,omitempty"`
-	Color   string `json:"color,omitempty"`
 	// Site is a site whose favicon is the tile, such as vercel.com.
 	Site string `json:"site,omitempty"`
 	// Image is the picture that is the tile: an https URL as declared, or a
 	// file from the plugin's folder as a data URL, so a device needs no access
 	// to the folder.
 	Image string `json:"image,omitempty"`
+}
+
+// declaredIcon is Icon as definePlugin names its fields.
+type declaredIcon struct {
+	Name        string `json:"name"`
+	SFIcon      string `json:"sfIcon"`
+	AndroidIcon string `json:"androidIcon"`
+	Color       string `json:"color"`
+	Symbol      string `json:"symbol"`
+	Android     string `json:"android"`
+	Site        string `json:"site"`
+	Image       string `json:"image"`
 }
 
 // iconMaxBytes keeps a list of plugins small: an icon is drawn at 30 pt.
@@ -33,10 +49,11 @@ var iconTypes = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".j
 // the folder, of another type or over iconMaxBytes, or an image URL that
 // isn't https, is left out.
 func pluginIcon(raw json.RawMessage, dir string) *Icon {
-	var icon Icon
-	if json.Unmarshal(raw, &icon) != nil {
+	var declared declaredIcon
+	if json.Unmarshal(raw, &declared) != nil {
 		return nil
 	}
+	icon := Icon(declared)
 	switch {
 	case strings.HasPrefix(icon.Image, "https://"):
 	case icon.Image != "":

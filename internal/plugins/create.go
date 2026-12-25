@@ -247,7 +247,7 @@ var (
 // already links the page. Comments are skipped: a </Section> or a link in
 // one doesn't count.
 func withTab(file, name, title, page string) (ui []byte, made bool, err error) {
-	item := fmt.Sprintf(`<Item icon="puzzlepiece.extension.fill" iconColor="blue" label="%s" action="page:%s"/>`, html.EscapeString(title), page)
+	item := fmt.Sprintf(`<Item icon="puzzle" iconColor="blue" label="%s" action="page:%s"/>`, html.EscapeString(title), page)
 	if _, err := tabFile(file); err != nil {
 		return nil, false, err
 	}
