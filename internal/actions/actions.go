@@ -80,6 +80,9 @@ const (
 	ModeTerminal = "terminal"
 )
 
+// RunIDEnv names the variable a detached run finds its own ID in.
+const RunIDEnv = "REPOGO_RUN_ID"
+
 // Action is one action as the phone, cards and agents list it: what its row
 // shows, what tells an agent which to run, and what decides how a run is held.
 type Action struct {
@@ -268,21 +271,6 @@ func (s *Service) Recent(project string, n int) ([]Recent, error) {
 	return recent(declaredActions, rows, counts, n), nil
 }
 
-// LastRuns is each of a project's actions' newest run, by the action's name,
-// StartCommand's included.
-func (s *Service) LastRuns(project string) (map[string]Run, error) {
-	dir, err := s.d.Paths.Contain(project)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.d.Store.ActionRuns(dir)
-	out := map[string]Run{}
-	for name, r := range newest(rows) {
-		out[name] = runOf(r)
-	}
-	return out, err
-}
-
 // Run executes one blocking action and answers with its captured output.
 // sent is the caller's variables for envFrom handles bound elsewhere.
 func (s *Service) Run(ctx context.Context, caller device.ID, project, name string, sent map[string]map[string]string) (Result, error) {
@@ -405,7 +393,9 @@ func (s *Service) startDetached(caller device.ID, dir, cwd string, action declar
 		defer out.Close()
 		shell := terminal.LoginShell()
 		cmd := exec.Command(shell, terminal.RunArgs(shell, action.Cmd)...)
-		prepare(cmd, cwd, env)
+		withID := map[string]string{RunIDEnv: run.ID}
+		maps.Copy(withID, env)
+		prepare(cmd, cwd, withID)
 		cmd.Stdout, cmd.Stderr = out, out
 		if err := cmd.Start(); err != nil {
 			return nil, err

@@ -166,9 +166,6 @@ func (s *Server) callApp(tok store.MCPToken, turn agent.RunningTurn, caller rpc.
 		if err != nil {
 			return failed("RepoGo " + def.Method + ": host must be an id from hosts_list")
 		}
-		if refused, ok := askFirst(turn, def, rest); !ok {
-			return refused
-		}
 		if host != "" && host != s.selfID() {
 			switch {
 			case !g.allows(grantHosts):

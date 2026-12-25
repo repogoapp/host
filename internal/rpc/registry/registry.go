@@ -13,6 +13,7 @@ import (
 	"github.com/repogoapp/host/internal/agentcatalog"
 	"github.com/repogoapp/host/internal/agentusage"
 	approvalscore "github.com/repogoapp/host/internal/approvals"
+	appscore "github.com/repogoapp/host/internal/apps"
 	assistantscore "github.com/repogoapp/host/internal/assistants"
 	"github.com/repogoapp/host/internal/chat"
 	"github.com/repogoapp/host/internal/chatlive"
@@ -44,6 +45,7 @@ import (
 	activitiesrpc "github.com/repogoapp/host/internal/rpc/activities"
 	agentsrpc "github.com/repogoapp/host/internal/rpc/agents"
 	approvalsrpc "github.com/repogoapp/host/internal/rpc/approvals"
+	appsrpc "github.com/repogoapp/host/internal/rpc/apps"
 	assistantsrpc "github.com/repogoapp/host/internal/rpc/assistants"
 	browserrpc "github.com/repogoapp/host/internal/rpc/browser"
 	catalogrpc "github.com/repogoapp/host/internal/rpc/catalog"
@@ -146,7 +148,9 @@ type Config struct {
 	// Screens is the live views of this machine's simulators, emulators and display.
 	Screens *screens.Manager
 	Actions *actionscore.Service
-	// Hints is what helps a user pick a project back up: its sims, ports and last actions.
+	// Apps is the apps built and run here, wherever they're installed.
+	Apps *appscore.Service
+	// Hints is what helps a user pick a project back up: its dev servers and last actions.
 	Hints *hints.Service
 
 	// GitHub is how a project gets onto this host in the first place.
@@ -243,6 +247,7 @@ func New(cfg Config) (*rpc.Router, error) {
 	forwardrpc.Register(r, forwardrpc.Deps{Fetcher: cfg.Fetcher, Pipes: cfg.Pipes})
 	terminalsrpc.Register(r, terminalsrpc.Deps{Terminals: cfg.Terminals})
 	actionsrpc.Register(r, actionsrpc.Deps{Actions: cfg.Actions})
+	appsrpc.Register(r, appsrpc.Deps{Apps: cfg.Apps})
 	mcprpc.Register(r, mcprpc.Deps{MCP: cfg.MCP, Tokens: cfg.MCPTokens, Server: cfg.AgentTools})
 	approvalsrpc.Register(r, approvalsrpc.Deps{Approvals: cfg.Approvals})
 	assistantsrpc.Register(r, assistantsrpc.Deps{Assistants: cfg.Assistants})

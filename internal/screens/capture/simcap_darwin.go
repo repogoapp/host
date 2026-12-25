@@ -17,7 +17,12 @@ import (
 	"unsafe"
 )
 
-func start(developerDir, udid string, universal bool, out *os.File) error {
+func start(developerDir, udid string, universal bool, share string, out *os.File) error {
+	if share != "" {
+		to := C.CString(share)
+		defer C.free(unsafe.Pointer(to))
+		C.simcap_share(to)
+	}
 	_, err := open(developerDir, udid, universal, false, out)
 	return err
 }
@@ -72,6 +77,8 @@ func key(usage int, down bool) {
 }
 
 func rotate(orientation int) bool { return C.simcap_rotate(C.int(orientation)) == 0 }
+
+func video() { C.simcap_video() }
 
 func memoryWarning() { C.simcap_memory_warning() }
 

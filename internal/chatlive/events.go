@@ -179,6 +179,9 @@ type Attention struct {
 	// False for a turn in the user's terminal: turns.respond cannot reach it.
 	// An ended turn that is answerable gets the chat's composer in the phone's alert.
 	Answerable bool `json:"answerable"`
+	// Viewed is whether the user is looking at the chat on a device
+	// (chats.viewing): a turn's end then alerts nowhere else.
+	Viewed bool `json:"viewed,omitempty"`
 	// Final is an ended turn's last message as the agent wrote it, for the
 	// host's own alert; phones get Summary.
 	Final string `json:"-"`

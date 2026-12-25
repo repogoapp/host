@@ -132,6 +132,69 @@ Result:
 
 - `decision` string
 
+## `apps.list`
+
+Params:
+
+- `path` string (omitted when empty)
+
+Result:
+
+- `epoch` string
+- `revision` int
+- `apps` [object{App}]
+- `installs` [object{Install}]
+- `builds` [object{Build}]
+- `phones` [object{Phone}]
+
+## `apps.unwatch`
+
+Params:
+
+- none
+
+Result:
+
+- `ok` bool
+
+## `apps.icon`
+
+Params:
+
+- `platform` string
+- `id` string
+
+Result:
+
+- `icon` string
+- `bytes` base64 (nullable)
+
+## `apps.open`
+
+Detached: runs to completion if the caller disconnects.
+
+Params:
+
+- `screen_id` string
+- `app_id` string
+
+Result:
+
+- `ok` bool
+
+## `apps.run`
+
+Params:
+
+- `path` string: The project's folder
+- `screen_id` string: The simulator or emulator, as screens.list gives it, or the phone, as apps.list does
+- `app_id` string
+- `configuration` string (omitted when empty)
+
+Result:
+
+- `run` object{Run}
+
 ## `assistants.list`
 
 Tool (read): The voice assistants on this Mac, such as Skydive, and what each is doing: not_installed, not_running, unavailable (with the problem), closed, open, muted or listening.
@@ -171,7 +234,7 @@ Result:
 
 Detached: runs to completion if the caller disconnects.
 
-Tool (write): Start a voice assistant listening, by its id; waits until it is. A Skydive that isn't running is opened from ChatGPT first, which comes to the front. Asks the user first.
+Tool (write): Start a voice assistant listening, by its id; waits until it is. A Skydive that isn't running is opened first.
 
 Params:
 
@@ -586,6 +649,16 @@ Result:
 
 - `ok` bool
 
+## `chats.viewing`
+
+Params:
+
+- `chat_id` string (omitted when empty): The chat the user is looking at; none when left out
+
+Result:
+
+- `ok` bool
+
 ## `chats.queue`
 
 Params:
@@ -714,8 +787,6 @@ Result:
 - `devices` [object{Device}]
 
 ## `devices.hello`
-
-Paired devices only: refused at the machine.
 
 Params:
 
@@ -1971,26 +2042,8 @@ Params:
 
 Result:
 
-- `sims` [object{Install}]
 - `ports` [object{Port}]
 - `actions` [object{Recent}]
-- `apps` [object{App}] (omitted when empty) (nullable)
-- `phones` [object{Phone}] (omitted when empty) (nullable)
-- `app_runs` [object{AppRun}] (omitted when empty) (nullable)
-- `checking` bool (omitted when empty)
-
-## `projects.run_app`
-
-Params:
-
-- `path` string: The project's folder
-- `screen_id` string: The simulator or emulator, as screens.list gives it, or the phone, as projects.hints does
-- `app_id` string: The app's id there, as projects.hints gives it
-- `configuration` string (omitted when empty)
-
-Result:
-
-- `run` object{Run}
 
 ## `projects.rename`
 
@@ -2323,6 +2376,8 @@ Result:
 - `status_bar` bool (omitted when empty) (nullable)
 - `slow_animations` bool (omitted when empty) (nullable)
 - `pose` string (omitted when empty) (nullable)
+- `turns` int (omitted when empty) (nullable)
+- `held` int (omitted when empty) (nullable)
 - `onscreen_keyboard` bool (omitted when empty) (nullable)
 
 ## `screens.rotate`

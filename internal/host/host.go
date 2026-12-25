@@ -263,6 +263,7 @@ func (h *Host) Start() {
 	h.spawn(h.keeper.Run)
 	h.spawn(h.watch.Run)
 	h.spawn(h.Services.Screens.Watch)
+	h.spawn(h.Services.Apps.Watch)
 	h.spawn(func(ctx context.Context) { h.live.WatchNotices(ctx, h.bridge) })
 	h.spawn(h.syncer.Run)
 	h.spawn(h.Services.ProjectSync.Run)

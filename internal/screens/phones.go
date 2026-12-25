@@ -15,12 +15,10 @@ import (
 )
 
 // Handset is a real iPhone, iPad or Android device this machine is paired with
-// or connected to, or a running Android emulator, and what it says of the apps
-// it was asked about.
+// or connected to, or a running Android emulator, and what it says of its apps.
 type Handset struct {
 	// ID is an emulator's AVD name, as its screen's.
 	ID       string
-	Emulator bool
 	Name     string
 	Model    string // iPhone Air
 	Platform Platform
@@ -55,12 +53,13 @@ type PhoneApp struct {
 	// InstalledAt and UsedAt are in ms, 0 when the phone doesn't say: an iPhone never does.
 	InstalledAt, UsedAt int64
 	// Opens is the phone's own count; -1 when it keeps none.
-	Opens int
+	Opens   int
+	Running bool
 }
 
 // Phones asks every phone in reach about ids: iPhones paired with this Mac
-// for development, reachable or not, and the Android phones and emulators adb is
-// connected to. It takes a second or two.
+// for development, reachable or not, and the Android phones adb is connected
+// to. It takes a second or two.
 func Phones(ctx context.Context, ids []string) []Handset {
 	ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !appName.MatchString(id) })
 	if len(ids) == 0 {
@@ -72,10 +71,21 @@ func Phones(ctx context.Context, ids []string) []Handset {
 		wg.Go(func() { apple = applePhones(ctx, ids) })
 	}
 	if adb := androidTool("platform-tools", "adb"); adb != "" {
-		wg.Go(func() { android = androidPhones(ctx, adb, ids) })
+		wg.Go(func() { android = androidPhones(ctx, adb, ids, false) })
 	}
 	wg.Wait()
 	return append(apple, android...)
+}
+
+// Emulators asks every running Android emulator about ids and whatever else
+// was installed on it. One still starting is left out.
+func Emulators(ctx context.Context, ids []string) []Handset {
+	ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !appName.MatchString(id) })
+	adb := androidTool("platform-tools", "adb")
+	if adb == "" {
+		return nil
+	}
+	return androidPhones(ctx, adb, ids, true)
 }
 
 // devicectl runs one of its commands and reads the result into out.
@@ -174,7 +184,7 @@ func parseApplePhone(apps appleApps, processes appleProcesses, ids []string) []P
 		for _, p := range processes.RunningProcesses {
 			// The app's own process sits right in its folder; its extensions' are deeper.
 			if name, ok := strings.CutPrefix(unescaped(p.Executable), unescaped(folder)+"/"); ok && !strings.Contains(name, "/") {
-				app.Launch = folder + "#" + strconv.Itoa(p.ProcessIdentifier)
+				app.Launch, app.Running = folder+"#"+strconv.Itoa(p.ProcessIdentifier), true
 			}
 		}
 		out = append(out, app)
@@ -196,31 +206,34 @@ func versionText(version, build string) string {
 	return version + " (" + build + ")"
 }
 
-func androidPhones(ctx context.Context, adb string, ids []string) []Handset {
+// androidAsk is a device's name and traits, then a block for each app in $apps.
+const androidAsk = `settings get global device_name; date +%z; getprop ro.product.model; getprop ro.build.version.release; getprop ro.build.characteristics
+for p in $apps; do echo "@$p"
+dumpsys package $p | grep -E 'versionName=|versionCode=|lastUpdateTime=|pkgFlags='
+dumpsys usagestats $p | grep "package=$p .*appLaunchCount="
+pidof $p >/dev/null && echo running
+done; true`
+
+func androidPhones(ctx context.Context, adb string, ids []string, emulators bool) []Handset {
 	list, err := run(ctx, adb, "devices")
 	if err != nil {
 		return nil
 	}
 	serials, waiting := androidSerials(string(list))
+	serials = slices.DeleteFunc(serials, func(s string) bool { return strings.HasPrefix(s, "emulator-") != emulators })
+	// ids are checked against appName, so none can break out of the command.
+	command := "getprop ro.serialno; apps='" + strings.Join(ids, " ") + "'\n" + androidAsk
+	if emulators {
+		waiting = nil
+		command = `[ "$(getprop sys.boot_completed)" = 1 ] || exit 1; getprop ro.boot.qemu.avd_name; apps=$( (echo '` + strings.Join(ids, "\n") +
+			"'; pm list packages -3 | cut -d: -f2) | sort -u)\n" + androidAsk
+	}
 	found := make([]Handset, len(serials))
 	var wg sync.WaitGroup
 	for i, serial := range serials {
 		wg.Go(func() {
-			// ids are checked against appName, so none can break out of the command.
-			emulator := strings.HasPrefix(serial, "emulator-")
-			id := "ro.serialno"
-			if emulator {
-				id = "ro.boot.qemu.avd_name"
-			}
-			command := "getprop " + id + "; settings get global device_name; date +%z; getprop ro.product.model; getprop ro.build.version.release; getprop ro.build.characteristics"
-			for _, id := range ids {
-				command += "; echo '@" + id + "'; dumpsys package " + id + " | grep -E 'versionName=|versionCode=|lastUpdateTime=|pkgFlags='" +
-					"; dumpsys usagestats " + id + " | grep 'package=" + id + " .*appLaunchCount='"
-			}
-			// grep finds nothing for an app that isn't there, which is no failure.
-			if out, err := run(ctx, adb, "-s", serial, "shell", command+"; true"); err == nil {
+			if out, err := run(ctx, adb, "-s", serial, "shell", command); err == nil {
 				found[i] = parseAndroidPhone(string(out))
-				found[i].Emulator = emulator
 			}
 		})
 	}
@@ -297,7 +310,7 @@ func parseAndroidPhone(out string) Handset {
 			continue // not installed
 		}
 		app := PhoneApp{ID: id, Version: versionText(first(androidVersion, body), first(androidBuild, body)),
-			Install: updated, InstalledAt: at(updated)}
+			Install: updated, InstalledAt: at(updated), Running: strings.Contains("\n"+body+"\n", "\nrunning\n")}
 		if flags := first(androidFlags, body); strings.Contains(flags, "DEBUGGABLE") {
 			app.Configuration = "debug"
 		} else if flags != "" {

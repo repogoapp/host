@@ -39,7 +39,7 @@ func androidApp(path string) (App, bool) {
 }
 
 var (
-	pbxObject  = regexp.MustCompile(`(?ms)^\t\t([0-9A-Za-z_]+)(?: /\*[^\n]*\*/)? = \{\n\t\t\tisa = (PBXNativeTarget|XCConfigurationList|XCBuildConfiguration|PBXProject);\n(.*?)^\t\t\};`)
+	pbxObject  = regexp.MustCompile(`(?ms)^\t\t([0-9A-Za-z_]+)(?: /\*[^\n]*\*/)? = \{\n\t\t\tisa = (PBXNativeTarget|XCConfigurationList|XCBuildConfiguration|PBXProject|XCLocalSwiftPackageReference);\n(.*?)^\t\t\};`)
 	pbxSetting = regexp.MustCompile(`(?m)^\s*"?([A-Za-z_]+)"? = "?(.*?)"?;$`)
 	pbxConfigs = regexp.MustCompile(`(?s)buildConfigurations = \((.*?)\)`)
 	pbxID      = regexp.MustCompile(`(?m)^\s*([0-9A-Za-z_]+)`)
@@ -68,6 +68,7 @@ func parseXcode(proj string, data []byte) []App {
 	objs := map[string]obj{}
 	var targets []obj
 	var project obj
+	var packages []string
 	for _, m := range pbxObject.FindAllStringSubmatch(string(data), -1) {
 		o := obj{isa: m[2], body: m[3], set: map[string]string{}}
 		for _, s := range pbxSetting.FindAllStringSubmatch(m[3], -1) {
@@ -79,6 +80,8 @@ func parseXcode(proj string, data []byte) []App {
 			targets = append(targets, o)
 		case "PBXProject":
 			project = o
+		case "XCLocalSwiftPackageReference":
+			packages = append(packages, o.set["relativePath"])
 		}
 	}
 	configs := func(o obj) []obj {
@@ -127,7 +130,7 @@ func parseXcode(proj string, data []byte) []App {
 			clips = append(clips, ids...)
 			continue
 		}
-		a := App{Name: t.set["name"], Kind: "swift", Platforms: xcodePlatforms(set), Path: filepath.Dir(proj), IDs: ids, proj: proj, target: t.set["name"], settings: set, configs: names, product: pbxProduct(t.set["productReference"], t.set["name"])}
+		a := App{Name: t.set["name"], Kind: "swift", Platforms: xcodePlatforms(set), Path: filepath.Dir(proj), IDs: ids, proj: proj, target: t.set["name"], settings: set, configs: names, product: pbxProduct(t.set["productReference"], t.set["name"]), packages: packages}
 		apps = append(apps, a)
 	}
 	for i := range apps {

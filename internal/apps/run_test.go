@@ -1,12 +1,15 @@
 //go:build !windows
 
-package hints
+package apps
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/repogoapp/host/internal/project"
@@ -161,5 +164,78 @@ func TestIPhoneScript(t *testing.T) {
 	}
 	if out, got, err = run("1"); err == nil || got != "" || !strings.Contains(out, "Ana's iPhone can't be reached") {
 		t.Fatalf("built for a phone that's away: err %v, said\n%s\ngot\n%s", err, out, got)
+	}
+}
+
+// Two builds of one project take turns: Xcode fails a second in the same folder.
+func TestBuildsOfOneProjectTakeTurns(t *testing.T) {
+	if _, err := os.Stat("/usr/bin/lockf"); err != nil {
+		t.Skip("only macOS builds with Xcode")
+	}
+	dir := t.TempDir()
+	app := filepath.Join(dir, "Shop.app")
+	if err := os.MkdirAll(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"xcodebuild": `case "$*" in *-showBuildSettings*) echo "    CODESIGNING_FOLDER_PATH = $APP"; exit;; esac
+mkdir "$APP/busy" || exit 65; sleep 0.3; rmdir "$APP/busy"`,
+		"xcrun": "",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	how := project.XcodeRun{Container: filepath.Join(dir, "Shop.xcodeproj"), Scheme: "Shop", Configuration: "Debug", Product: "Shop.app"}
+	var builds sync.WaitGroup
+	for _, sim := range []string{"ONE", "TWO", "THREE"} {
+		builds.Go(func() {
+			cmd := exec.Command("/bin/sh", "-c", simScript(how, screens.Screen{ID: sim}, "app.shop"))
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "APP="+app)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Errorf("%s: %v\n%s", sim, err, out)
+			}
+		})
+	}
+	builds.Wait()
+}
+
+// Asking again for a build that's going answers it; asking for it another way is refused.
+func TestRunAgainWhileBuilding(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("only a Mac builds an iOS app")
+	}
+	proj, bin := xcodeProject(t), t.TempDir()
+	pbx, err := os.OpenFile(filepath.Join(proj, "Shop.xcodeproj", "project.pbxproj"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pbx.Close()
+	if _, err := pbx.WriteString("\t\tP /* Project */ = {\n\t\t\tisa = PBXProject;\n\t\t\tbuildConfigurationList = L0 /* x */;\n\t\t};\n" +
+		"\t\tL0 /* x */ = {\n\t\t\tisa = XCConfigurationList;\n\t\t\tbuildConfigurations = (\n\t\t\t\tC2 /* Debug */,\n\t\t\t\tC3 /* Release */,\n\t\t\t);\n\t\t};\n" +
+		"\t\tC2 /* Debug */ = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tname = Debug;\n\t\t};\n" +
+		"\t\tC3 /* Release */ = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tname = Release;\n\t\t};\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "xcodebuild"), []byte("#!/bin/sh\nexec sleep 60\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	s := testService(t, openStore(t), func(d *Deps) {
+		d.Apps = project.Apps
+		d.Simulator = func(_ context.Context, id string) (screens.Screen, bool) {
+			return screens.Screen{ID: id, Platform: screens.PlatformIOS}, true
+		}
+	})
+	first, err := s.Run(t.Context(), "d", proj, "SIM", "app.shop", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.d.Actions.Stop(first.ID) })
+	for configuration, want := range map[string]error{"": nil, "debug": nil, "Release": ErrBuilding} {
+		run, err := s.Run(t.Context(), "d", proj, "SIM", "app.shop", configuration)
+		if err != want || want == nil && run.ID != first.ID {
+			t.Errorf("%q: run %q, %v; first was %q", configuration, run.ID, err, first.ID)
+		}
 	}
 }

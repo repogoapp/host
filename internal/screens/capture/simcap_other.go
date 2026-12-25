@@ -11,7 +11,7 @@ import (
 
 var errNeedsMac = errors.New("simulator capture needs macOS")
 
-func start(string, string, bool, *os.File) error { return errNeedsMac }
+func start(string, string, bool, string, *os.File) error { return errNeedsMac }
 
 func startInput(string, string, bool, *os.File) (stuck, err error) { return nil, errNeedsMac }
 
@@ -25,6 +25,7 @@ func onscreenKeyboard(bool) bool  { return false }
 func fold(string) bool            { return false }
 func tell([]byte)                 {}
 func keyframe()                   {}
+func video()                      {}
 func turn(int)                    {}
 func currentTurn() int            { return 0 }
 func pace(Input)                  {}
@@ -35,6 +36,6 @@ func elements() []byte            { return nil }
 func serviceButton(int, int, int) bool { return false }
 
 // RunAndroid needs macOS, for its encoder.
-func RunAndroid(context.Context, int, *os.File, io.Reader) error {
+func RunAndroid(context.Context, int, string, *os.File, io.Reader) error {
 	return errors.New("emulator capture needs macOS")
 }

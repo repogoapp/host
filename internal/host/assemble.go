@@ -24,6 +24,7 @@ import (
 	"github.com/repogoapp/host/internal/agentusage"
 	"github.com/repogoapp/host/internal/api"
 	"github.com/repogoapp/host/internal/approvals"
+	"github.com/repogoapp/host/internal/apps"
 	"github.com/repogoapp/host/internal/assistants"
 	"github.com/repogoapp/host/internal/chat"
 	"github.com/repogoapp/host/internal/chatlive"
@@ -49,6 +50,7 @@ import (
 	"github.com/repogoapp/host/internal/notify"
 	"github.com/repogoapp/host/internal/passthrough"
 	"github.com/repogoapp/host/internal/permissions"
+	"github.com/repogoapp/host/internal/ports"
 	"github.com/repogoapp/host/internal/power"
 	"github.com/repogoapp/host/internal/project"
 	"github.com/repogoapp/host/internal/projectsync"
@@ -105,11 +107,11 @@ func (h *Host) openAgents() error {
 				return ""
 			}
 			prompt := repogomcp.ChatsPrompt(req.Parent != "")
-			peer, err := h.devices.Peer(req.Device)
-			if err != nil {
+			client, ok := h.devices.Client(req.Device)
+			if !ok {
 				return prompt
 			}
-			return prompt + clientprompt.For(peer.Client, h.plugins(), h.mcps.Keys(req.Cwd))
+			return prompt + clientprompt.For(client, h.plugins(), h.mcps.Keys(req.Cwd))
 		},
 		Log: h.log,
 	})
@@ -594,12 +596,12 @@ func (h *Host) openChats() error {
 		Wire:      wire,
 		Children:  h.syncer,
 		Client: func(id device.ID) device.Client {
-			peer, err := h.devices.Peer(id)
-			if err != nil {
-				// This machine's own app, let in by the local token.
+			client, ok := h.devices.Client(id)
+			if !ok {
+				// Let in by the local token, and never said what it is.
 				return device.Client{Platform: "local"}
 			}
-			return peer.Client
+			return client
 		},
 	})
 	h.syncer.OnChildren(h.live.ChildrenChanged)
@@ -648,7 +650,7 @@ func (h *Host) openProjects() error {
 			{Path: h.state("tmp", "screens"), MaxBytes: files.MaxFileBytes},
 		},
 	})
-	gitService := gitcore.New(projectFiles, h.log)
+	gitService := gitcore.New(projectFiles)
 	terminals := terminal.New(projectFiles, h.emitter, h.log)
 	// The same CLI accounts the project's agents get; the inventory opens below.
 	terminals.ProjectEnv = h.projectEnv
@@ -661,8 +663,8 @@ func (h *Host) openProjects() error {
 	acts, err := actions.New(actions.Deps{
 		Paths: projectFiles, Store: h.db, Terminals: terminals, EnvSources: envSources,
 		Events: h.emitter,
-		// Hints is assembled after the actions it lists; no run ends before then.
-		Ended: func(project string) { h.Services.Hints.ActionEnded(project) },
+		// Apps is assembled after the actions its builds run as; none ends before then.
+		Ended: func(project string) { h.Services.Apps.ActionEnded(project) },
 		Logs:  h.state("action-runs"), Redact: h.redact, Log: h.log,
 	})
 	if err != nil {
@@ -753,7 +755,13 @@ func (h *Host) openProjects() error {
 	s.Git, s.Watch = gitService, h.watch
 	s.Terminals = terminals
 	s.Actions = acts
-	if s.Hints, err = hints.New(hints.System(hints.Deps{Paths: projectFiles, Actions: acts, Store: h.db, Log: h.log})); err != nil {
+	if s.Apps, err = apps.New(apps.System(apps.Deps{
+		Paths: projectFiles, Actions: acts, Store: h.db, Events: h.emitter, Screens: s.Screens, Files: gitService.Files,
+		Steps: h.state("app-builds"), Log: h.log,
+	})); err != nil {
+		return err
+	}
+	if s.Hints, err = hints.New(hints.Deps{Paths: projectFiles, Actions: acts, Ports: ports.DevServers}); err != nil {
 		return err
 	}
 	s.Updates = hostupdate.New(update)
@@ -813,7 +821,12 @@ func (h *Host) openTransports() error {
 // attention tells the phones' open apps, and alerts the phones when a chat
 // waits on the user or a turn ends, as the app's own alert shows it.
 func (h *Host) attention(at chatlive.Attention) {
+	at.Viewed = h.live.Viewed(store.ChatID(at.ChatID))
 	h.announcer.Attention(at)
+	// The user saw the turn end; an approval still alerts, since work waits on it.
+	if at.Viewed && at.Kind != chatlive.AttentionApproval {
+		return
+	}
 	switch at.Kind {
 	case chatlive.AttentionApproval, chatlive.AttentionFinished, chatlive.AttentionFailed, chatlive.AttentionStopped:
 	default:
@@ -882,6 +895,7 @@ func (h *Host) pushChanged(from device.ID, kind string) {
 // disconnected stops streaming to a device until it subscribes again.
 func (h *Host) disconnected(d device.ID) {
 	h.live.Unsubscribe(d, "")
+	h.live.Viewing(d, "")
 	h.watch.Stop(d)
 	h.Services.Plugins.Leave(d)
 	h.emitter.LeaveAll(d)

@@ -108,7 +108,6 @@
     "method": "assistants.list",
     "description": "The voice assistants on this Mac, such as Skydive, and what each is doing: not_installed, not_running, unavailable (with the problem), closed, open, muted or listening.",
     "read_only": true,
-    "mcp": true,
     "input_schema": {
       "properties": {},
       "type": "object"
@@ -119,7 +118,6 @@
     "method": "assistants.get",
     "description": "What one voice assistant is doing, by its id from assistants.list.",
     "read_only": true,
-    "mcp": true,
     "input_schema": {
       "properties": {
         "id": {
@@ -132,10 +130,8 @@
   {
     "name": "assistants_start",
     "method": "assistants.start",
-    "description": "Start a voice assistant listening, by its id; waits until it is. A Skydive that isn't running is opened from ChatGPT first, which comes to the front. Asks the user first.",
+    "description": "Start a voice assistant listening, by its id; waits until it is. A Skydive that isn't running is opened first.",
     "read_only": false,
-    "mcp": true,
-    "asks": "Start {{id}} listening on the Mac?",
     "input_schema": {
       "properties": {
         "id": {
@@ -150,7 +146,6 @@
     "method": "assistants.stop",
     "description": "End a voice assistant's session and hide it, by its id; it keeps running for the next start.",
     "read_only": false,
-    "mcp": true,
     "input_schema": {
       "properties": {
         "id": {

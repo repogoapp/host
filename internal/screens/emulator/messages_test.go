@@ -20,6 +20,15 @@ func TestParseImage(t *testing.T) {
 	}
 }
 
+func TestParsePosture(t *testing.T) {
+	if p := ParsePosture(appendBytes(nil, 4, appendVarint(nil, 3, 2))); p != PostureHalfOpened {
+		t.Errorf("half open parsed as %d", p)
+	}
+	if p := ParsePosture(appendBytes(nil, 5, appendVarint(nil, 1, 3))); p != 0 {
+		t.Errorf("a boot notification parsed as posture %d", p)
+	}
+}
+
 func TestTouchInput(t *testing.T) {
 	// InputEvent{touch_event: TouchEvent{touches: [Touch{x: 1, y: 2, pressure: 1, expiration: 1}]}}
 	want := []byte{0x12, 0x0c, 0x0a, 0x0a, 0x08, 0x01, 0x10, 0x02, 0x18, 0x00, 0x20, 0x01, 0x38, 0x01}

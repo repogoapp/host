@@ -61,7 +61,7 @@ them; comments explain why, in one line, only where it isn't obvious.
 | --- | --- | --- |
 | `jsonrpc`, `handshake`, `wirecodec`, `tunnelwire` | Wire structs, codes and the per-message codec, no other behaviour; `tunnelwire` is what the host and the tunnel gateway say to each other | any import |
 | `chatwire`, `wirejson` | What leaves the host: a chat's transcript as the phone receives it, and required arrays at JSON boundaries | parsing transcripts |
-| `wsserver`, `wsconn`, `passthrough`, `hosttls`, `redial`, `hostclient`, `api` | Move bytes: server (and its `/stream` media sockets, direct or through the relay), shared WebSocket connection, the relay that pipes phones' TLS and the host's link to it, the host's pinned TLS key, the one reconnect loop, Go test client, loopback HTTP onto `rpc` | knows what a chat is |
+| `wsserver`, `wsconn`, `passthrough`, `hosttls`, `redial`, `hostclient`, `api` | Move bytes: server (and its `/stream` media sockets, direct or through the relay), shared WebSocket connection, the relay that pipes phones' TLS and the host's link to it, the host's pinned TLS key, the one reconnect loop, the Go client (`repogo watch`, tests), loopback HTTP onto `rpc` | knows what a chat is |
 | `pushgate` | The relay's side of a push: the phone's grant, rate limits, APNs and FCM, Play Integrity | host state |
 | `tunnelgateway` | The gateway's side of a tunnel: each host's socket and its proof, forwarding visitors' requests and WebSockets, the response cache, rate limits, the Upstash rows | host state, imports from the host beyond `tunnelwire` |
 | `appattest` | Verify Apple app attestation and assertions for push authorization | app or host state |
@@ -85,7 +85,7 @@ them; comments explain why, in one line, only where it isn't obvious.
 | `schedule` | The user's schedules: validates them, computes each next run, and on a minute ticker starts every due one as a new chat; rows in `state.db` through `store` | writing SQL itself |
 | `chatsync`, `chatlive`, `projectwatch`, `projectsync` | Triggers that call `store.Sync`; the store's one listener announces chat rows. No parsing | a caller publishing a chat row itself |
 | `git`, `github` | Git reporting and shipping, `gh` wrapper and PRs. One git runner in `git` | a second `exec.Command("git"` |
-| leaf services (`approvals`, `files`, `device`, `notify`, `push`, `liveactivity`, `ports`, `forward`, `terminal`, `actions`, `hints`, `envsource`, `connect`, `mcp`, `repogomcp`, `plugins`, `tunnel`, `handoff`, `power`, `procscan`, `project`, `projectagent`, `reminder`, `remotehost`, `screens`, `simulators`, `micdriver`, `assistants`, `stepactivity`, `uploads`) | One resource each | |
+| leaf services (`approvals`, `files`, `device`, `notify`, `push`, `liveactivity`, `ports`, `forward`, `terminal`, `actions`, `apps`, `hints`, `envsource`, `connect`, `mcp`, `repogomcp`, `plugins`, `tunnel`, `handoff`, `power`, `procscan`, `project`, `projectagent`, `reminder`, `remotehost`, `screens`, `simulators`, `micdriver`, `assistants`, `stepactivity`, `uploads`) | One resource each | |
 | `shipping` | The usage ledger (`usage.db`, one row per API request, kept after transcripts go; not disposable, a `user_version` bump re-reads every file) and its history and yearly report; provider folders own transcript token parsing | resolving provider homes itself |
 | `emit`, `errkind`, `outcome`, `par`, `sqlitedb`, `syscmd`, `proctree`, `randhex`, `redact`, `idempotency`, `apphome`, `devlog` | Shared plumbing, one way each: device events, error kinds, what a plugin method or MCP tool answers, fan-out, SQLite pragmas, short system tools, a command as the head of its own process tree, random ids and tokens, masking secrets in text the host keeps or shows, running a request a caller may send again once, `~/.repogo`, dev log copies | a second way to do the same |
 | `wiredoc`, `clientcontract`, `lint`, `testwait` | Development only: the generated wire docs and the clients' contracts (Swift, Kotlin and TypeScript), the code standards as tests, polling in tests | imported by production code |
@@ -124,9 +124,7 @@ method names. `rpc.MCP` offers a Tool to agents as an MCP tool, this host's
 and other hosts' through `hosts.call`; a Tool without it is for cards and
 plugins only (actions, git, limits). `rpc.NotFromChild` refuses it to a chat
 another chat started; `rpc.NotRemote` refuses it to another host's agent, for
-a method that reads the caller's chat ID as one on this host. `rpc.Asks("Start {{id}}?")`
-puts a question to the user before an agent's call runs, in every permission
-mode, as a plugin's approve does; for a method that acts in the user's world. The host sets
+a method that reads the caller's chat ID as one on this host. The host sets
 the caller's `Agent` (`ChatID`, `HostID`, `Child`) and `Plugin`, never from
 params. A check that needs the params, such as an agent messaging its own
 chat, is the handler's. RepoGo's own four MCP tools (`browser`, `plugins`,
@@ -150,7 +148,9 @@ core call, and shapes the result: no loops over data, no exec, SQL or file
 access, and no rules about who may do what. Logic `repogo call`, an MCP tool
 or a plugin would need too is in the wrong place. A core file reads top to
 bottom: the types callers see, `Deps`, the exported entry points, then the
-unexported helpers, with the real `Deps` last.
+unexported helpers, with the real `Deps` last. Helpers come in the order the
+entry points first reach them, reading those top to bottom; one that several
+share sits where the first reaches it.
 
 Tools and commands: one host method, reached three ways (the phone over RPC,
 agents over MCP, people over the `repogo` CLI), as `repogo screens` does.
@@ -178,8 +178,15 @@ agents over MCP, people over the `repogo` CLI), as `repogo screens` does.
    gap to fill, not a choice. Commands about the host itself (`start`, `stop`,
    `install`, `pair`) need no tool.
 
-Order: a family's `Register` is the one place its methods are ordered, grouped
-by purpose: reads first, then mutations. `Router.Specs()` lists families by
+Order: a family's `Register` is the one place its methods are ordered. Reads
+come first, so the records are met before what changes them: `list`, `get`,
+then the family's other reads. Then `create`, `update` and `delete`, then its
+other actions. A pair stays side by side, the one that opens before the one
+that closes it (`subscribe` and `unsubscribe`, `boot` and `shutdown`), even
+when the first of them is a read: `apps.list` starts the watching
+`apps.unwatch` ends. A new method that fits none of this goes after the
+family's last. A family already in another order is put right when it's next
+changed in earnest, not for its own sake. `Router.Specs()` lists families by
 name and each family's methods in the order `Register` adds them, so
 `host-methods.md`, the MCP tools file and the Swift contract read like
 `Register`; moving an `rpc.Add` line moves them too, so regenerate. In the

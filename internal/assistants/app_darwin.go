@@ -139,19 +139,11 @@ static AXUIElementRef buttonIn(AXUIElementRef el, NSString *description, int dep
 
 // pressButton presses the first button with that description in the app's
 // windows: 0 pressed, 1 none found, 2 failed, with the error reading its
-// windows in axerr. ChatGPT (Electron) shows its page to Accessibility
-// seconds after AXEnhancedUserInterface goes on, so the caller retries; it's
-// set only while off, as setting it again rebuilds the page, and goes off
-// once pressed, as it slows window animations.
+// windows in axerr.
 static int pressButton(pid_t pid, const char *description, int *axerr) {
 	@autoreleasepool {
 	AXUIElementRef app = AXUIElementCreateApplication(pid);
 	AXUIElementSetMessagingTimeout(app, 1.0);
-	CFTypeRef enhanced = NULL;
-	AXUIElementCopyAttributeValue(app, CFSTR("AXEnhancedUserInterface"), &enhanced);
-	if (!enhanced || !CFEqual(enhanced, kCFBooleanTrue))
-		AXUIElementSetAttributeValue(app, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue);
-	if (enhanced) CFRelease(enhanced);
 	NSString *wanted = [NSString stringWithUTF8String:description];
 	CFTypeRef windows = NULL;
 	AXUIElementRef button = NULL;
@@ -169,7 +161,6 @@ static int pressButton(pid_t pid, const char *description, int *axerr) {
 	}
 	AXError err = AXUIElementPerformAction(button, kAXPressAction);
 	CFRelease(button);
-	AXUIElementSetAttributeValue(app, CFSTR("AXEnhancedUserInterface"), kCFBooleanFalse);
 	CFRelease(app);
 	return err == kAXErrorSuccess ? 0 : 2;
 	}
@@ -279,8 +270,7 @@ func readAppWindow(pid int, title string) (window, error) {
 	return parseWindow(C.GoString(raw)), nil
 }
 
-// pressAppButton presses a button in an app's windows by its description;
-// errNoButton when none shows one.
+// pressAppButton presses a button in an app's windows by its description.
 func pressAppButton(pid int, description string) error {
 	if C.axTrusted() == 0 {
 		return errNotTrusted()
@@ -295,7 +285,7 @@ func pressAppButton(pid int, description string) error {
 		if refused(axerr) {
 			return errNotTrusted()
 		}
-		return errNoButton
+		return fmt.Errorf("the app shows no %s button", description)
 	default:
 		return fmt.Errorf("couldn't press %s", description)
 	}

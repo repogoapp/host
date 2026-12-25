@@ -24,6 +24,8 @@ var methodExports = map[string]bool{
 
 	"approvals.list": true, "approvals.answer": true,
 
+	"apps.list": true, "apps.unwatch": true, "apps.icon": true, "apps.open": true, "apps.run": true,
+
 	"assistants.list": true, "assistants.get": true, "assistants.start": true, "assistants.listen": true, "assistants.stop": true,
 
 	"browser.pending": true, "browser.respond": true,
@@ -115,6 +117,8 @@ var methodExports = map[string]bool{
 // whole, doesn't carry them. A method the Clip starts to name leaves this list.
 var appOnlyExports = map[string]bool{
 	"approvals.list": true, "approvals.answer": true,
+
+	"apps.list": true, "apps.unwatch": true, "apps.icon": true, "apps.open": true, "apps.run": true,
 
 	"browser.pending": true, "browser.respond": true,
 
@@ -432,8 +436,6 @@ type swiftGen struct {
 type prop struct {
 	swift, json, ty string
 	optional        bool
-	// omitted is Go's omitempty: absent when empty, where a nullable field without it is sent as null.
-	omitted bool
 }
 
 const (
@@ -553,6 +555,8 @@ func (g *swiftGen) collect(t reflect.Type, seen map[reflect.Type]bool) {
 
 // Ownership is explicit so exporting another family never renames existing types.
 var typeFamilies = map[string]string{
+	"github.com/repogoapp/host/internal/apps":          "apps",
+	"github.com/repogoapp/host/internal/rpc/apps":      "apps",
 	"github.com/repogoapp/host/internal/chatwire":      "chats",
 	"github.com/repogoapp/host/internal/toollabel":     "chats",
 	"github.com/repogoapp/host/internal/agentusage":    "limits",
@@ -911,7 +915,7 @@ func (g *swiftGen) structBody(t reflect.Type, name string) string {
 			ty += "?"
 		}
 		fmt.Fprintf(&b, "    public var %s: %s\n", sw, ty)
-		props = append(props, prop{sw, f.Name, ty, optional, f.Omitted})
+		props = append(props, prop{sw, f.Name, ty, optional})
 	}
 	if g.props == nil {
 		g.props, g.conformances = map[string][]prop{}, map[string]string{}
@@ -1099,6 +1103,7 @@ var EventExports = map[string]string{
 	"projects.changed":        "Projects.Changed",
 	"schedules.changed":       "Schedules.Changed",
 	"actions.changed":         "Actions.Changed",
+	"apps.changed":            "Apps.Changed",
 	"plugins.data":            "Plugins.Data",
 	"screens.changed":         "Screens.Changed",
 	"screens.view_changed":    "Screens.ViewChanged",

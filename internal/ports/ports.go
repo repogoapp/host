@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -76,6 +77,26 @@ func ports(listeners []listener, web map[probeKey]bool, routes map[int]string, d
 	}
 	sort.Slice(kept, func(i, j int) bool { return kept[i].Port < kept[j].Port })
 	return kept
+}
+
+// DevServers is ListPorts with only the servers worth opening, by the rule
+// clients apply to ports.list.
+func DevServers(ctx context.Context, dir string) []Port {
+	return slices.DeleteFunc(ListPorts(ctx, dir), func(p Port) bool { return !devServer(p) })
+}
+
+// notServers are in the commands of tunnels and proxies, which run from a
+// project but serve nothing of its own, and of an app's debugger.
+var notServers = regexp.MustCompile(`cloudflared|tailscaled|ngrok|cursorsandbox|remote-debugging-port|\belectron\b`)
+
+// devServer is a server with a name of its own, or one run from a real folder
+// below the ports the system hands out for a while.
+func devServer(p Port) bool {
+	if p.Portless != "" {
+		return true
+	}
+	cwd := strings.TrimSpace(p.Cwd)
+	return cwd != "" && cwd != "/" && p.Port < 49152 && !notServers.MatchString(strings.ToLower(p.Command))
 }
 
 // ErrSelf refuses the host's own listener: a phone clearing a stuck dev

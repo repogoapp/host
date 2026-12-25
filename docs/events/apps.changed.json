@@ -1,0 +1,97 @@
+{
+  "epoch": "epoch",
+  "revision": 1,
+  "apps": [
+    {
+      "platform": "ios",
+      "id": "id",
+      "name": "name",
+      "icon": "icon",
+      "projects": [
+        {
+          "path": "path",
+          "folder": "folder",
+          "name": "name",
+          "kind": "kind",
+          "main": true,
+          "root_commit": "root_commit",
+          "code": "code",
+          "configurations": [
+            "configurations"
+          ]
+        }
+      ]
+    }
+  ],
+  "installs": [
+    {
+      "platform": "ios",
+      "app_id": "app_id",
+      "screen_id": "screen_id",
+      "phone": "phone",
+      "build_id": "build_id",
+      "configuration": "configuration",
+      "current_in": [
+        "current_in"
+      ],
+      "stale_in": [
+        "stale_in"
+      ],
+      "installed_at": 1,
+      "opened_at": 1,
+      "running": true,
+      "focused": true
+    }
+  ],
+  "builds": [
+    {
+      "id": "id",
+      "platform": "ios",
+      "app_id": "app_id",
+      "screen_id": "screen_id",
+      "path": "path",
+      "code": "code",
+      "commit": "commit",
+      "branch": "branch",
+      "configuration": "configuration",
+      "step": "building",
+      "started_at": 1,
+      "installed_at": 1,
+      "ended_at": 1
+    }
+  ],
+  "phones": [
+    {
+      "id": "id",
+      "name": "name",
+      "platform": "ios",
+      "os": {
+        "name": "name",
+        "version": "version",
+        "api_level": 1
+      },
+      "form": "phone",
+      "status": "status"
+    }
+  ],
+  "removed": {
+    "apps": [
+      {
+        "platform": "ios",
+        "id": "id"
+      }
+    ],
+    "installs": [
+      {
+        "screen_id": "screen_id",
+        "app_id": "app_id"
+      }
+    ],
+    "builds": [
+      "builds"
+    ],
+    "phones": [
+      "phones"
+    ]
+  }
+}

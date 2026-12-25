@@ -45,3 +45,39 @@ func TestAndroidCommandsFollowTheFinger(t *testing.T) {
 		}
 	}
 }
+
+func TestAndroidPoseReadsTheDeviceState(t *testing.T) {
+	for _, c := range []struct {
+		state string
+		turns int
+		want  Pose
+	}{
+		{"CLOSED", 0, PoseClosed}, {"OPENED", 1, PoseOpen},
+		{"HALF_OPENED", 0, PoseBook}, {"HALF_OPENED", 2, PoseBook},
+		{"HALF_OPENED", 1, PoseLaptop}, {"HALF_OPENED", 3, PoseLaptop},
+	} {
+		out := "Committed state: DeviceState{identifier=1, name='" + c.state + "', app_accessible=true}"
+		if got := androidPose(out, c.turns); got != c.want {
+			t.Errorf("%s held %d: %s, want %s", c.state, c.turns, got, c.want)
+		}
+	}
+}
+
+// An emulator folds without turning, so the turn a pose needs is asked for.
+func TestAndroidFoldTurnsForALaptopAndBack(t *testing.T) {
+	for _, c := range []struct {
+		pose  Pose
+		turns int
+		laid  bool
+		want  Turn
+	}{
+		{PoseLaptop, 0, false, TurnLeft}, {PoseLaptop, 1, false, ""},
+		{PoseBook, 0, false, ""}, {PoseBook, 1, true, TurnRight}, {PoseBook, 3, false, TurnLeft},
+		{PoseOpen, 1, true, TurnRight}, {PoseOpen, 1, false, ""}, {PoseClosed, 1, true, ""},
+	} {
+		to, _ := foldTo(c.pose, c.turns, c.laid)
+		if got, _ := foldTurn(to, c.turns); got != c.want {
+			t.Errorf("%s held %d, laid %v: turns %q, want %q", c.pose, c.turns, c.laid, got, c.want)
+		}
+	}
+}

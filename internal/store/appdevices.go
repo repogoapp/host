@@ -84,9 +84,15 @@ func (s *Store) AppDevices(kind string, ids []string) ([]AppDevice, error) {
 	for _, id := range ids {
 		args = append(args, id)
 	}
+	return s.queryAppDevices(`kind = ? AND app_id IN (?`+strings.Repeat(", ?", len(ids)-1)+`)`, args...)
+}
+
+// AllAppDevices is every app seen on every simulator and phone, most recently built first.
+func (s *Store) AllAppDevices() ([]AppDevice, error) { return s.queryAppDevices(`TRUE`) }
+
+func (s *Store) queryAppDevices(where string, args ...any) ([]AppDevice, error) {
 	rows, err := s.db.Query(`SELECT `+appDeviceColumns+` FROM state.app_devices
-		WHERE kind = ? AND app_id IN (?`+strings.Repeat(", ?", len(ids)-1)+`) AND install != ''
-		ORDER BY last_build_at DESC, device_id, app_id`, args...)
+		WHERE `+where+` AND install != '' ORDER BY last_build_at DESC, device_id, app_id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: read app devices: %w", err)
 	}

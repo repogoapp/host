@@ -5,6 +5,7 @@
       "platform": "ios",
       "id": "id",
       "name": "name",
+      "model": "model",
       "os": {
         "name": "name",
         "version": "version",

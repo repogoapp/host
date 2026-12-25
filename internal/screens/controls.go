@@ -257,9 +257,24 @@ type controller struct {
 	// on the phone takes the screen's shape. A rotate sets it as it starts:
 	// the screen starts turning before the device answers.
 	rotation int
+	// native is how far, clockwise in degrees, the lit panel is mounted in
+	// the device: a foldable's inner one lies on its side.
+	native int
+	// laid is set while a laptop pose has the device on its side, having found
+	// it upright.
+	laid bool
+	// heldAt is the turn an Android emulator draws its frames at, once
+	// androidcap says: quarter turns counterclockwise.
+	heldAt *int
+	// heldTurns is State.Held, as devicectl last said; nil until it has.
+	heldTurns *int
 	// foldable is set when simcap reports two panels (iOS) or the AVD has a
 	// hinge (Android).
 	foldable bool
+	// hinge is where a foldable simulator's came to rest, in degrees, and
+	// cover whether its cover is the panel lit.
+	hinge float64
+	cover bool
 	// displayed is set once simcap reports the panel's turn, which then
 	// decides rotation rather than the orientation the host asked for.
 	displayed bool
@@ -321,6 +336,7 @@ func (c *controller) read(ctx context.Context) {
 	switch c.d.Platform {
 	case PlatformIOS:
 		s = c.readIOS(ctx)
+		c.readHeld(ctx)
 	case PlatformAndroid:
 		s = c.readAndroid(ctx)
 	default:
@@ -395,6 +411,8 @@ func (c *controller) change(fn func()) {
 	defer c.publishMu.Unlock()
 	c.mu.Lock()
 	fn()
+	c.state.Turns = c.turnsLocked()
+	c.state.Held = c.heldTurns
 	view := ViewChanged{Screen: c.d.ID, Controls: c.controls(), Buttons: c.buttons(), Recording: c.agent.recording != nil}
 	if c.d.Kind != KindDisplay {
 		state := c.state
@@ -402,6 +420,19 @@ func (c *controller) change(fn func()) {
 	}
 	c.mu.Unlock()
 	c.m.events.Publish(room(c.d.ID), view, nil)
+}
+
+// turnsLocked is State.Turns; c.mu held.
+func (c *controller) turnsLocked() *int {
+	switch {
+	case c.d.Kind == KindDisplay:
+		return nil
+	case c.heldAt != nil:
+		return ptr(*c.heldAt)
+	case c.d.Platform == PlatformAndroid:
+		return ptr(max(slices.Index(leftward, c.orientation), 0))
+	}
+	return ptr(((-(c.rotation+c.native)/90)%4 + 4) % 4)
 }
 
 func (c *controller) streaming() bool {
@@ -543,14 +574,20 @@ func (c *controller) commandVia(ctx context.Context, path func(capture.Input) er
 }
 
 // fromSimcap takes a message simcap sent the host: the active panel and its
-// turn, that its input plays, or that an action finished.
+// turn, how an emulator is held, that its input plays, or that an action finished.
 func (c *controller) fromSimcap(message []byte) {
 	var m struct {
 		Display *struct {
 			Screen   uint32 `json:"screen"`
 			Rotation int    `json:"rotation"`
+			Native   int    `json:"native"`
 			Foldable bool   `json:"foldable"`
+			Cover    bool   `json:"cover"`
 		} `json:"display"`
+		// Held is androidcap's: the turn its next frames are drawn at.
+		Held *int `json:"held"`
+		// Hinge is where a foldable simulator's came to rest, in degrees.
+		Hinge *float64 `json:"hinge"`
 		// Input is the input process playing input, all but touches and keys
 		// with an error.
 		Input *struct {
@@ -581,6 +618,12 @@ func (c *controller) fromSimcap(message []byte) {
 	if m.Input != nil && c.sim != nil {
 		c.sim.ready(m.Input.Error)
 	}
+	if m.Held != nil {
+		c.change(func() { c.heldAt = m.Held })
+	}
+	if m.Hinge != nil {
+		c.hingeAt(*m.Hinge)
+	}
 	if m.Display == nil {
 		return
 	}
@@ -598,6 +641,8 @@ func (c *controller) fromSimcap(message []byte) {
 		c.foldable = c.foldable || m.Display.Foldable
 		c.displayed = true
 		c.activeScreen = m.Display.Screen
+		c.cover = m.Display.Cover
+		c.native = m.Display.Native
 		turned = c.rotation != upright(m.Display.Rotation)
 		c.rotation = upright(m.Display.Rotation)
 		// The device's real turn, so the next rotate starts from it: one the
@@ -605,9 +650,13 @@ func (c *controller) fromSimcap(message []byte) {
 		// device was already at, and nothing moved.
 		c.orientation = orientationAt(m.Display.Rotation)
 	})
+	c.panelLit()
 	if turned {
 		// Off simcap's reader, which this is: the write goes to its input.
 		go c.showTurn()
+		if c.d.Platform == PlatformIOS && c.d.Kind == KindSimulator {
+			go c.readHeld(context.Background())
+		}
 	}
 }
 

@@ -1,7 +1,6 @@
 package assistants
 
 import (
-	"errors"
 	"slices"
 	"strings"
 
@@ -9,17 +8,14 @@ import (
 	"github.com/repogoapp/host/internal/permissions"
 )
 
-// errNoButton is an app showing no button by that description.
-var errNoButton = errors.New("no such button")
-
 // errNotTrusted is a read or press macOS refused, for want of permission to
 // control the app. Its message is this Mac's steps, as phones show it.
 func errNotTrusted() error {
 	return errkind.New(errkind.Denied, permissions.AppControl(controlled))
 }
 
-// controlled is the apps assistants need control of, as the steps name them.
-const controlled = "Skydive and ChatGPT"
+// controlled is the app assistants need control of, as the steps name it.
+const controlled = "Skydive"
 
 // menu is one of an app's menu bar menus: each item's title and whether it
 // can be pressed. Assistants with no public control are read and driven

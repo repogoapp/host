@@ -1,8 +1,7 @@
-package hints
+package apps
 
 import (
 	"context"
-	"log/slog"
 	"sync/atomic"
 	"testing"
 
@@ -21,40 +20,43 @@ func TestPhonesAreReadBesideTheCall(t *testing.T) {
 	defer db.Close()
 	var reads atomic.Int32
 	release := make(chan struct{})
-	s := &Service{checks: map[string]*phoneCheck{}, d: Deps{Store: db, Log: slog.New(slog.DiscardHandler),
-		Phones: func(context.Context, []string) []screens.Handset {
+	s := testService(t, db, func(d *Deps) {
+		d.Phones = func(context.Context, []string) []screens.Handset {
 			n := reads.Add(1)
 			<-release
 			return []screens.Handset{{ID: "p", Name: "Phone", Platform: screens.PlatformIOS, Status: screens.PhoneReady,
 				Apps: []screens.PhoneApp{{ID: "app.shop", Install: string(rune('a' + n)), Opens: -1}}}}
-		}}}
+		}
+	})
 	apps := []project.App{
 		{Name: "ios", Platforms: []string{"ios"}, IDs: []string{"app.shop"}},
 		{Name: "droid", Platforms: []string{"android"}, IDs: []string{"app.shop"}},
 	}
-	if !s.checkPhones("/p", apps, false) || !s.checkPhones("/p", apps, false) {
-		t.Fatal("a check should be running")
+	ask := func(apps []project.App) {
+		s.checkPhones(idsOn(apps, screens.PlatformIOS, screens.PlatformAndroid), phonesEvery, false)
 	}
-	s.checkPhones("/p", apps, true) // a build finished meanwhile: one more check follows
-	close(release)
 	idle := func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return !s.checks["/p"].running
+		return !s.check.running
 	}
+	ask([]project.App{{Platforms: []string{"web"}}})
+	if !idle() {
+		t.Fatal("a web project has no phones to ask")
+	}
+	ask(apps)
+	ask(apps)
+	if idle() {
+		t.Fatal("a check should be running")
+	}
+	s.checkPhones([]string{"app.shop"}, 0, true) // a build finished meanwhile: one more check follows
+	close(release)
 	testwait.For(t, "the check to end", idle)
-	if s.checkPhones("/p", apps, false) || reads.Load() != 2 {
+	if ask(apps); !idle() || reads.Load() != 2 {
 		t.Fatalf("%d reads, want 2 and none so soon after", reads.Load())
 	}
-	got, err := s.withPhones(apps)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got[0].Devices) != 1 || got[0].Devices[0].Builds != 2 || len(got[1].Devices) != 0 {
-		t.Fatalf("got %+v", got)
-	}
-	if s.checkPhones("/web", []project.App{{Platforms: []string{"web"}}}, true) {
-		t.Fatal("a web project has no phones to ask")
+	if rows, err := db.AppDevices(store.OnPhone, []string{"app.shop"}); err != nil || len(rows) != 1 || rows[0].Builds != 2 {
+		t.Fatalf("got %+v, %v", rows, err)
 	}
 }
 
@@ -66,12 +68,13 @@ func TestAPhoneOutOfReachKeepsItsHistory(t *testing.T) {
 	}
 	defer db.Close()
 	var found []screens.Handset
-	s := &Service{checks: map[string]*phoneCheck{}, d: Deps{Store: db, Log: slog.New(slog.DiscardHandler),
-		Phones: func(context.Context, []string) []screens.Handset { return found }}}
+	s := testService(t, db, func(d *Deps) {
+		d.Phones = func(context.Context, []string) []screens.Handset { return found }
+	})
 	iphone := screens.Handset{ID: "i", Name: "iPhone", Platform: screens.PlatformIOS, Status: screens.PhoneReady,
 		Apps: []screens.PhoneApp{{ID: "app.shop", Install: "a", Opens: -1}}}
 	pixel := screens.Handset{ID: "p", Name: "Pixel", Platform: screens.PlatformAndroid, Status: screens.PhoneReady}
-	found = []screens.Handset{iphone, pixel, {ID: "Pixel_11", Emulator: true, Status: screens.PhoneReady}}
+	found = []screens.Handset{iphone, pixel}
 	s.readPhones([]string{"app.shop"})
 
 	iphone.Status, iphone.Apps = screens.PhoneUnreachable, nil

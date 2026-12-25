@@ -10,7 +10,7 @@ import (
 
 func TestParseSimctlReadsEachRuntimesDevices(t *testing.T) {
 	out := []byte(`{"devices":{
-		"com.apple.CoreSimulator.SimRuntime.iOS-27-1":[{"udid":"A","name":"iPhone 17 Pro","state":"Booted"}],
+		"com.apple.CoreSimulator.SimRuntime.iOS-27-1":[{"udid":"A","name":"iPhone 17 Pro","state":"Booted","deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"}],
 		"com.apple.CoreSimulator.SimRuntime.iOS-9-3":[{"udid":"C","name":"iPhone 17 Pro","state":"Shutdown"}],
 		"com.apple.CoreSimulator.SimRuntime.iOS-18-2":[{"udid":"B","name":"iPad Air","state":"Shutdown"}],
 		"com.apple.CoreSimulator.SimRuntime.watchOS-12-0":[{"udid":"W","name":"Apple Watch","state":"Shutdown"}],
@@ -21,7 +21,7 @@ func TestParseSimctlReadsEachRuntimesDevices(t *testing.T) {
 	}
 	want := []Screen{
 		{Kind: KindSimulator, Platform: PlatformIOS, ID: "B", Name: "iPad Air", OS: OS{Name: "iOS", Version: "18.2"}, State: StateShutdown, Form: FormTablet},
-		{Kind: KindSimulator, Platform: PlatformIOS, ID: "A", Name: "iPhone 17 Pro", OS: OS{Name: "iOS", Version: "27.1"}, State: StateBooted, Form: FormPhone},
+		{Kind: KindSimulator, Platform: PlatformIOS, ID: "A", Name: "iPhone 17 Pro", Model: "iPhone-17-Pro", OS: OS{Name: "iOS", Version: "27.1"}, State: StateBooted, Form: FormPhone},
 		{Kind: KindSimulator, Platform: PlatformIOS, ID: "C", Name: "iPhone 17 Pro", OS: OS{Name: "iOS", Version: "9.3"}, State: StateShutdown, Form: FormPhone},
 	}
 	if len(screens) != len(want) {

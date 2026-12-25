@@ -16,10 +16,15 @@ int simcap_start(const char *developer_dir, const char *udid, int universal, int
 // the simulator having stopped answering, else a negative code; with why in err.
 #define SIMCAP_INPUT_STUCK 1
 int simcap_input_start(const char *developer_dir, const char *udid, int universal, int out, char *err, int err_len);
-// Wakes the system's encoder while the screen is still being found.
-// simcap_start does it itself.
+// Before simcap_start or simcap_screen_start: the screen goes to the app on
+// this Mac that asked, as a surface ("<bootstrap service>/<token>"), or as
+// video when there's no such app.
+void simcap_share(const char *to);
+// Wakes the system's encoder while the screen is still being found, unless
+// it's shared. simcap_start does it itself.
 void simcap_warm(void);
-
+// From now on the screen goes as video, from a keyframe.
+void simcap_video(void);
 // The panel CoreDevice reports active, by screen ID; 0 until it says.
 uint32_t simcap_active_screen(void);
 // A panel's size in points, upright, from the device type; 0 on success.

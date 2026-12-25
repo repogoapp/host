@@ -6,7 +6,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/repogoapp/host/internal/actions"
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/files"
 	"github.com/repogoapp/host/internal/hints"
@@ -25,7 +24,7 @@ type Deps struct {
 	Sync *projectsync.Syncer
 	// Files makes a folder a project root; containment lives there.
 	Files *files.Service
-	// Hints is a project's sims, ports and last actions.
+	// Hints is a project's dev servers and last actions.
 	Hints *hints.Service
 }
 
@@ -51,18 +50,6 @@ type DetectIconParams struct {
 
 type HintsParams struct {
 	Path string `json:"path" doc:"The project's folder"`
-}
-
-type RunAppParams struct {
-	Path     string `json:"path" doc:"The project's folder"`
-	ScreenID string `json:"screen_id" doc:"The simulator or emulator, as screens.list gives it, or the phone, as projects.hints does"`
-	AppID    string `json:"app_id" doc:"The app's id there, as projects.hints gives it"`
-	// Configuration is one of the project's; empty is the installed build's, else the project's default.
-	Configuration string `json:"configuration,omitempty"`
-}
-
-type RunAppResult struct {
-	Run actions.Run `json:"run"`
 }
 
 type ListResult struct {
@@ -91,12 +78,8 @@ func Register(r *rpc.Router, d Deps) {
 		"(the cwd chats take), name, pin and changed files."), rpc.Read, rpc.LiveOn("projects.changed"))
 	rpc.Add(r, "projects.detect_icon", d.detectIcon)
 	// hints is what helps the user pick a project back up beside its chat:
-	// the simulators holding its apps, its running dev servers, its last actions.
+	// its running dev servers and its last actions.
 	rpc.Add(r, "projects.hints", d.hints)
-	// run_app builds one of the project's apps, installs it on a simulator or
-	// emulator, starting one that's off, or a phone, and opens it. hints' run_on says which can. It answers once started: actions.output has its log,
-	// actions.stop ends it and actions.changed says when it did.
-	rpc.Add(r, "projects.run_app", d.runApp)
 	// The user's marks on a listed project. Each answers the project's row and,
 	// when it was written, sends it to every other device as projects.changed;
 	// one older than what the host holds is ignored.
@@ -122,11 +105,6 @@ func (d Deps) list(_ context.Context, _ rpc.Caller, _ rpc.None) (ListResult, err
 
 func (d Deps) hints(ctx context.Context, _ rpc.Caller, a HintsParams) (hints.Hints, error) {
 	return d.Hints.Project(ctx, a.Path)
-}
-
-func (d Deps) runApp(ctx context.Context, c rpc.Caller, a RunAppParams) (RunAppResult, error) {
-	run, err := d.Hints.RunApp(ctx, c.Device, a.Path, a.ScreenID, a.AppID, a.Configuration)
-	return RunAppResult{Run: run}, err
 }
 
 func (d Deps) rename(_ context.Context, _ rpc.Caller, a RenameParams) (store.Project, error) {

@@ -249,3 +249,23 @@ CREATE TABLE IF NOT EXISTS app_devices (
   PRIMARY KEY (device_id, app_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_app_devices_app ON app_devices(app_id);
+
+-- Each build of a project's app the host started, the newest few for each app
+-- on each device: what code is there. One writer: appbuilds.go.
+CREATE TABLE IF NOT EXISTS app_builds (
+  id            TEXT    PRIMARY KEY,  -- its action run's
+  platform      TEXT    NOT NULL,     -- ios | android
+  app_id        TEXT    NOT NULL,     -- bundle ID or package
+  device_id     TEXT    NOT NULL,     -- as app_devices has it
+  project       TEXT    NOT NULL,     -- the folder it was built from
+  code          TEXT    NOT NULL,     -- the app's code as it started, hashed; '' when unknown
+  commit_id     TEXT    NOT NULL,     -- '' outside git
+  branch        TEXT    NOT NULL,
+  configuration TEXT    NOT NULL,     -- '' for the project's default
+  step          TEXT    NOT NULL,     -- building | installing | opening | done | failed | stopped
+  started_at    INTEGER NOT NULL,     -- ms
+  installing_at INTEGER NOT NULL,     -- ms; 0 until it gets there
+  installed_at  INTEGER NOT NULL,     -- ms; 0 until it gets there
+  ended_at      INTEGER NOT NULL      -- ms; 0 while it runs
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_app_builds ON app_builds(platform, app_id, device_id, started_at);

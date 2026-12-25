@@ -133,6 +133,9 @@ type Manager struct {
 	// Terminal turns' open permission prompt per chat, by tool call id, so the
 	// tool running afterwards can say it was answered.
 	hookPending map[store.ChatID]string
+
+	// The chat each device's user is looking at; viewing.go.
+	viewing map[device.ID]view
 }
 
 // watch follows one chat's files for every device on it, each from its own
@@ -176,6 +179,7 @@ func New(ctx context.Context, d Deps) *Manager {
 		display:     map[store.ChatID]*displayTurn{},
 		displayDone: map[store.ChatID]string{},
 		hookPending: map[store.ChatID]string{},
+		viewing:     map[device.ID]view{},
 	}
 }
 

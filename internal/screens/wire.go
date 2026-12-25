@@ -209,8 +209,15 @@ type State struct {
 	Contrast       *bool        `json:"contrast,omitempty"`
 	StatusBar      *bool        `json:"status_bar,omitempty"` // 9:41, full battery and signal
 	SlowAnimations *bool        `json:"slow_animations,omitempty"`
-	// Pose is a foldable's; Android reports only closed and open.
+	// Pose is a foldable's.
 	Pose *Pose `json:"pose,omitempty"`
+	// Turns is how the device is held: quarter turns counterclockwise from
+	// upright, 0 to 3. Frames show its glass as someone holding it would see it.
+	Turns *int `json:"turns,omitempty"`
+	// Held is how an iOS simulator is really held, counted the same, where
+	// Xcode can say. Turns differs where the screen doesn't turn along: a
+	// closed foldable's Home screen, or for a moment after a fold.
+	Held *int `json:"held,omitempty"`
 	// OnscreenKeyboard is whether iOS shows its own keyboard for a focused
 	// field, which it does only with no hardware keyboard connected.
 	OnscreenKeyboard *bool `json:"onscreen_keyboard,omitempty"`

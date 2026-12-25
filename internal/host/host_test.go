@@ -271,20 +271,46 @@ func TestMissingDependenciesAreNamed(t *testing.T) {
 	}
 }
 
-// The host's pushes go out on its link to the relay, which checks the phone's
-// grant against the host that link proved and hands them to APNs.
-func TestPushesGoOutOnTheRelayLink(t *testing.T) {
-	sent := make(chan pushgate.PushRequest, 1)
+// failingAdapter's turns fail as they start: a failure's alert waits for no rows.
+type failingAdapter struct{}
+
+func (failingAdapter) Kind() agent.Kind { return agent.KindClaude }
+func (failingAdapter) Available() error { return nil }
+func (failingAdapter) Send(_ context.Context, req agent.TurnRequest, io agent.TurnIO) (agent.Result, error) {
+	io.Session(req.SessionID, "")
+	return agent.Result{}, errors.New("no")
+}
+
+// pushPhone is a host linked to a relay with one paired phone, and the
+// alerts that phone gets, opened.
+func pushPhone(t *testing.T, configure ...func(*host.Config)) (*testhost.Host, device.ID, <-chan string) {
+	t.Helper()
+	key := bytes.Repeat([]byte{3}, pushseal.SecretSize)
+	alerts := make(chan string, 4)
+	var hostID device.ID
 	relay := testhost.StartRelay(t, func(r *passthrough.Relay) {
-		r.Push = pushgate.New(func(_ context.Context, req pushgate.PushRequest) error { sent <- req; return nil },
-			func([]byte, []byte, []byte, []byte, string, time.Time) error { return nil })
+		r.Push = pushgate.New(func(_ context.Context, req pushgate.PushRequest) error {
+			var body struct {
+				Sealed pushseal.Envelope `json:"sealed"`
+			}
+			_ = json.Unmarshal(req.Payload, &body)
+			plain, err := pushseal.Open(key, string(hostID), pushseal.Alert, "", body.Sealed)
+			if err != nil || req.Token != "abcd" {
+				t.Errorf("APNs got %+v (%v)", req, err)
+			}
+			if bytes.Contains(req.Payload, plain) {
+				t.Error("the alert went out in the clear")
+			}
+			alerts <- string(plain)
+			return nil
+		}, func([]byte, []byte, []byte, []byte, string, time.Time) error { return nil })
 	})
-	th := testhost.New(t, relay.On)
+	th := testhost.New(t, append(configure, relay.On)...)
+	hostID = th.Devices.Identity().ID
 	if _, err := th.Listen(); err != nil {
 		t.Fatal(err)
 	}
 	th.Start()
-	hostID := th.Devices.Identity().ID
 	testwait.For(t, "the host's link", func() bool { return relay.Linked(hostID) && th.Config.Host.Status().RelayConnected })
 
 	phone, err := device.Generate()
@@ -293,23 +319,67 @@ func TestPushesGoOutOnTheRelayLink(t *testing.T) {
 	}
 	target := phone.GrantPush(hostID, device.PushTarget{Service: device.PushAPNs, Token: "abcd", Environment: pushgate.EnvironmentSandbox, GrantedAt: time.Now().UnixMilli()})
 	// Alerts go only to a phone that opens them sealed.
-	key := bytes.Repeat([]byte{3}, pushseal.SecretSize)
 	client := device.Client{Platform: "ios", Features: map[string]int{device.FeaturePushSeal: pushseal.FeatureAlerts}}
 	if err := th.Devices.Add(device.Peer{ID: phone.ID, Public: phone.Public, Label: "Phone", Client: client, Push: &target, PushKey: key}); err != nil {
 		t.Fatal(err)
 	}
-	th.Remind(t.Context(), reminder.Alert{ID: "r1", Text: "Stand up"})
+	return th, phone.ID, alerts
+}
+
+func nextAlert(t *testing.T, alerts <-chan string) string {
+	t.Helper()
 	select {
-	case req := <-sent:
-		var body struct {
-			Sealed pushseal.Envelope `json:"sealed"`
-		}
-		_ = json.Unmarshal(req.Payload, &body)
-		plain, err := pushseal.Open(key, string(hostID), pushseal.Alert, "", body.Sealed)
-		if req.Token != "abcd" || err != nil || !strings.Contains(string(plain), "Stand up") || strings.Contains(string(req.Payload), "Stand up") {
-			t.Fatalf("APNs got %+v (%v)", req, err)
-		}
-	case <-time.After(5 * time.Second):
+	case alert := <-alerts:
+		return alert
+	case <-time.After(testwait.Timeout):
 		t.Fatal("no push reached the relay")
+		return ""
+	}
+}
+
+// The host's pushes go out on its link to the relay, which checks the phone's
+// grant against the host that link proved and hands them to APNs.
+func TestPushesGoOutOnTheRelayLink(t *testing.T) {
+	th, _, alerts := pushPhone(t)
+	th.Remind(t.Context(), reminder.Alert{ID: "r1", Text: "Stand up"})
+	if alert := nextAlert(t, alerts); !strings.Contains(alert, "Stand up") {
+		t.Fatalf("alert = %s", alert)
+	}
+}
+
+// A turn that ends in front of the user on their computer alerts no phone,
+// and tells the open ones it was seen; another chat's end still alerts.
+func TestAViewedChatsTurnEndAlertsNoPhone(t *testing.T) {
+	th, phone, alerts := pushPhone(t, withAdapter(failingAdapter{}))
+	open := make(pushes, 256)
+	th.Pushes.Attach(phone, open)
+	run := func(session string) {
+		t.Helper()
+		req := agent.TurnRequest{ChatID: "claude:" + session, SessionID: session, Cwd: th.Root, Agent: agent.KindClaude, Prompt: "go"}
+		if _, err := th.Services.Runner.Send(req); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	th.Services.Live.Viewing("mac", "claude:s1")
+	run("s1")
+	deadline := time.After(testwait.Timeout)
+	for ended := false; !ended; {
+		select {
+		case p := <-open:
+			if strings.HasPrefix(p, chatlive.Attention{}.Method()+" ") {
+				if !strings.Contains(p, `"viewed":true`) {
+					t.Fatalf("attention = %s, want viewed", p)
+				}
+				ended = true
+			}
+		case <-deadline:
+			t.Fatal("the turn's end never reached the open phone")
+		}
+	}
+
+	run("s2")
+	if alert := nextAlert(t, alerts); !strings.Contains(alert, `"chat_id":"claude:s2"`) {
+		t.Fatalf("alert = %s, want only the chat not on screen", alert)
 	}
 }

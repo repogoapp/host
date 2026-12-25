@@ -80,6 +80,8 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "chats.stop", d.stop, rpc.MCP, rpc.Tool("Stop a chat's running turn and the turns of the chats its agent started."), rpc.Write)
 	rpc.Add(r, "chats.subscribe", d.subscribe)
 	rpc.Add(r, "chats.unsubscribe", d.unsubscribe)
+	// The chat in front of the user, so its turn's end alerts no other device.
+	rpc.Add(r, "chats.viewing", d.viewing)
 	// One chat's queued turns, fetched when its row's queue_revision moves: the row
 	// carries the count, so nothing is watched.
 	rpc.Add(r, "chats.queue", d.queue)
@@ -363,6 +365,11 @@ func (d Deps) subscribe(_ context.Context, c rpc.Caller, a SubscribeParams) (cha
 
 func (d Deps) unsubscribe(_ context.Context, c rpc.Caller, a UnsubscribeParams) (rpc.Ack, error) {
 	d.Live.Unsubscribe(c.Device, a.ChatID)
+	return rpc.OK, nil
+}
+
+func (d Deps) viewing(_ context.Context, c rpc.Caller, a ViewingParams) (rpc.Ack, error) {
+	d.Live.Viewing(c.Device, a.ChatID)
 	return rpc.OK, nil
 }
 

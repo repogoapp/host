@@ -25,7 +25,10 @@ type Store struct {
 	mu       sync.RWMutex
 	identity *Identity
 	peers    map[ID]Peer
-	revoked  []func(Revoked)
+	// locals is what each app on this machine says it is: let in by the local
+	// token, so never a peer.
+	locals  map[ID]Client
+	revoked []func(Revoked)
 }
 
 type fileFormat struct {
@@ -33,11 +36,13 @@ type fileFormat struct {
 	PublicKey  string `json:"public_key"`
 	PrivateKey string `json:"private_key"`
 	Peers      []Peer `json:"peers"`
+	// Locals outlives a restart, so a queued message keeps its sender's prompt.
+	Locals map[ID]Client `json:"locals,omitempty"`
 }
 
 // Open loads the identity file, generating one on first run.
 func Open(path string) (*Store, error) {
-	s := &Store{path: path, peers: map[ID]Peer{}}
+	s := &Store{path: path, peers: map[ID]Peer{}, locals: map[ID]Client{}}
 	var f fileFormat
 	found, err := apphome.ReadJSON(path, &f)
 	if err == nil && found {
@@ -73,6 +78,7 @@ func (s *Store) load(f fileFormat) error {
 	for _, p := range f.Peers {
 		s.peers[p.ID] = p
 	}
+	maps.Copy(s.locals, f.Locals)
 	return nil
 }
 
@@ -100,6 +106,18 @@ func (s *Store) Peer(id ID) (Peer, error) {
 		return Peer{}, ErrUnknownDevice
 	}
 	return p, nil
+}
+
+// Client is what a paired device, or an app on this machine, last said it is;
+// false for a device that never said.
+func (s *Store) Client(id ID) (Client, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if p, ok := s.peers[id]; ok {
+		return p.Client, true
+	}
+	c, ok := s.locals[id]
+	return c, ok
 }
 
 func (s *Store) Peers() []Peer {
@@ -316,6 +334,32 @@ func (s *Store) checkPush(id ID, kind string, target PushTarget) error {
 	return nil
 }
 
+// Greeting is what the host holds for an app that just said what it is.
+type Greeting struct {
+	Push []HeldPush
+	// PushSeal is the highest push_seal level sealed for it, and PushKeyID the
+	// key held for it: 0 and "" for an app that gets no pushes.
+	PushSeal  int
+	PushKeyID string
+}
+
+// Hello saves what an app says it is as it connects, and answers what the
+// host holds for it. local is a caller let in by the local token: this
+// machine's own app, which is no peer and holds no push token.
+func (s *Store) Hello(id ID, c Client, local bool) (Greeting, error) {
+	if local {
+		return Greeting{Push: []HeldPush{}}, s.SetLocalClient(id, c)
+	}
+	if err := s.SetClient(id, c); err != nil {
+		return Greeting{}, err
+	}
+	g := Greeting{Push: s.HeldPush(id), PushSeal: pushseal.FeatureAlertReplies}
+	if peer, err := s.Peer(id); err == nil && len(peer.PushKey) > 0 {
+		g.PushKeyID = pushseal.KeyID(peer.PushKey)
+	}
+	return g, nil
+}
+
 // SetClient saves what a device says it is. The phone says it on every
 // connect, so an unchanged client writes nothing.
 func (s *Store) SetClient(id ID, c Client) error {
@@ -328,8 +372,7 @@ func (s *Store) SetClient(id ID, c Client) error {
 	if !ok {
 		return ErrUnknownDevice
 	}
-	if p.Client.Platform == c.Platform && p.Client.Kind == c.Kind && p.Client.Version == c.Version &&
-		p.Client.Build == c.Build && maps.Equal(p.Client.Features, c.Features) {
+	if p.Client.same(c) {
 		return nil
 	}
 	return s.commit(func() {
@@ -341,6 +384,30 @@ func (s *Store) SetClient(id ID, c Client) error {
 		}
 		s.peers[id] = p
 	})
+}
+
+// SetLocalClient saves what an app on this machine says it is. Only for a
+// caller let in by the local token.
+func (s *Store) SetLocalClient(id ID, c Client) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before, had := s.locals[id]
+	if had && before.same(c) {
+		return nil
+	}
+	s.locals[id] = c
+	if err := s.save(); err != nil {
+		if had {
+			s.locals[id] = before
+		} else {
+			delete(s.locals, id)
+		}
+		return err
+	}
+	return nil
 }
 
 // SetPushKey saves the secret a phone seals its pushes with; empty forgets
@@ -505,6 +572,7 @@ func (s *Store) save() error {
 		DeviceID:   s.identity.ID,
 		PublicKey:  base64.StdEncoding.EncodeToString(s.identity.Public),
 		PrivateKey: base64.StdEncoding.EncodeToString(s.identity.private),
+		Locals:     s.locals,
 	}
 	for _, p := range s.peers {
 		f.Peers = append(f.Peers, p)

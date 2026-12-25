@@ -101,10 +101,17 @@ const (
 	ActionFold           = "fold"            // Value: closed, open, book or laptop (a foldable's pose)
 	ActionAppSwitcher    = "app_switcher"    // the app switcher; Value SwitcherPress presses Home twice, else Home twice through dtuhidd, else the swipe
 	ActionKeyframe       = "keyframe"        // the next frame a keyframe, sent even if the screen is still
+	ActionVideo          = "video"           // video from now on: the app can't show the shared surface
 	ActionTurn           = "turn"            // Value: quarter turns clockwise, 0 to 3, that show the framebuffer upright
 	ActionElements       = "elements"        // what's on the screen by label, answered as the done message's data
 	ActionScreenshot     = "screenshot"      // a Mac's screen as a JPEG, halved to Value's longest side (0 keeps it whole), answered as the done message's data
 )
+
+// FoldOpenUpright is ActionFold's other way to open: turned back upright too.
+const FoldOpenUpright = "open_upright"
+
+// FoldHalf is ActionFold's half open, held as it was.
+const FoldHalf = "half"
 
 // Typeable reports whether a US keyboard has a key for r: the rest is
 // typed through the pasteboard.
@@ -175,11 +182,12 @@ const ExitEncoderStalled = 75
 const SwitcherPress = "press"
 
 // Run streams udid's screen to out until in ends, taking the pacer's lines,
-// keyframes and turns from it.
+// keyframes, turns and ActionVideo from it. share is the app on this Mac that
+// takes the simulator's own surface instead of frames, unless it can't.
 // universal follows the panel lit through CoreDevice (iOS 26 and later). JSON for the
 // host comes among the frames, its length's top bit set: a "display" as it changes.
-func Run(developerDir, udid string, universal bool, out *os.File, in io.Reader) error {
-	if err := start(developerDir, udid, universal, out); err != nil {
+func Run(developerDir, udid string, universal bool, share string, out *os.File, in io.Reader) error {
+	if err := start(developerDir, udid, universal, share, out); err != nil {
 		return err
 	}
 	defer stop()
@@ -195,7 +203,7 @@ func Run(developerDir, udid string, universal bool, out *os.File, in io.Reader) 
 // RunInput plays in's lines on udid until in ends, and reads its elements,
 // through Universal HID when universal (iOS 26 and later). It tells the host "input" once
 // it takes them, with an error when touches and keys won't play; then each
-// action's "done", and the "display" as it changes.
+// action's "done", and the "display" and "hinge" as they change.
 func RunInput(developerDir, udid string, universal bool, out *os.File, in io.Reader) error {
 	stuck, err := startInput(developerDir, udid, universal, out)
 	if err != nil {
@@ -247,6 +255,8 @@ func playVideo(in Input) {
 	switch in.Action {
 	case ActionKeyframe:
 		keyframe()
+	case ActionVideo:
+		video()
 	case ActionTurn:
 		if n, ok := quarterTurns(in); ok {
 			turn(n)

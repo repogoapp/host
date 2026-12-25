@@ -306,10 +306,6 @@ func (s *Server) call(ctx context.Context, session attached, name string, args j
 		if err != nil {
 			return failed("RepoGo " + def.Method + ": host must be an id from hosts_list")
 		}
-		// Asked here, where the chat is, before it's sent on to another host.
-		if refused, ok := askFirst(turn, def, rest); !ok {
-			return refused
-		}
 		if host != "" && host != s.selfID() {
 			// Never quietly here instead: the agent named another machine.
 			if def.NotRemote {

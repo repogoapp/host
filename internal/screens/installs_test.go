@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRefreshedReadsNameAndStateOrGivesUp(t *testing.T) {
@@ -39,5 +40,28 @@ func TestLastMatchFindsAPathWhereverItSits(t *testing.T) {
 	}
 	if got := lastMatch(strings.NewReader("nothing"), 7, simProducts); got != "" {
 		t.Errorf("no path: %q", got)
+	}
+}
+
+func TestBinarySaysHowAndWhenItWasBuilt(t *testing.T) {
+	var c simCache
+	app := filepath.Join(t.TempDir(), "Shop.app")
+	if how, at := c.binary(app); how != "" || at != 0 {
+		t.Fatalf("no binary: %q, %d", how, at)
+	}
+	if err := os.Mkdir(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(app, "Shop"), []byte("/Build/Debug-iphonesimulator/App.build/a.o"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	built := time.UnixMilli(1_700_000_000_000)
+	if err := os.Chtimes(filepath.Join(app, "Shop"), built, built); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // read, then kept
+		if how, at := c.binary(app); how != "debug" || at != built.UnixMilli() {
+			t.Fatalf("got %q, %d", how, at)
+		}
 	}
 }

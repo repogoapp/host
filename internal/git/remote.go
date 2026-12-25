@@ -56,6 +56,9 @@ func ParseRemote(url string) string {
 // repository across clones however it is renamed. Empty for a folder, a
 // repository with no commits, and a shallow clone (its oldest isn't the first).
 func RootCommit(ctx context.Context, dir string) string {
+	if Root(dir) == "" {
+		return ""
+	}
 	if shallow, err := run(ctx, dir, "rev-parse", "--is-shallow-repository"); err != nil || strings.TrimSpace(shallow) != "false" {
 		return ""
 	}

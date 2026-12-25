@@ -24,12 +24,14 @@ type App struct {
 	Icon string `json:"icon,omitempty"`
 
 	// proj is the .xcodeproj a swift app came from, target and settings its
-	// target's, configs its configurations and product the bundle it makes, X.app.
+	// target's, configs its configurations, product the bundle it makes, X.app, and
+	// packages the local Swift packages it uses, from the project's folder.
 	proj     string
 	target   string
 	settings map[string]string
 	configs  []string
 	product  string
+	packages []string
 }
 
 // appDepth is how far below the project Apps looks: apps/ios/X.xcodeproj is three down.

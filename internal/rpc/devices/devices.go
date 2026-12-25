@@ -29,7 +29,8 @@ type Deps struct {
 	PushChanged func(from device.ID, kind string)
 }
 
-// HelloParams is what the phone says it is, on every connect.
+// HelloParams is what a phone, or the desktop app on this machine, says it is,
+// on every connect.
 type HelloParams struct {
 	device.Client
 }
@@ -107,9 +108,10 @@ func (Changed) Method() string { return "devices.changed" }
 
 func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "devices.list", d.list)
-	// The phone's first call on each connect: an update changes its version
-	// and features, which pick the prompt its turns get.
-	rpc.Add(r, "devices.hello", d.hello, rpc.Paired)
+	// The app's first call on each connect: an update changes its version and
+	// features, which pick the prompt its turns get. Not Paired: the desktop
+	// app reaches its own machine's host on the local token.
+	rpc.Add(r, "devices.hello", d.hello)
 	rpc.Add(r, "devices.register_push", d.registerPush, rpc.Paired)
 	// Only over the phone's own end-to-end channel: the relay must never see it.
 	rpc.Add(r, "devices.push_key", d.pushKey, rpc.Paired)
@@ -118,14 +120,8 @@ func Register(r *rpc.Router, d Deps) {
 }
 
 func (d Deps) hello(_ context.Context, c rpc.Caller, a HelloParams) (HelloResult, error) {
-	if err := d.Store.SetClient(c.Device, a.Client); err != nil {
-		return HelloResult{}, err
-	}
-	result := HelloResult{Push: d.Store.HeldPush(c.Device), PushSeal: pushseal.FeatureAlertReplies}
-	if peer, err := d.Store.Peer(c.Device); err == nil && len(peer.PushKey) > 0 {
-		result.PushKeyID = pushseal.KeyID(peer.PushKey)
-	}
-	return result, nil
+	g, err := d.Store.Hello(c.Device, a.Client, c.Scope == rpc.ScopeLocal)
+	return HelloResult{Push: g.Push, PushSeal: g.PushSeal, PushKeyID: g.PushKeyID}, err
 }
 
 // pushKey saves the phone's push key and has the drivers push again, so

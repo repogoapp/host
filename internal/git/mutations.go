@@ -225,6 +225,15 @@ func samePath(a, b string) bool {
 	return errA == nil && errB == nil && ra == rb
 }
 
+// Head is the commit and branch dir has checked out, each "" when there's none.
+func Head(ctx context.Context, dir string) (commit, branch string) {
+	if out, err := run(ctx, dir, "rev-parse", "--verify", "--quiet", "HEAD"); err == nil {
+		commit = strings.TrimSpace(out)
+	}
+	branch, _ = CurrentBranch(ctx, dir)
+	return commit, branch
+}
+
 // CurrentBranch is the branch HEAD names, unborn included; errDetached when it names none.
 func CurrentBranch(ctx context.Context, dir string) (string, error) {
 	out, err := run(ctx, dir, "branch", "--show-current")

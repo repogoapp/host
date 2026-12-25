@@ -53,7 +53,44 @@ func TestMain(m *testing.M) {
 	if len(os.Args) >= 4 && os.Args[1] == "simcap" && os.Args[3] == "input" {
 		fakeSimInput(os.Args[2])
 	}
+	// `test-args <file> …`: writes down everything it was started with.
+	if len(os.Args) >= 3 && os.Args[1] == "test-args" {
+		os.WriteFile(os.Args[2], []byte(strings.Join(os.Args[3:], " ")), 0o600)
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
+}
+
+// A simulator's or emulator's child is told where to hand its surface, and none once
+// the app has asked for video.
+func TestStreamChildSharesASimulatorsSurface(t *testing.T) {
+	const to = "app.repogo.surface.1/view"
+	for _, c := range []struct {
+		name  string
+		kind  Kind
+		share string
+		want  string
+	}{
+		{"a simulator", KindSimulator, to, "share=" + to},
+		{"a simulator, as video", KindSimulator, "", ""},
+		{"an emulator", KindEmulator, to, "share=" + to},
+		{"a display", KindDisplay, to, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctl, _ := testController(Screen{ID: "1", Kind: c.kind, Platform: PlatformIOS})
+			path := filepath.Join(t.TempDir(), "args")
+			q := newInputQueue()
+			q.share.Store(c.share)
+			_ = streamChild(t.Context(), ctl, func([]byte) error { return nil }, nil, q, []string{"test-args", path}, nil)
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != c.want {
+				t.Errorf("started with %q, want %q", got, c.want)
+			}
+		})
+	}
 }
 
 // A view that ends with a key and a button held releases both, and the

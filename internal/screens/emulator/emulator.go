@@ -71,22 +71,29 @@ func Run(consolePort int) string {
 	return filepath.Base(file)
 }
 
-// Running is whether an emulator runs the AVD, by its discovery file alone. One
-// that crashed leaves the file, so its process is checked too.
-func Running(avd string) bool {
+// Running is whether an emulator runs the AVD.
+func Running(avd string) bool { return slices.Contains(AVDs(), avd) }
+
+// AVDs is those an emulator runs, by the discovery files alone. One that
+// crashed leaves its file, so each process is checked too.
+func AVDs() []string {
+	var out []string
 	for _, dir := range RunningDirs() {
 		files, _ := filepath.Glob(filepath.Join(dir, "pid_*.ini"))
 		for _, file := range files {
 			pid, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(filepath.Base(file), "pid_"), ".ini"))
-			if err != nil || readIni(file)["avd.id"] != avd {
+			if err != nil {
 				continue
 			}
-			if _, alive := procscan.Started(pid); alive {
-				return true
+			if _, alive := procscan.Started(pid); !alive {
+				continue
+			}
+			if avd := readIni(file)["avd.id"]; avd != "" {
+				out = append(out, avd)
 			}
 		}
 	}
-	return false
+	return out
 }
 
 // discovery is the discovery file of the emulator on consolePort and what

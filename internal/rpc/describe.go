@@ -70,7 +70,6 @@ type ToolDef struct {
 	NotFromChild bool           `json:"not_from_child,omitempty"`
 	NotFromApp   bool           `json:"not_from_app,omitempty"`
 	NotRemote    bool           `json:"not_remote,omitempty"`
-	Asks         string         `json:"asks,omitempty"`
 	InputSchema  map[string]any `json:"input_schema"`
 }
 
@@ -86,7 +85,7 @@ func (r *Router) ToolDefs() []ToolDef {
 		}
 		defs = append(defs, ToolDef{
 			Name: ToolName(s.Name), Method: s.Name, Description: s.Tool,
-			ReadOnly: s.Effect == Reads, MCP: s.MCP, NotFromChild: s.NotFromChild, NotFromApp: s.NotFromApp, NotRemote: s.NotRemote, Asks: s.Asks,
+			ReadOnly: s.Effect == Reads, MCP: s.MCP, NotFromChild: s.NotFromChild, NotFromApp: s.NotFromApp, NotRemote: s.NotRemote,
 			InputSchema: forAgents(wiredoc.Schema(s.Params)),
 		})
 	}

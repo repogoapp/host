@@ -45,6 +45,18 @@ func TestTurnGoesRoundBothWays(t *testing.T) {
 	}
 }
 
+// However the device is held, and whichever panel is lit, a rotate moves it one quarter.
+func TestRotateStartsFromHowTheDeviceIsHeld(t *testing.T) {
+	for _, native := range []int{0, 270, -90} {
+		for held, orientation := range leftward {
+			c := &controller{rotation: iosRotation(turn(onPanel(orientation, native), TurnLeft)), native: native}
+			if got := *c.turnsLocked(); got != (held+1)%4 {
+				t.Errorf("held %d, panel at %d, turned left: %d", held, native, got)
+			}
+		}
+	}
+}
+
 func TestIOSRotationTurnsTheFramebufferUpright(t *testing.T) {
 	for o, want := range map[int]int{1: 0, 2: 180, 3: -90, 4: 90} {
 		if got := iosRotation(o); got != want {
@@ -332,6 +344,72 @@ func TestParseOrientationReadsDevicectl(t *testing.T) {
 	for _, out := range []string{"", "Current Device Orientation: faceUp\n", "ERROR: The specified device was not found."} {
 		if _, ok := parseOrientation(out); ok {
 			t.Fatalf("parseOrientation(%q) read an orientation", out)
+		}
+	}
+}
+
+// Turns is how the device itself is held, whichever way its lit panel is mounted.
+func TestTurnsHeld(t *testing.T) {
+	duo, _ := testController(Screen{ID: "duo", Platform: PlatformIOS, Kind: KindSimulator, Form: FormFoldable})
+	for _, c := range []struct {
+		display string
+		want    int
+	}{
+		{`{"screen":1,"rotation":0,"native":0}`, 0},
+		{`{"screen":1,"rotation":270,"native":0}`, 1},
+		{`{"screen":3,"rotation":90,"native":270}`, 0},
+		{`{"screen":3,"rotation":0,"native":270}`, 1},
+		{`{"screen":3,"rotation":180,"native":270}`, 3},
+	} {
+		duo.fromSimcap([]byte(`{"display":` + c.display + `}`))
+		if got := duo.state.Turns; got == nil || *got != c.want {
+			t.Errorf("%s: turns %v, want %d", c.display, got, c.want)
+		}
+	}
+	fold, _ := testController(Screen{ID: "fold", Platform: PlatformAndroid, Kind: KindEmulator, Form: FormFoldable})
+	fold.fromSimcap([]byte(`{"held":3}`))
+	if got := fold.state.Turns; got == nil || *got != 3 {
+		t.Errorf("held 3: turns %v", got)
+	}
+}
+
+// Held is how the simulator is really held, whichever way its screen shows.
+func TestHeldStaysThroughAFold(t *testing.T) {
+	duo, events := testController(Screen{ID: "duo", Platform: PlatformIOS, Kind: KindSimulator, Form: FormFoldable})
+	duo.publish()
+	if duo.state.Held != nil {
+		t.Fatalf("held %d before Xcode said", *duo.state.Held)
+	}
+	duo.change(func() { duo.heldTurns = ptr(1) })
+	duo.fromSimcap([]byte(`{"display":{"screen":1,"rotation":0,"native":0}}`))
+	view := events.sent[len(events.sent)-1].(ViewChanged)
+	if got := view.State; *got.Turns != 0 || *got.Held != 1 {
+		t.Errorf("closed on its side: turns %d, held %d, want 0 and 1", *got.Turns, *got.Held)
+	}
+}
+
+// A fold leaves the device the way up it was; only a laptop from upright lays it down.
+func TestFoldKeepsHowItsHeld(t *testing.T) {
+	for _, c := range []struct {
+		pose  Pose
+		turns int
+		laid  bool
+		fold  string
+		after bool
+	}{
+		{PoseLaptop, 0, false, "laptop", true},
+		{PoseLaptop, 1, false, capture.FoldHalf, false},
+		{PoseLaptop, 3, false, capture.FoldHalf, false},
+		{PoseLaptop, 1, true, capture.FoldHalf, true},
+		{PoseBook, 0, false, capture.FoldHalf, false},
+		{PoseBook, 2, false, capture.FoldHalf, false},
+		{PoseBook, 1, false, "book", false},
+		{PoseOpen, 1, true, capture.FoldOpenUpright, false},
+		{PoseOpen, 3, false, "open", false},
+		{PoseClosed, 3, false, "closed", false},
+	} {
+		if fold, after := foldTo(c.pose, c.turns, c.laid); fold != c.fold || after != c.after {
+			t.Errorf("%s held %d, laid %v: %s, %v", c.pose, c.turns, c.laid, fold, after)
 		}
 	}
 }

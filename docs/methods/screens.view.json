@@ -14,6 +14,8 @@
       "status_bar": true,
       "slow_animations": true,
       "pose": "closed",
+      "turns": 1,
+      "held": 1,
       "onscreen_keyboard": true
     },
     "recording": true,

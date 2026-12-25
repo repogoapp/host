@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/repogoapp/host/internal/errkind"
@@ -52,6 +53,11 @@ type StreamRequest struct {
 	// sent to a host listing hostinfo.CapabilityStreamAudioOnly: an older one
 	// ignores it and sends the screen.
 	AudioOnly bool `json:"audio_only,omitempty"`
+	// Share is where the desktop app takes a simulator's or emulator's
+	// screen as a surface instead of frames: "<bootstrap service>/<token>".
+	// Only sent to a host on the same Mac, and only the capture reaching that
+	// service proves it is: otherwise, and on an older host, frames come.
+	Share string `json:"share,omitempty"`
 }
 
 // StreamMessage is a text message the host sends on /stream.
@@ -171,6 +177,7 @@ type StreamInput struct {
 	Scroll     *ScrollInput     `json:"scroll,omitempty"`
 	SpaceSwipe *SpaceSwipeInput `json:"space_swipe,omitempty"`
 	Keyframe   *KeyframeInput   `json:"keyframe,omitempty"`
+	Video      *VideoInput      `json:"video,omitempty"`
 	Sound      *SoundInput      `json:"sound,omitempty"`
 	Mic        *MicInput        `json:"mic,omitempty"`
 	MicAudio   *MicAudioInput   `json:"mic_audio,omitempty"`
@@ -270,6 +277,10 @@ type SpaceSwipeInput struct {
 // KeyframeInput asks for a keyframe at once, after the phone's decoder failed.
 type KeyframeInput struct{}
 
+// VideoInput ends StreamRequest.Share: the app couldn't show the surface, so
+// frames from now on.
+type VideoInput struct{}
+
 // MicInput makes the phone's microphone an input on the Mac, or stops it.
 type MicInput struct {
 	On bool `json:"on"`
@@ -355,6 +366,7 @@ func (m *Manager) Stream(ctx context.Context, req StreamRequest, phone Phone, se
 	sayReady := func() error { return reply(StreamMessage{Type: "ready", Ready: &ready}) }
 	queue := newInputQueue()
 	queue.phone = phone.ID
+	queue.share.Store(req.Share)
 	// Each stream's bitrate starts at its kind of screen's start: one
 	// learned on 3G and kept would start fast Wi-Fi at 0.5 Mbps.
 	pace := newPacer()
@@ -408,6 +420,9 @@ func (m *Manager) Stream(ctx context.Context, req StreamRequest, phone Phone, se
 			}
 			if in.Touch != nil || in.Button != nil || in.Text != nil || in.Key != nil {
 				c.phoneUsed()
+			}
+			if in.Video != nil {
+				queue.share.Store("")
 			}
 			for _, it := range c.translate(in) {
 				queue.push(it)
@@ -519,6 +534,8 @@ func (c *controller) translate(in StreamInput) []item {
 		}}}
 	case in.Keyframe != nil:
 		return dev(capture.Input{Action: capture.ActionKeyframe})
+	case in.Video != nil:
+		return dev(capture.Input{Action: capture.ActionVideo})
 	}
 	return nil
 }
@@ -553,6 +570,8 @@ func (c *controller) button(b HardwareButton) []item {
 // cursor's moves fold into the latest.
 type inputQueue struct {
 	phone string
+	// share is StreamRequest.Share, until the app asks for video instead.
+	share atomic.Value
 	mu    sync.Mutex
 	items []item
 	// buttons are the cursor's buttons as the last pointer queued left them.
@@ -905,6 +924,9 @@ func runChild(ctx context.Context, c *controller, send func([]byte) error, pace 
 	args []string, first []byte) error {
 	run, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if to, _ := input.share.Load().(string); to != "" && c.d.Kind != KindDisplay {
+		args = append(slices.Clone(args), "share="+to)
+	}
 	k := c.spare.take(run)
 	if k == nil {
 		var err error
@@ -981,7 +1003,7 @@ func (c *controller) devicePath(ctx context.Context, own func(capture.Input) err
 		return own
 	}
 	return func(in capture.Input) error {
-		if in.Action == capture.ActionKeyframe {
+		if in.Action == capture.ActionKeyframe || in.Action == capture.ActionVideo {
 			return own(in)
 		}
 		_ = c.sim.send(ctx, in)

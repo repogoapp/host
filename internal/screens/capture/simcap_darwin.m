@@ -25,6 +25,8 @@
 #include "simcap_darwin.h"
 #include "uhid_darwin.h"
 #include "simax_darwin.h"
+#include "surface_darwin.h"
+#include "hinge_darwin.h"
 
 // The stream's shape: the old host's tuning for remote control. A short side
 // over 720 px costs encode and decode time for little gain in legibility.
@@ -51,6 +53,9 @@ static int gSharpenLeft;
 static uint64_t gChange;            // counts new pictures, so a stale timer does nothing
 static void sharpen(uint64_t change);
 
+// Whether the screen goes to an app on this Mac as its own surface, with
+// nothing encoded, rather than as video.
+static BOOL gSharing;
 static dispatch_queue_t gQueue;        // every capture and encoder field below
 static int gOut = -1;
 static NSObject *gIO;
@@ -286,6 +291,7 @@ static NSDictionary *lowLatencySpec(void) {
 // With a session of its own, off gQueue. A process's first session takes
 // 170 ms or more, which the first picture would wait for.
 void simcap_warm(void) {
+  if (gSharing) return;
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
     VTCompressionSessionRef session = NULL;
     if (VTCompressionSessionCreate(NULL, 720, 720, kCMVideoCodecType_H264,
@@ -504,6 +510,33 @@ void simcap_screen_start(int out, int maxShortSide, int bitRate) {
                                                             DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
 }
 
+// Hands an emulator's frame to the app, which keeps showing its surface: the
+// last few are held here, so none is drawn over while it's on screen. One the
+// app can't take now is tried again while it's the newest. False when it's gone.
+static BOOL sharePixels(CVPixelBufferRef buffer) {
+  static CVPixelBufferRef sent[4];
+  static int next;
+  switch (surface_send(CVPixelBufferGetIOSurface(buffer), gTurn)) {
+    case SurfaceSent:
+      if (sent[next]) CVPixelBufferRelease(sent[next]);
+      sent[next] = CVPixelBufferRetain(buffer);
+      next = (next + 1) % 4;
+      return YES;
+    case SurfaceBusy: {
+      CVPixelBufferRetain(buffer);
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kMinFrameGapNs), gQueue, ^{
+        if (gSharing && gLastPixels == buffer) sharePixels(buffer);
+        CVPixelBufferRelease(buffer);
+      });
+      return YES;
+    }
+    case SurfaceGone:
+      gSharing = NO;
+      gForceKeyframe = YES;
+      return NO;
+  }
+}
+
 // Sends one frame of pixels, stride bytes a row: BGRA, or RGBA when rgba
 // (an emulator's), swapped to BGRA as they're copied.
 void simcap_encode_pixels(const void *pixels, int width, int height, int stride, int rgba) {
@@ -541,6 +574,10 @@ void simcap_encode_pixels(const void *pixels, int width, int height, int stride,
   dispatch_sync(gQueue, ^{
     if (gLastPixels) CVPixelBufferRelease(gLastPixels);
     gLastPixels = CVPixelBufferRetain(buffer);
+    if (gSharing && sharePixels(buffer)) {
+      CVPixelBufferRelease(buffer);
+      return;
+    }
     sawChange();
     encodePixelBuffer(buffer);
   });
@@ -559,6 +596,16 @@ void simcap_credit(int frames) {
       encodePixelBuffer(held);
     }
   });
+}
+
+void simcap_share(const char *to) { gSharing = surface_open(to); }
+
+void simcap_video(void) {
+  if (!gQueue) return;
+  dispatch_async(gQueue, ^{
+    gSharing = NO;
+  });
+  simcap_keyframe();
 }
 
 void simcap_keyframe(void) {
@@ -633,6 +680,23 @@ static void captureAfter(int64_t ns) {
   });
 }
 
+// Hands the screen to the app; one it can't take now is tried again, and an
+// app that's gone leaves the screen going out as video. False when it has.
+static BOOL share(IOSurfaceRef surface) {
+  switch (surface_send(surface, gTurn)) {
+    case SurfaceSent:
+      return YES;
+    case SurfaceBusy:
+      gHaveSeed = NO;
+      captureAfter(kMinFrameGapNs);
+      return YES;
+    case SurfaceGone:
+      gSharing = NO;
+      gForceKeyframe = YES;
+      return NO;
+  }
+}
+
 // Sends the screen when it changed, at most 60 times a second; a change
 // inside the gap is sent when the gap ends, so the last frame of an
 // animation is never lost.
@@ -649,6 +713,7 @@ static void capture(void) {
   gLastSeed = seed;
   gHaveSeed = YES;
   gNextFrameNs = MAX(gNextFrameNs, now) + kMinFrameGapNs;
+  if (gSharing && share(surface)) return;
   sawChange();
   encodeSurface(surface);
 }
@@ -963,18 +1028,21 @@ void simcap_ca_debug(const char *name, int enabled) {
 }
 
 // A foldable's pose: its hinge angle, then how it is held, as Device Hub sets
-// them. Tent needs the table sensor and isn't offered. 0 on success.
+// them. Closing or opening it leaves it held as it was. Tent needs the table
+// sensor and isn't offered. 0 on success.
 int simcap_fold(const char *pose) {
   if (!gVendor || gIntegratedPanels != 2) return -1;
   double angle;
-  const char *held;
-  if (strcmp(pose, "closed") == 0) angle = 0, held = "portrait";
-  else if (strcmp(pose, "open") == 0) angle = 180, held = "portrait";
+  const char *held = NULL;
+  if (strcmp(pose, "closed") == 0) angle = 0;
+  else if (strcmp(pose, "open") == 0) angle = 180;
+  else if (strcmp(pose, "open_upright") == 0) angle = 180, held = "portrait";
+  else if (strcmp(pose, "half") == 0) angle = 90;
   else if (strcmp(pose, "book") == 0) angle = 90, held = "portrait";
   else if (strcmp(pose, "laptop") == 0) angle = 90, held = "landscape-left";
   else return -2;
   if (!sendControl(SSCoreDeviceHingeData(angle))) return -3;
-  return sendControl(SSCoreDeviceOrientationData(held)) ? 0 : -4;
+  return !held || sendControl(SSCoreDeviceOrientationData(held)) ? 0 : -4;
 }
 
 void simcap_tell(const char *json, int len) {
@@ -1018,10 +1086,22 @@ static void readPanels(NSObject *device) {
   gIntegratedPanels = integrated;
 }
 
+// A foldable's cover is the smaller of its two panels.
+static BOOL isCover(uint32_t screen) {
+  if (gIntegratedPanels != 2) return NO;
+  NSSize size = gPanelSizes[@(screen)].sizeValue;
+  for (NSNumber *other in gPanelSizes) {
+    NSSize theirs = gPanelSizes[other].sizeValue;
+    if (other.unsignedIntValue != screen && size.width * size.height < theirs.width * theirs.height) return YES;
+  }
+  return NO;
+}
+
 static void tellDisplay(uint32_t screen, int32_t rotation) {
   // A comparison alone is an int, which JSON says as 1: the host reads a bool.
   BOOL foldable = gIntegratedPanels == 2;
-  tellHost(@{@"display": @{@"screen": @(screen), @"rotation": @(rotation), @"foldable": @(foldable)}});
+  tellHost(@{@"display": @{@"screen": @(screen), @"rotation": @(rotation), @"native": gNativeRotations[@(screen)] ?: @0,
+                           @"foldable": @(foldable), @"cover": @(isCover(screen))}});
 }
 
 // Follows the active panel and its turn, telling the host when either changes.
@@ -1161,6 +1241,7 @@ int simcap_input_start(const char *developer_dir, const char *udid, int universa
   setUpHID(gDevice);
   BOOL answered = !universal || setUpUniversalHID(udid);
   if (universal && SSCoreDeviceDisplayAvailable()) watchDisplays();
+  if (gIntegratedPanels == 2) simcap_follow_hinge(gDevice, udid, ^(double angle) { tellHost(@{@"hinge": @(angle)}); });
   openButtonLink();
   if (answered) return 0;
   return fail(err, err_len, SIMCAP_INPUT_STUCK, @"the simulator stopped taking touches and keys: restart it");

@@ -51,7 +51,7 @@ func TestParseApplePhoneIgnoresExtensionProcesses(t *testing.T) {
 	}
 	got := parseApplePhone(apps, processes, []string{"app.shop"})
 	folder := "file:///private/A1/My%20Shop.app"
-	if want := []PhoneApp{{ID: "app.shop", Version: "1.1 (7)", Install: folder, Launch: folder + "#2", Opens: -1}}; !slices.Equal(got, want) {
+	if want := []PhoneApp{{ID: "app.shop", Version: "1.1 (7)", Install: folder, Launch: folder + "#2", Opens: -1, Running: true}}; !slices.Equal(got, want) {
 		t.Fatalf("got  %+v\nwant %+v", got, want)
 	}
 }

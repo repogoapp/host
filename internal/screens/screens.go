@@ -24,13 +24,16 @@ import (
 
 // Screen is one live screen: a simulator, an emulator or this machine's display.
 type Screen struct {
-	Kind     Kind        `json:"kind"`
-	Platform Platform    `json:"platform"`
-	ID       string      `json:"id"` // simulator UDID, AVD name, or "display"
-	Name     string      `json:"name"`
-	OS       OS          `json:"os"`
-	State    ScreenState `json:"state"`
-	Form     Form        `json:"form"`
+	Kind     Kind     `json:"kind"`
+	Platform Platform `json:"platform"`
+	ID       string   `json:"id"` // simulator UDID, AVD name, or "display"
+	Name     string   `json:"name"`
+	// Model is the device it was made as, whatever it's named since: a
+	// simulator's "iPhone-18-Pro", an AVD's "pixel_10_pro".
+	Model string      `json:"model,omitempty"`
+	OS    OS          `json:"os"`
+	State ScreenState `json:"state"`
+	Form  Form        `json:"form"`
 	// User is the display's account the host signs in as, for the phone to name.
 	User string `json:"user,omitempty"`
 

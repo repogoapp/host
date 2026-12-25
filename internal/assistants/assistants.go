@@ -95,8 +95,7 @@ var (
 
 const (
 	// timeout bounds one change, its wait for an earlier one included;
-	// startTimeout a start, which may first launch the app (Skydive through
-	// ChatGPT takes several seconds).
+	// startTimeout a start, which may first launch the app.
 	timeout      = 10 * time.Second
 	startTimeout = 30 * time.Second
 	// watchEvery is how often Run looks for changes made outside RepoGo,

@@ -3,6 +3,7 @@
 package capture
 
 /*
+#include <stdlib.h>
 #include "simcap_darwin.h"
 */
 import "C"
@@ -22,9 +23,15 @@ import (
 
 // RunAndroid is `repogo androidcap`: an Android emulator's display, read
 // from its gRPC control port as frames are drawn, encoded on this Mac like
-// a simulator's, as frames on out. Touches, keys and buttons from in go
+// a simulator's, as frames on out, or with share handed to the app on this
+// Mac it names, as Run does. Touches, keys and buttons from in go
 // into the emulator in order, through the same port.
-func RunAndroid(ctx context.Context, consolePort int, out *os.File, in io.Reader) error {
+func RunAndroid(ctx context.Context, consolePort int, share string, out *os.File, in io.Reader) error {
+	if share != "" {
+		to := C.CString(share)
+		C.simcap_share(to)
+		C.free(unsafe.Pointer(to))
+	}
 	C.simcap_warm()
 	endpoint, err := emulator.Find(consolePort)
 	if err != nil {
@@ -54,6 +61,10 @@ func RunAndroid(ctx context.Context, consolePort int, out *os.File, in io.Reader
 				C.simcap_keyframe()
 				continue
 			}
+			if input.Action == ActionVideo {
+				C.simcap_video()
+				continue
+			}
 			if input.Credit > 0 || input.Bitrate > 0 {
 				pace(input)
 				continue
@@ -71,6 +82,9 @@ func RunAndroid(ctx context.Context, consolePort int, out *os.File, in io.Reader
 	}()
 	err = client.Screen(ctx, func(frame emulator.Frame) error {
 		if s := shape.Load(); s == nil || s.width != frame.Width || s.height != frame.Height || s.turns != frame.Turns {
+			if s == nil || s.turns != frame.Turns {
+				tellHost(map[string]any{"held": frame.Turns})
+			}
 			shape.Store(&frameShape{width: frame.Width, height: frame.Height, turns: frame.Turns})
 		}
 		C.simcap_encode_pixels(unsafe.Pointer(&frame.Pixels[0]), C.int(frame.Width), C.int(frame.Height),

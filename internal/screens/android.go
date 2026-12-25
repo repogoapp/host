@@ -55,7 +55,7 @@ func avdScreen(avd string) Screen {
 	case strings.Contains(strings.ToLower(name), "tablet"):
 		form = FormTablet
 	}
-	return Screen{Kind: KindEmulator, Platform: PlatformAndroid, ID: avd, Name: name, OS: avdOS(avd), State: StateShutdown, Form: form}
+	return Screen{Kind: KindEmulator, Platform: PlatformAndroid, ID: avd, Name: name, Model: avdConfig(avd, "hw.device.name"), OS: avdOS(avd), State: StateShutdown, Form: form}
 }
 
 // Emulator is the AVD called avd as a screen, read from its files and its
@@ -230,7 +230,13 @@ func waitForAndroid(ctx context.Context, avd string) error {
 // here, and plays input through the same port. Elsewhere, or for an emulator
 // without that port, it falls back to screenrecord over adb.
 func streamAndroid(ctx context.Context, c *controller, framed *framer, input *inputQueue) error {
-	if port, ok := consolePort(c.d.serial); ok && runtime.GOOS == "darwin" {
+	port, ok := consolePort(c.d.serial)
+	if ok && c.foldable {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go c.followPosture(ctx, port)
+	}
+	if ok && runtime.GOOS == "darwin" {
 		if _, err := emulator.Find(port); err == nil {
 			return streamChild(ctx, c, framed.child, framed.pace, input, []string{"androidcap", strconv.Itoa(port)}, nil)
 		}
@@ -565,24 +571,29 @@ func (c *controller) readAndroid(ctx context.Context) State {
 	}
 	if c.foldable {
 		if out, err := c.shell(ctx, "cmd device_state state"); err == nil {
-			pose := PoseOpen
-			if strings.Contains(string(out), "CLOSED") {
-				pose = PoseClosed
-			}
-			s.Pose = &pose
+			c.mu.Lock()
+			turns := *c.turnsLocked()
+			c.mu.Unlock()
+			s.Pose = ptr(androidPose(string(out), turns))
 		}
 	}
 	return s
 }
 
 // hasHinge reads the AVD's config: a hinge sensor makes it a foldable.
-func hasHinge(avd string) bool {
+func hasHinge(avd string) bool { return avdConfig(avd, "hw.sensor.hinge") == "yes" }
+
+// avdConfig is one value from the AVD's config.ini, empty when it can't be read.
+func avdConfig(avd, key string) string {
 	ini, err := readFile(avdHome(), avd+".ini")
 	if err != nil {
-		return false
+		return ""
 	}
 	config, err := readFile(iniValue(ini, "path"), "config.ini")
-	return err == nil && iniValue(config, "hw.sensor.hinge") == "yes"
+	if err != nil {
+		return ""
+	}
+	return iniValue(config, key)
 }
 
 // screencapAndroid is the emulator's screen as a PNG. A foldable's
@@ -670,19 +681,58 @@ func (c *controller) setAndroid(ctx context.Context, s Settings) error {
 		c.update(func(st *State) { st.SlowAnimations = ptr(*v) })
 	}
 	if v := s.Pose; v != nil {
-		// An emulator folds closed or opens; book and laptop are open.
+		c.mu.Lock()
+		turns := *c.turnsLocked()
+		to, laid := foldTo(*v, turns, c.laid)
+		c.mu.Unlock()
 		folded := *v == PoseClosed
-		if _, err := run(ctx, c.adb, "-s", c.d.serial, "emu", map[bool]string{true: "fold", false: "unfold"}[folded]); err != nil {
+		inUse := folded && c.unlocked(ctx)
+		if _, err := run(ctx, c.adb, append([]string{"-s", c.d.serial, "emu"}, androidFold(*v)...)...); err != nil {
 			return err
 		}
-		pose := PoseOpen
-		if folded {
-			pose = PoseClosed
+		if t, ok := foldTurn(to, turns); ok {
+			if err := c.rotateAndroid(ctx, t); err != nil {
+				return err
+			}
 		}
-		c.update(func(st *State) { st.Pose = &pose })
+		c.mu.Lock()
+		c.laid = laid
+		c.mu.Unlock()
+		c.update(func(st *State) { st.Pose = ptr(*v) })
 		c.restartRecorder()
+		if inUse {
+			// Best effort: the fold itself worked.
+			_, _ = c.shell(ctx, keepOpenOnFold)
+		}
 	}
 	return nil
+}
+
+// androidFold is the emulator console's command for a pose.
+func androidFold(p Pose) []string {
+	switch p {
+	case PoseClosed:
+		return []string{"fold"}
+	case PoseOpen:
+		return []string{"unfold"}
+	}
+	return []string{"posture", "2"} // half open
+}
+
+// keepOpenOnFold takes away the lock screen a fold brings up, so the app in
+// front stays there. Android's own setting for it ("Continue using apps on
+// fold") is missing from the emulator's images, and a fold locks one even with
+// its screen lock set to None. One set to swipe or a PIN is left to lock.
+const keepOpenOnFold = `[ "$(locksettings get-disabled)" = true ] || exit 0
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  if dumpsys window policy | grep -q " showing=true"; then cmd window dismiss-keyguard; exit 0; fi
+  sleep 0.05
+done`
+
+// unlocked reports whether the emulator is past its lock screen.
+func (c *controller) unlocked(ctx context.Context) bool {
+	out, err := c.shell(ctx, "dumpsys window policy")
+	return err == nil && strings.Contains(string(out), " showing=false")
 }
 
 func (c *controller) rotateAndroid(ctx context.Context, t Turn) error {
@@ -693,9 +743,7 @@ func (c *controller) rotateAndroid(ctx context.Context, t Turn) error {
 			return err
 		}
 	}
-	c.mu.Lock()
-	c.orientation = turn(c.orientation, t)
-	c.mu.Unlock()
+	c.change(func() { c.orientation = turn(c.orientation, t) })
 	c.restartRecorder()
 	return nil
 }

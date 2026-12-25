@@ -17,6 +17,18 @@ Signal: not replayed; a missed one is recovered by refetching.
 Signal: not replayed; a missed one is recovered by refetching.
 
 
+## `apps.changed`
+
+Signal: not replayed; a missed one is recovered by refetching.
+
+- `epoch` string
+- `revision` int
+- `apps` [object{App}] (omitted when empty) (nullable)
+- `installs` [object{Install}] (omitted when empty) (nullable)
+- `builds` [object{Build}] (omitted when empty) (nullable)
+- `phones` [object{Phone}] (omitted when empty) (nullable)
+- `removed` object{Removed} (omitted when empty) (nullable)
+
 ## `assistants.changed`
 
 Signal: not replayed; a missed one is recovered by refetching.
@@ -70,6 +82,7 @@ Signal: not replayed; a missed one is recovered by refetching.
 - `error` string (omitted when empty)
 - `summary` string (omitted when empty)
 - `answerable` bool
+- `viewed` bool (omitted when empty)
 
 ## `chats.changed`
 

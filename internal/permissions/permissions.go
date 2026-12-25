@@ -26,7 +26,7 @@ const (
 )
 
 // AppControl is the steps for letting the host control apps on this Mac,
-// for what needs it, such as "Skydive and ChatGPT" or "windows". The place
+// for what needs it, such as "Skydive" or "windows". The place
 // comes first: a phone's notice shows only the first few lines.
 func AppControl(what string) string {
 	return appControl(macOSVersion(), bundle(), what) + restartNote()

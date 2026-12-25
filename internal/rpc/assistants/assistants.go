@@ -38,22 +38,21 @@ type StopParams struct {
 	Left bool `json:"left,omitempty"`
 }
 
+// Register adds the methods for the apps, cards and plugins. None is MCP: an
+// agent has no way to ask an assistant for anything, only to turn its mic on.
 func Register(r *rpc.Router, d Deps) {
-	rpc.Add(r, "assistants.list", d.list, rpc.MCP, rpc.Tool("The voice assistants on this Mac, such as Skydive, "+
+	rpc.Add(r, "assistants.list", d.list, rpc.Tool("The voice assistants on this Mac, such as Skydive, "+
 		"and what each is doing: not_installed, not_running, unavailable (with the problem), closed, open, "+
 		"muted or listening."), rpc.Read, rpc.LiveOn("assistants.changed"))
-	rpc.Add(r, "assistants.get", d.get, rpc.MCP, rpc.Tool("What one voice assistant is doing, by its id "+
+	rpc.Add(r, "assistants.get", d.get, rpc.Tool("What one voice assistant is doing, by its id "+
 		"from assistants.list."), rpc.Read, rpc.LiveOn("assistants.changed"))
 	// The changes finish if the caller leaves: a stop cut short leaves Skydive's
-	// composer up. An agent asks before a session can hear the mic; stopping
-	// only takes it off, so it doesn't.
-	rpc.Add(r, "assistants.start", d.start, rpc.Detached, rpc.MCP, rpc.Asks("Start {{id}} listening on the Mac?"),
-		rpc.Tool("Start a voice assistant listening, by its id; waits until it is. A Skydive that isn't "+
-			"running is opened from ChatGPT first, which comes to the front. Asks the user first."), rpc.Write)
+	// composer up.
+	rpc.Add(r, "assistants.start", d.start, rpc.Detached, rpc.Tool("Start a voice assistant "+
+		"listening, by its id; waits until it is. A Skydive that isn't running is opened first."), rpc.Write)
 	// Mute and Pause Voice, from a phone: off, the session goes on without hearing.
-	// No Tool: an agent turns hearing on only through start, which asks.
 	rpc.Add(r, "assistants.listen", d.listen, rpc.Detached)
-	rpc.Add(r, "assistants.stop", d.stop, rpc.Detached, rpc.MCP, rpc.Tool("End a voice assistant's session "+
+	rpc.Add(r, "assistants.stop", d.stop, rpc.Detached, rpc.Tool("End a voice assistant's session "+
 		"and hide it, by its id; it keeps running for the next start."), rpc.Write)
 }
 

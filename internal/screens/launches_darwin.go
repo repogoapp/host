@@ -15,6 +15,15 @@ import (
 	"unsafe"
 )
 
+// runningApp is the folder of the app a process runs, "" when it's gone.
+func runningApp(pid int) string {
+	path := make([]C.char, C.PROC_PIDPATHINFO_MAXSIZE)
+	if pid <= 0 || C.proc_pidpath(C.int(pid), unsafe.Pointer(&path[0]), C.uint32_t(len(path))) <= 0 {
+		return ""
+	}
+	return filepath.Dir(C.GoString(&path[0]))
+}
+
 // launches is each running simulator app's folder and when it started, in
 // ms. A simulator's apps are this Mac's own processes.
 func launches() map[string]int64 {

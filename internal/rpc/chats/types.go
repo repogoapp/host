@@ -254,3 +254,8 @@ type UnsubscribeParams struct {
 	// ChatID is the chat to stop; empty stops every one the device watches.
 	ChatID store.ChatID `json:"chat_id,omitempty" doc:"The chat to stop; all of them when left out"`
 }
+
+type ViewingParams struct {
+	// ChatID holds for 45 seconds, so a device says it again while it's true.
+	ChatID store.ChatID `json:"chat_id,omitempty" doc:"The chat the user is looking at; none when left out"`
+}

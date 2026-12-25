@@ -31,10 +31,11 @@ func ListIOS(ctx context.Context) ([]Screen, error) {
 func parseSimctl(out []byte) ([]Screen, error) {
 	var list struct {
 		Devices map[string][]struct {
-			UDID     string `json:"udid"`
-			Name     string `json:"name"`
-			State    string `json:"state"`
-			DataPath string `json:"dataPath"`
+			UDID       string `json:"udid"`
+			Name       string `json:"name"`
+			State      string `json:"state"`
+			DataPath   string `json:"dataPath"`
+			DeviceType string `json:"deviceTypeIdentifier"`
 		} `json:"devices"`
 	}
 	if err := json.Unmarshal(out, &list); err != nil {
@@ -53,6 +54,7 @@ func parseSimctl(out []byte) ([]Screen, error) {
 				Platform: PlatformIOS,
 				ID:       s.UDID,
 				Name:     s.Name,
+				Model:    s.DeviceType[strings.LastIndex(s.DeviceType, ".")+1:],
 				OS:       os,
 				State:    simState(s.State),
 				Form:     iosForm(s.Name),
@@ -289,11 +291,16 @@ func (c *controller) setIOS(ctx context.Context, s Settings) error {
 	if v := s.Pose; v != nil {
 		c.mu.Lock()
 		same := c.state.Pose != nil && *c.state.Pose == *v
+		turns := *c.turnsLocked()
+		if c.heldTurns != nil {
+			turns = *c.heldTurns
+		}
+		fold, laid := foldTo(*v, turns, c.laid)
 		c.mu.Unlock()
 		if !same {
 			c.moving()
 		}
-		if err := c.command(ctx, capture.Input{Action: capture.ActionFold, Value: string(*v)}); err != nil {
+		if err := c.command(ctx, capture.Input{Action: capture.ActionFold, Value: fold}); err != nil {
 			return err
 		}
 		// Again once the simulator took it: starting a view for the command
@@ -301,9 +308,28 @@ func (c *controller) setIOS(ctx context.Context, s Settings) error {
 		if !same {
 			c.moving()
 		}
+		c.mu.Lock()
+		c.laid = laid
+		c.mu.Unlock()
 		c.update(func(st *State) { st.Pose = ptr(*v) })
+		c.readHeld(ctx)
 	}
 	return nil
+}
+
+// readHeld asks how the simulator is held, and sends the view if that changed.
+func (c *controller) readHeld(ctx context.Context) {
+	now, ok := deviceOrientation(ctx, c.d.ID)
+	if !ok {
+		return
+	}
+	held := slices.Index(leftward, now)
+	c.mu.Lock()
+	same := c.heldTurns != nil && *c.heldTurns == held
+	c.mu.Unlock()
+	if !same {
+		c.change(func() { c.heldTurns = &held })
+	}
 }
 
 func (c *controller) rotateIOS(ctx context.Context, t Turn) error {
@@ -314,14 +340,16 @@ func (c *controller) rotateIOS(ctx context.Context, t Turn) error {
 	// Xcode's own command where it turns the device: it reads the real
 	// orientation first, so a turn made outside the app is counted. A
 	// foldable takes it and stays put, and an older Xcode hasn't got it.
+	now, known := deviceOrientation(ctx, c.d.ID)
 	if !foldable {
-		if now, ok := deviceOrientation(ctx, c.d.ID); ok {
+		if known {
 			next := turn(now, t)
 			was := c.aimAt(next)
 			_, err := run(ctx, "xcrun", "devicectl", "device", "orientation", "set", "--device", c.d.ID,
 				orientationNames[next])
 			if err == nil {
 				c.turnedTo(next)
+				c.readHeld(ctx)
 				return nil
 			}
 			c.missed(was)
@@ -333,14 +361,20 @@ func (c *controller) rotateIOS(ctx context.Context, t Turn) error {
 		return errors.New("Open Simulator on the Mac to rotate.")
 	}
 	c.mu.Lock()
-	next := turn(c.orientation, t)
+	if known {
+		now = onPanel(now, c.native)
+	} else {
+		now = c.orientation
+	}
 	c.mu.Unlock()
+	next := turn(now, t)
 	was := c.aimAt(next)
 	if err := c.command(ctx, capture.Input{Action: capture.ActionRotate, Value: strconv.Itoa(next)}); err != nil {
 		c.missed(was)
 		return err
 	}
 	c.turnedTo(next)
+	c.readHeld(ctx)
 	return nil
 }
 
@@ -348,11 +382,12 @@ func (c *controller) rotateIOS(ctx context.Context, t Turn) error {
 // first frame, and returns the rotation it was at; a display simcap reports
 // says so too, later, and sets it right if not.
 func (c *controller) aimAt(orientation int) (was int) {
-	c.mu.Lock()
-	was, c.rotation = c.rotation, iosRotation(orientation)
-	views := slices.Clone(c.views)
-	turn := c.turnInput()
-	c.mu.Unlock()
+	var views []*liveView
+	var turn capture.Input
+	c.change(func() {
+		was, c.rotation = c.rotation, iosRotation(orientation)
+		views, turn = slices.Clone(c.views), c.turnInput()
+	})
 	if c.sim != nil {
 		c.sim.turn(turn)
 	}
@@ -364,9 +399,7 @@ func (c *controller) aimAt(orientation int) (was int) {
 
 // missed turns the video back: the rotate failed.
 func (c *controller) missed(was int) {
-	c.mu.Lock()
-	c.rotation = was
-	c.mu.Unlock()
+	c.change(func() { c.rotation = was })
 	c.showTurn()
 }
 
@@ -534,15 +567,24 @@ func orientationAt(degrees int) int {
 	return 1
 }
 
+// leftward is the UIDeviceOrientations in the order turning left goes:
+// portrait, landscape left, upside down, landscape right.
+var leftward = []int{1, 3, 2, 4}
+
+// onPanel is the orientation of a panel mounted native degrees clockwise in a
+// device held at orientation: what simcap turns by. A Duo's inner one is on
+// its side, so it's a quarter off the device.
+func onPanel(orientation, native int) int {
+	return leftward[((slices.Index(leftward, orientation)+native/90)%4+4)%4]
+}
+
 // turn is the orientation after rotating the device left or right a quarter.
 func turn(orientation int, dir Turn) int {
-	// Turning left goes portrait, landscape left, upside down, landscape right.
-	order := []int{1, 3, 2, 4}
-	i := max(slices.Index(order, orientation), 0)
+	i := max(slices.Index(leftward, orientation), 0)
 	if dir == TurnRight {
-		return order[(i+3)%4]
+		return leftward[(i+3)%4]
 	}
-	return order[(i+1)%4]
+	return leftward[(i+1)%4]
 }
 
 func iosMajor(version string) int {

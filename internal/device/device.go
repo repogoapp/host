@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"time"
 
@@ -118,6 +119,11 @@ const (
 	maxClientField    = 64
 	maxClientFeatures = 32
 )
+
+func (c Client) same(o Client) bool {
+	return c.Platform == o.Platform && c.Kind == o.Kind && c.Version == o.Version &&
+		c.Build == o.Build && maps.Equal(c.Features, o.Features)
+}
 
 func (c Client) Validate() error {
 	for _, field := range []string{c.Platform, c.Kind, c.Version, c.Build} {

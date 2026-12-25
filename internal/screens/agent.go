@@ -375,19 +375,40 @@ func (m *Manager) Launch(ctx context.Context, id, app string, grant []string) er
 	if err := c.grant(ctx, app, grant); err != nil {
 		return err
 	}
-	if c.d.Platform != PlatformIOS {
-		// Without --pct-syskeys 0, monkey refuses a device with no hardware keys.
-		_, err = c.shell(ctx, "monkey -p "+app+" -c android.intent.category.LAUNCHER --pct-syskeys 0 1")
-		c.screenChanged()
-		return err
+	pid, err := c.launch(ctx, app)
+	if err == nil {
+		c.waitForApp(ctx, pid)
 	}
-	out, err := c.simctl(ctx, "launch", c.d.ID, app)
-	c.screenChanged()
+	return err
+}
+
+// Open is Launch for a person's own tap: it waits neither for someone's hold
+// on the screen nor for the app to show.
+func (m *Manager) Open(ctx context.Context, id, app string) error {
+	if !appName.MatchString(app) {
+		return errInvalid.Errorf("not an app id: %q", app)
+	}
+	c, unlock, err := m.lockAgent(ctx, id)
 	if err != nil {
 		return err
 	}
-	c.waitForApp(ctx, launchedPID(out))
-	return nil
+	defer unlock()
+	_, err = c.launch(ctx, app)
+	return err
+}
+
+// launch opens an app or brings it to the front, and is its process on a
+// simulator; c.agent.lock held.
+func (c *controller) launch(ctx context.Context, app string) (pid int, err error) {
+	if c.d.Platform != PlatformIOS {
+		// Without --pct-syskeys 0, monkey refuses a device with no hardware keys.
+		_, err := c.shell(ctx, "monkey -p "+app+" -c android.intent.category.LAUNCHER --pct-syskeys 0 1")
+		c.screenChanged()
+		return 0, err
+	}
+	out, err := c.simctl(ctx, "launch", c.d.ID, app)
+	c.screenChanged()
+	return launchedPID(out), err
 }
 
 // launchedPID reads simctl launch's "app.repogo: 4512"; 0 when it says none.

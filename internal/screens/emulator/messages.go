@@ -72,6 +72,32 @@ func parseImage(m []byte) (Frame, error) {
 	return f, err
 }
 
+// Posture is how a foldable is folded, as Posture.PostureValue numbers it.
+type Posture int
+
+const (
+	PostureClosed     Posture = 1
+	PostureHalfOpened Posture = 2
+	PostureOpened     Posture = 3
+	PostureTent       Posture = 5
+)
+
+// ParsePosture is the posture a Notification carries, 0 for one about
+// something else.
+func ParsePosture(m []byte) Posture {
+	var p Posture
+	_ = fields(m, func(num int, _ uint64, data []byte) {
+		if num == 4 {
+			_ = fields(data, func(num int, value uint64, _ []byte) {
+				if num == 3 {
+					p = Posture(value)
+				}
+			})
+		}
+	})
+	return p
+}
+
 // Touch is one finger: id 0 for the first, pressure 0 lifts it.
 type Touch struct {
 	X, Y, ID, Pressure int

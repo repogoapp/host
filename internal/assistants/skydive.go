@@ -18,16 +18,13 @@ import (
 
 // skydive drives OpenAI's Skydive, which has no public control: a reopen
 // event (a Dock click) starts a voice session, and its Session menu, through
-// Accessibility, gives the state and the stop. ChatGPT launches it with its
-// sign-in, so a quit Skydive starts only from ChatGPT: its Open Skydive
-// button, pressed through Accessibility.
+// Accessibility, gives the state and the stop. It opens and keeps its sign-in
+// without ChatGPT running.
 type skydive struct{}
 
 const (
 	skydiveBundleID = "com.openai.sky.dive"
 	skydiveMenu     = "Session"
-	chatGPTBundleID = "com.openai.codex"
-	chatGPTOpen     = "Open Skydive"
 )
 
 // voiceGrace is how long an open pill may take to start its own voice.
@@ -49,15 +46,10 @@ const (
 	itemStop         = "Stop Skydive"
 )
 
-// skydiveApps is what driving Skydive takes control of: Skydive, and
-// ChatGPT, which opens it.
-var skydiveApps = []string{skydiveBundleID, chatGPTBundleID}
+// skydiveApps is what driving Skydive takes control of.
+var skydiveApps = []string{skydiveBundleID}
 
-var (
-	errNoChatGPT     = errkind.New(errkind.Unavailable, "ChatGPT isn't installed on the Mac; Skydive opens from it")
-	errNoOpenSkydive = errkind.New(errkind.Unavailable, "ChatGPT shows no Open Skydive button; open Skydive from ChatGPT on the Mac")
-	errSkydiveMenu   = errkind.New(errkind.Unavailable, "Skydive's Session menu has changed; RepoGo can't read it")
-)
+var errSkydiveMenu = errkind.New(errkind.Unavailable, "Skydive's Session menu has changed; RepoGo can't read it")
 
 func (skydive) company() string { return "openai" }
 func (skydive) id() string      { return "skydive" }
@@ -69,8 +61,8 @@ func (skydive) status(context.Context) (State, error) {
 	} else if err != nil {
 		return "", err
 	}
-	// Before the running check, so a phone hears it before a start brings
-	// ChatGPT to the front only to fail.
+	// Before the running check, so a phone hears it before a start opens
+	// Skydive only to fail.
 	if !permissions.Held(skydiveApps) {
 		return "", errNotTrusted()
 	}
@@ -91,12 +83,12 @@ func (skydive) status(context.Context) (State, error) {
 }
 
 // needsAccess is whether Skydive is installed and the host may not control
-// it and ChatGPT.
+// it.
 func (d skydive) needsAccess() bool {
 	return d.controls() != nil && !permissions.Held(skydiveApps)
 }
 
-// controls is Skydive and ChatGPT once Skydive is installed, else none.
+// controls is Skydive once it's installed, else none.
 func (skydive) controls() []string {
 	if _, err := os.Stat(skydiveApp()); err != nil {
 		return nil
@@ -104,15 +96,15 @@ func (skydive) controls() []string {
 	return skydiveApps
 }
 
-// start starts a voice session, launching Skydive through ChatGPT first
-// when it isn't running.
+// start starts a voice session, launching Skydive first when it isn't
+// running.
 func (d skydive) start(ctx context.Context) error {
 	pid, err := skydivePID()
 	if err != nil {
 		return err
 	}
 	if pid == 0 {
-		if err := openFromChatGPT(ctx); err != nil {
+		if err := openSkydive(ctx); err != nil {
 			return err
 		}
 		// Up once its menu reads: a reopen before then is lost.
@@ -130,11 +122,18 @@ func (d skydive) start(ctx context.Context) error {
 	if st, err := d.status(ctx); err != nil {
 		return err
 	} else if st != Open {
-		if _, err := syscmd.Output(ctx, 5*time.Second, "open", "-g", "-b", skydiveBundleID); err != nil {
+		if err := openSkydive(ctx); err != nil {
 			return err
 		}
 	}
 	return voiceOn(ctx, d.status, func() error { return d.listen(ctx, true) })
+}
+
+// openSkydive launches Skydive, or reopens it when it's running, without
+// taking the front.
+func openSkydive(ctx context.Context) error {
+	_, err := syscmd.Output(ctx, 5*time.Second, "open", "-g", "-b", skydiveBundleID)
+	return err
 }
 
 // voiceOn waits for the session, pressing Start Voice when only the pill
@@ -163,32 +162,6 @@ func voiceOn(ctx context.Context, status func(context.Context) (State, error), p
 		}
 		return false, nil
 	})
-}
-
-// openFromChatGPT launches Skydive the one way there is: ChatGPT's Open
-// Skydive button. ChatGPT comes to the front first, opened if need be, as
-// only a window on screen shows its buttons.
-func openFromChatGPT(ctx context.Context) error {
-	if _, err := syscmd.Output(ctx, 10*time.Second, "open", "-b", chatGPTBundleID); err != nil {
-		return errNoChatGPT
-	}
-	// A launching ChatGPT takes a few seconds to show its window.
-	find, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-	err := poll(find, func() (bool, error) {
-		pid, err := appPID("ChatGPT")
-		if err != nil || pid == 0 {
-			return false, err
-		}
-		if err := pressAppButton(pid, chatGPTOpen); !errors.Is(err, errNoButton) {
-			return err == nil, err
-		}
-		return false, nil
-	})
-	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-		return errNoOpenSkydive
-	}
-	return err
 }
 
 // Skydive's launcher shows its text on its voice buttons: the pill's, a

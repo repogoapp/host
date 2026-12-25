@@ -43,6 +43,11 @@ var clientDirs = []string{"../../../swift/repogo/repogo", "../../../swift/Packag
 // bare method ("output") together, so a renamed event fails here, not in silence.
 var swiftString = regexp.MustCompile(`"([a-z_]+(?:\.[a-z_]+)?)"`)
 
+// unheard is the events no phone gets, and why.
+var unheard = map[string]string{
+	"apps.changed": "goes only to a device that called apps.list, which the desktop app does",
+}
+
 func TestClientHandlesEveryEvent(t *testing.T) {
 	testhost.SkipWithoutClient(t, "../../../swift")
 	host := map[string]bool{}
@@ -72,7 +77,7 @@ func TestClientHandlesEveryEvent(t *testing.T) {
 	})
 
 	for method := range host {
-		if !handled[method] {
+		if !handled[method] && unheard[method] == "" {
 			t.Errorf("host emits %s but no file in %s names it", method, strings.Join(clientDirs, " or "))
 		}
 	}
