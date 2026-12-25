@@ -27,13 +27,12 @@ const (
 )
 
 type Hub struct {
-	log   *slog.Logger
 	mu    sync.RWMutex
 	hosts map[string]*Host
 }
 
-func NewHub(log *slog.Logger) *Hub {
-	return &Hub{log: log, hosts: map[string]*Host{}}
+func NewHub() *Hub {
+	return &Hub{hosts: map[string]*Host{}}
 }
 
 // Register makes h the host's socket, closing any older one: the last to

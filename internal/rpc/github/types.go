@@ -2,10 +2,6 @@ package github
 
 import ghcore "github.com/repogoapp/host/internal/github"
 
-type PathParams struct {
-	Path string `json:"path"`
-}
-
 type ReposParams struct {
 	// Owner selects a user or org; empty is the signed-in account.
 	Owner string `json:"owner"`

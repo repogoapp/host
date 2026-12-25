@@ -137,7 +137,7 @@ func TestLoginLiveStartsAndCancels(t *testing.T) {
 	ended := make(chan bool, 1)
 	in := clitool.NewInventory(nil, slog.New(slog.DiscardHandler))
 	in.Tools = []clitool.Tool{newService(t, t.TempDir()).Tool()}
-	in.OnLoginEnd(func(_ string, ok bool) { ended <- ok })
+	in.OnLoginEnd(func(_ string, err error) { ended <- err == nil })
 
 	code, err := in.LoginStart(t.Context(), "github")
 	if err != nil {

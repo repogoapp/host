@@ -60,7 +60,6 @@ type response struct {
 // Client is one JSON-RPC peer: a child process, or a connection to a server
 // already running (Connect).
 type Client struct {
-	cmd           *exec.Cmd
 	stdin         io.WriteCloser
 	cancel        context.CancelFunc
 	ctx           context.Context
@@ -131,7 +130,6 @@ func Start(ctx context.Context, opts Options, handlers Handlers) (*Client, error
 	outWriter.Close()
 	errWriter.Close()
 	c := newClient(procCtx, cancel, stdin, handlers, opts.Version, opts.LogLines)
-	c.cmd = cmd
 	var drains sync.WaitGroup
 	drains.Add(2)
 	go func() {

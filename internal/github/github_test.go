@@ -219,14 +219,14 @@ func (anyPath) Contain(path string) (string, error) { return path, nil }
 func newService(t *testing.T, dir string) *Service {
 	t.Helper()
 	log := slog.New(slog.DiscardHandler)
-	return New(NewLayout(dir), git.New(anyPath{}, log), log)
+	return New(NewLayout(dir), git.New(anyPath{}), log)
 }
 
 // Every path a client names is contained before gh or git runs in it, and a
 // missing title is refused before anything is pushed.
 func TestPathMethodsContainAndCreatePRNeedsATitle(t *testing.T) {
 	log := slog.New(slog.DiscardHandler)
-	s := New(NewLayout(t.TempDir()), git.New(files.New(files.Config{Roots: files.StaticRoots{t.TempDir()}}), log), log)
+	s := New(NewLayout(t.TempDir()), git.New(files.New(files.Config{Roots: files.StaticRoots{t.TempDir()}})), log)
 	ctx := context.Background()
 	outside := t.TempDir()
 

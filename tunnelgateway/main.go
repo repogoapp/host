@@ -31,7 +31,7 @@ func main() {
 		Domain:    domain,
 		GatewayID: cmp.Or(os.Getenv("GATEWAY_ID"), "tunnels."+domain),
 		Registry:  tunnelgateway.NewUpstash(upstashURL, upstashToken),
-		Hub:       tunnelgateway.NewHub(log),
+		Hub:       tunnelgateway.NewHub(),
 		Cache:     tunnelgateway.NewResponseCache(),
 		Limits:    tunnelgateway.NewRateLimits(3000, 1200, time.Minute),
 		Log:       log,

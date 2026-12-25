@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"sync"
 	"time"
 
@@ -30,7 +29,6 @@ type turnOutcome struct {
 // outside a turn is dropped, and the rollout shows it.
 type liveSession struct {
 	client                    *codexappserver.Client
-	log                       *slog.Logger
 	id, key, cwd, fingerprint string
 	release                   func()
 	consumed                  chan struct{}
@@ -68,8 +66,8 @@ type liveSession struct {
 	changes  map[string]json.RawMessage
 }
 
-func newLiveSession(cwd string, log *slog.Logger) *liveSession {
-	return &liveSession{cwd: cwd, log: log, consumed: make(chan struct{}), lastActivity: time.Now()}
+func newLiveSession(cwd string) *liveSession {
+	return &liveSession{cwd: cwd, consumed: make(chan struct{}), lastActivity: time.Now()}
 }
 
 // send runs one turn: turn/start, then the turn ends with turn/completed,

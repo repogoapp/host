@@ -35,7 +35,7 @@ func TestMutationWireArgumentsAndErrors(t *testing.T) {
 		}
 	}
 	r := rpc.New(slog.New(slog.DiscardHandler))
-	Register(r, Deps{Git: gitcore.New(allowAny{}, slog.New(slog.DiscardHandler))})
+	Register(r, Deps{Git: gitcore.New(allowAny{})})
 	call := func(method string, args any) error {
 		b, _ := json.Marshal(args)
 		_, err := r.Call(context.Background(), rpc.Caller{}, method, b)
@@ -75,7 +75,7 @@ func TestCommitPushAnswersTheCommitAndBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := rpc.New(slog.New(slog.DiscardHandler))
-	Register(r, Deps{Git: gitcore.New(allowAny{}, slog.New(slog.DiscardHandler))})
+	Register(r, Deps{Git: gitcore.New(allowAny{})})
 	result, err := r.Call(context.Background(), rpc.Caller{}, "git.commit_push", json.RawMessage(`{"path":"`+dir+`","message":"first"}`))
 	if err != nil {
 		t.Fatal(err)

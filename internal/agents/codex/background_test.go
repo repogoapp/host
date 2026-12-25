@@ -133,7 +133,7 @@ func TestHookFromAppTurnOnBackgroundServerIsOwned(t *testing.T) {
 
 // Another client's turn asking for approval is left to that client.
 func TestOthersRequestIsNotAnswered(t *testing.T) {
-	s := newLiveSession(t.TempDir(), nil)
+	s := newLiveSession(t.TempDir())
 	s.shared = true
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)

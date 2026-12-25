@@ -6,7 +6,6 @@ package git
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -112,12 +111,11 @@ type Branch struct {
 
 type Service struct {
 	paths    files.Container
-	log      *slog.Logger
 	mutation sync.Mutex
 }
 
-func New(paths files.Container, log *slog.Logger) *Service {
-	return &Service{paths: paths, log: log}
+func New(paths files.Container) *Service {
+	return &Service{paths: paths}
 }
 
 // Contain proves a path is a known project. Exposed for the live lane, which

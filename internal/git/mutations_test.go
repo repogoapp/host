@@ -3,7 +3,6 @@ package git_test
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,7 +94,7 @@ func TestMutationCannotReachParentRepositoryOutsideRoots(t *testing.T) {
 	if err := os.Mkdir(child, 0700); err != nil {
 		t.Fatal(err)
 	}
-	svc := git.New(files.New(files.Config{Roots: files.StaticRoots{child}}), slog.New(slog.DiscardHandler))
+	svc := git.New(files.New(files.Config{Roots: files.StaticRoots{child}}))
 	if err := svc.CreateBranch(context.Background(), child, "escape", "HEAD"); !errors.Is(err, files.ErrOutsideRoots) {
 		t.Fatalf("parent escape: %v", err)
 	}

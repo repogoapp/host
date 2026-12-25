@@ -60,7 +60,7 @@ func newRig(t *testing.T) *rig {
 	r.server = &Server{
 		Domain: domain, GatewayID: gatewayID,
 		Registry: NewUpstash(upstash.URL, "token"),
-		Hub:      NewHub(log), Cache: NewResponseCache(), Log: log,
+		Hub:      NewHub(), Cache: NewResponseCache(), Log: log,
 	}
 	srv := httptest.NewServer(r.server.Handler())
 	t.Cleanup(srv.Close)

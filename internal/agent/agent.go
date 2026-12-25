@@ -24,30 +24,6 @@ func SplitChatID(id string) (kind Kind, sessionID string, ok bool) {
 	return Kind(k), sessionID, ok && k != "" && sessionID != ""
 }
 
-// Mode is one operating mode an agent reported for a session, in the agent's
-// own words; each CLI names its own.
-type Mode struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-}
-
-// ConfigOption is one knob an agent reported for a session. Reported, never
-// hardcoded: the model list changes with every CLI release.
-type ConfigOption struct {
-	ID           string        `json:"id"`
-	Name         string        `json:"name"`
-	Description  string        `json:"description,omitempty"`
-	CurrentValue string        `json:"current_value,omitempty"`
-	Values       []ConfigValue `json:"values"`
-}
-
-type ConfigValue struct {
-	Value       string `json:"value"`
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-}
-
 // PermissionMode is how aggressively an agent may act without asking. Each
 // adapter maps it onto its own CLI's vocabulary; the names here are the
 // product's, not any provider's.

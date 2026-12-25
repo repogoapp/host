@@ -27,7 +27,6 @@ type Exit struct {
 }
 
 type Client struct {
-	cmd       *exec.Cmd
 	stdin     io.WriteCloser
 	cancel    context.CancelFunc
 	ctx       context.Context
@@ -96,7 +95,7 @@ func Start(ctx context.Context, opts Options, handlers Handlers) (_ *Client, err
 	}
 	outWriter.Close()
 	errWriter.Close()
-	c := &Client{cmd: cmd, stdin: stdin, cancel: cancel, ctx: procCtx, handlers: handlers,
+	c := &Client{stdin: stdin, cancel: cancel, ctx: procCtx, handlers: handlers,
 		messages: make(chan Message, 256), done: make(chan struct{}), exited: make(chan struct{}), writes: make(chan struct{}, 1), pending: map[string]chan controlResponse{}, requests: map[string]context.CancelFunc{}}
 	var drains sync.WaitGroup
 	drains.Add(2)

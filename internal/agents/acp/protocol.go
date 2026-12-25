@@ -149,7 +149,6 @@ type contentBlock struct {
 const (
 	stopEndTurn   = "end_turn"
 	stopCancelled = "cancelled"
-	stopRefusal   = "refusal"
 )
 
 // promptResult's Usage is the prompt's tokens, where the agent counts them

@@ -13,7 +13,6 @@ import (
 type DisplayFrame struct {
 	Agent     agent.Kind
 	SessionID string
-	Cwd       string
 	Origin    Origin
 
 	// PromptID is what turn history keys the turn by; TurnID is Claude's own.
@@ -36,7 +35,6 @@ const displayEvent = "MessageDisplay"
 func parseDisplay(d drop, providers []Provider) (DisplayFrame, bool) {
 	var p struct {
 		SessionID string `json:"session_id"`
-		Cwd       string `json:"cwd"`
 		PromptID  string `json:"prompt_id"`
 		TurnID    string `json:"turn_id"`
 		MessageID string `json:"message_id"`
@@ -56,7 +54,7 @@ func parseDisplay(d drop, providers []Provider) (DisplayFrame, bool) {
 		origin = OriginApp
 	}
 	return DisplayFrame{
-		Agent: kind, SessionID: p.SessionID, Cwd: p.Cwd, Origin: origin,
+		Agent: kind, SessionID: p.SessionID, Origin: origin,
 		PromptID: p.PromptID, TurnID: p.TurnID, MessageID: p.MessageID,
 		Index: p.Index, Final: p.Final, Delta: p.Delta, At: d.time(),
 	}, true

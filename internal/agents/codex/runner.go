@@ -209,7 +209,7 @@ func (r *runner) openSession(ctx context.Context, epoch uint64, req agent.TurnRe
 func (r *runner) startSession(ctx context.Context, req agent.TurnRequest, o opening, fork bool) (*liveSession, error) {
 	servers := o.servers
 	resume := req.SessionID != "" && !fork
-	s := newLiveSession(req.Cwd, r.deps.Log)
+	s := newLiveSession(req.Cwd)
 	s.owned = &r.owned
 	handlers := codexappserver.Handlers{Request: s.respond}
 	if r.background != nil {

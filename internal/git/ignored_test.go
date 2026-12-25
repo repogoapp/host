@@ -2,7 +2,6 @@ package git_test
 
 import (
 	"context"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -41,7 +40,7 @@ func TestIgnoredInAPlainFolderIsNothing(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(base, ".gitignore"), []byte("build/\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	svc := git.New(files.New(files.Config{Roots: files.StaticRoots{base}}), slog.New(slog.DiscardHandler))
+	svc := git.New(files.New(files.Config{Roots: files.StaticRoots{base}}))
 
 	got, err := svc.Ignored(context.Background(), base, []string{"build/"})
 	if err != nil {

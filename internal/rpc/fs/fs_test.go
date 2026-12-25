@@ -30,7 +30,7 @@ type roots = files.StaticRoots
 func register(t *testing.T, svc *files.Service) *rpc.Router {
 	t.Helper()
 	router := rpc.New(slog.New(slog.DiscardHandler))
-	fsrpc.Register(router, fsrpc.Deps{Files: svc, Git: git.New(svc, slog.New(slog.DiscardHandler)), Watch: &recordWatch{}})
+	fsrpc.Register(router, fsrpc.Deps{Files: svc, Git: git.New(svc), Watch: &recordWatch{}})
 	db, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

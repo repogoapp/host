@@ -48,7 +48,7 @@ type transcript struct {
 
 // chatInfo is what a transcript says about its chat, read back.
 type chatInfo struct {
-	Agent, Cwd, Session, Title string
+	Cwd, Session, Title string
 	// Model and ModelName are the newest turn's.
 	Model, ModelName string
 	ModelAt          time.Time
@@ -102,7 +102,7 @@ func readInfo(path string) (chatInfo, error) {
 	err := scan(path, func(l line) {
 		switch l.Type {
 		case lineChat:
-			info.Agent, info.Cwd = l.Agent, l.Cwd
+			info.Cwd = l.Cwd
 		case lineSession:
 			info.Session = l.Session
 		case lineTitle:

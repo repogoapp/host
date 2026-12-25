@@ -58,7 +58,7 @@ func BenchmarkLocalRefresh(b *testing.B) {
 	projectsDir := filepath.Join(home, "RepoGo")
 	layout := ghcore.NewLayout(projectsDir)
 	projectFiles := files.New(files.Config{Roots: files.Union(db, layout)})
-	gitService := gitcore.New(projectFiles, logger)
+	gitService := gitcore.New(projectFiles)
 	icons := project.New(projectFiles, db)
 
 	start = time.Now()

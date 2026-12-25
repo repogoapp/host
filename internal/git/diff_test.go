@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,7 +56,7 @@ func repo(t *testing.T) (dir string, service *Service) {
 	write(t, dir, "kept.txt", "one\ntwo\nthree\n")
 	commit(t, dir, "first")
 
-	return dir, New(contained{dir}, slog.New(slog.DiscardHandler))
+	return dir, New(contained{dir})
 }
 
 func write(t *testing.T, dir, name, body string) {

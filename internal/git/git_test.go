@@ -3,7 +3,6 @@ package git_test
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,7 +31,7 @@ func repo(t *testing.T) (svc *git.Service, dir string) {
 	write(t, dir, "README.md", "hello\n")
 	commit(t, dir, "first")
 
-	return git.New(files.New(files.Config{Roots: files.StaticRoots{dir}}), slog.New(slog.DiscardHandler)), dir
+	return git.New(files.New(files.Config{Roots: files.StaticRoots{dir}})), dir
 }
 
 func write(t *testing.T, dir, name, content string) {
@@ -120,7 +119,7 @@ func TestPlainFolderIsNotAnError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := git.New(files.New(files.Config{Roots: files.StaticRoots{base}}), slog.New(slog.DiscardHandler))
+	svc := git.New(files.New(files.Config{Roots: files.StaticRoots{base}}))
 
 	got, err := svc.Status(context.Background(), []string{base})
 	if err != nil {
@@ -428,7 +427,7 @@ func TestASubfolderProjectReadsItsOwnFolder(t *testing.T) {
 	write(t, sub, "tracked.txt", "one\ntwo\n")
 	write(t, sub, "new.txt", "new\n")
 	write(t, root, "outside.txt", "not the project's\n")
-	svc := git.New(files.New(files.Config{Roots: files.StaticRoots{sub}}), slog.New(slog.DiscardHandler))
+	svc := git.New(files.New(files.Config{Roots: files.StaticRoots{sub}}))
 	ctx := context.Background()
 
 	changes, err := svc.Changes(ctx, sub)
@@ -461,7 +460,7 @@ func TestARepoWithNoCommitsDiffsAgainstTheEmptyTree(t *testing.T) {
 	initRepo(t, dir)
 	write(t, dir, "a.txt", "a\n")
 	run(t, dir, "add", "a.txt")
-	svc := git.New(files.New(files.Config{Roots: files.StaticRoots{dir}}), slog.New(slog.DiscardHandler))
+	svc := git.New(files.New(files.Config{Roots: files.StaticRoots{dir}}))
 
 	patch, err := svc.Patch(context.Background(), dir, "HEAD", "", "a.txt")
 	if err != nil || !strings.Contains(patch.Text, "+a") {
