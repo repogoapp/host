@@ -61,7 +61,7 @@ func TestToolLabel(t *testing.T) {
 		{"AskUserQuestion", `{"questions":[{"header":"Scope","question":"Which?"}]}`,
 			toollabel.New(toollabel.KindQuestion, "Scope", "Answered question", "Question attempted")},
 		{"ToolSearch", `{"query":"select:WebFetch"}`,
-			toollabel.New(toollabel.KindFetch, "Enabling Web Fetch", "Enabled Web Fetch", "Tool enable attempted")},
+			toollabel.New(toollabel.KindSearch, "Enabling Web Fetch", "Enabled Web Fetch", "Tool enable attempted")},
 		{"EnterPlanMode", `{}`,
 			toollabel.New(toollabel.KindTodo, "Entering plan mode", "Planning the approach", "Plan mode attempted")},
 		{"ExitPlanMode", `{"plan":"…"}`,

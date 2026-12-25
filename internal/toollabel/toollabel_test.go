@@ -171,22 +171,20 @@ func TestQuestionTitle(t *testing.T) {
 }
 
 func TestToolSearch(t *testing.T) {
-	labelOf := func(name string) Label { return Shared(name, nil) }
 	for _, tc := range []struct {
 		input string
-		kind  Kind
 		want  string
 	}{
-		{`{"query":"select:webSearch"}`, KindWeb, "Enabled Web Search"},
-		{`{"query":"select:webSearch,webFetch"}`, KindTool, "Enabled Web Search, Web Fetch"},
-		{`{"query":"select:mcp__neon__run_sql"}`, KindMCP, "Enabled Run sql · neon"},
-		{`{"query":"select:A, B,C,D,E"}`, KindTool, "Enabled A, B, C and 2 more"},
-		{`{"query":"slack send"}`, KindTool, "Found slack send"},
-		{`{}`, KindTool, "Found tools"},
+		{`{"query":"select:webSearch"}`, "Enabled Web Search"},
+		{`{"query":"select:webSearch,webFetch"}`, "Enabled Web Search, Web Fetch"},
+		{`{"query":"select:mcp__neon__run_sql"}`, "Enabled Run sql · neon"},
+		{`{"query":"select:A, B,C,D,E"}`, "Enabled A, B, C and 2 more"},
+		{`{"query":"slack send"}`, "Found slack send"},
+		{`{}`, "Found tools"},
 	} {
-		got := ToolSearch(args(t, tc.input), labelOf)
-		if got.Kind != tc.kind || got.Labels.Completed != tc.want {
-			t.Errorf("ToolSearch(%s) = %q %q, want %q %q", tc.input, got.Kind, got.Labels.Completed, tc.kind, tc.want)
+		got := ToolSearch(args(t, tc.input))
+		if got.Kind != KindSearch || got.Labels.Completed != tc.want {
+			t.Errorf("ToolSearch(%s) = %q %q, want %q %q", tc.input, got.Kind, got.Labels.Completed, KindSearch, tc.want)
 		}
 	}
 }

@@ -89,7 +89,7 @@ func Shared(name string, args map[string]any) Label {
 	case "browser":
 		return Browser(args)
 	case "toolSearch":
-		return ToolSearch(args, func(name string) Label { return Shared(name, nil) })
+		return ToolSearch(args)
 	case "enterplanmode", "enterPlanMode":
 		return EnterPlanMode()
 	case "exitplanmode", "exitPlanMode":
@@ -279,28 +279,21 @@ func Browser(args map[string]any) Label {
 }
 
 // ToolSearch is tools switched on by name (`select:WebSearch,WebFetch`) or
-// found by keyword. Named tools read as labelOf names them, and take their
-// kind when they share one, so enabling WebSearch reads as KindWeb.
-func ToolSearch(args map[string]any, labelOf func(name string) Label) Label {
+// found by keyword. It is KindSearch either way: the agent is looking tools
+// up, not running them.
+func ToolSearch(args map[string]any) Label {
 	query := String(args, "query")
 	selected, isSelect := strings.CutPrefix(query, "select:")
 	if !isSelect {
 		what := Preview(query, 40, "tools")
-		return New(KindTool, "Finding "+what, "Found "+what, "Tool search attempted")
+		return New(KindSearch, "Finding "+what, "Found "+what, "Tool search attempted")
 	}
 	var names []string
-	var kind Kind
 	for _, name := range strings.Split(selected, ",") {
 		if name = strings.TrimSpace(name); name == "" {
 			continue
 		}
 		names = append(names, toolName(name))
-		switch tool := labelOf(name).Kind; {
-		case kind == "":
-			kind = tool
-		case kind != tool:
-			kind = KindTool
-		}
 	}
 	what := "tools"
 	if len(names) > 0 {
@@ -309,10 +302,7 @@ func ToolSearch(args map[string]any, labelOf func(name string) Label) Label {
 			what += fmt.Sprintf(" and %d more", len(names)-3)
 		}
 	}
-	if kind == "" {
-		kind = KindTool
-	}
-	return New(kind, "Enabling "+what, "Enabled "+what, "Tool enable attempted")
+	return New(KindSearch, "Enabling "+what, "Enabled "+what, "Tool enable attempted")
 }
 
 // toolName is a tool's name as a reader says it: `WebSearch` is "Web Search",

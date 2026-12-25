@@ -147,7 +147,7 @@ func label(name string, args map[string]any) toollabel.Label {
 	case "AskUserQuestion":
 		return toollabel.Question(args)
 	case "ToolSearch":
-		return toollabel.ToolSearch(args, func(name string) toollabel.Label { return label(name, nil) })
+		return toollabel.ToolSearch(args)
 	case "EnterPlanMode":
 		return toollabel.EnterPlanMode()
 	case "ExitPlanMode":
