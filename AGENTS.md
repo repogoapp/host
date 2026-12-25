@@ -181,12 +181,17 @@ agents over MCP, people over the `repogo` CLI), as `repogo screens` does.
 Order: a family's `Register` is the one place its methods are ordered. Reads
 come first, so the records are met before what changes them: `list`, `get`,
 then the family's other reads. Then `create`, `update` and `delete`, then its
-other actions. A pair stays side by side, the one that opens before the one
-that closes it (`subscribe` and `unsubscribe`, `boot` and `shutdown`), even
-when the first of them is a read: `apps.list` starts the watching
-`apps.unwatch` ends. A new method that fits none of this goes after the
-family's last. A family already in another order is put right when it's next
-changed in earnest, not for its own sake. `Router.Specs()` lists families by
+other actions. Two methods where the second undoes the first on the same
+thing are a pair and stay side by side, the opener first (`subscribe` and
+`unsubscribe`, `attach` and `detach`, `boot` and `shutdown`), even when the
+opener is a read: `apps.list` starts the watching `apps.unwatch` ends. A
+lifecycle with steps between keeps them as they happen, its opener first and
+its closer last (`tools.install`, `update`, `uninstall`). Methods that only
+share a verb are no pair: `chats.start` starts a chat, `chats.stop` ends a
+turn. A new method that fits none of this goes after the family's last. The
+lint test checks the named verbs and the pairs (`TestFamiliesAreOrdered`). A
+family already in another order is put right when it's next changed in
+earnest, not for its own sake. `Router.Specs()` lists families by
 name and each family's methods in the order `Register` adds them, so
 `host-methods.md`, the MCP tools file and the Swift contract read like
 `Register`; moving an `rpc.Add` line moves them too, so regenerate. In the

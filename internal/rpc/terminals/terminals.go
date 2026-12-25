@@ -48,11 +48,11 @@ type AttachResult struct {
 }
 
 func Register(r *rpc.Router, d Deps) {
+	// list is one project's tabs, or every session when no project is named.
+	rpc.Add(r, "terminals.list", d.list)
 	// create opens a shell in a project directory. Remote-reachable, unlike
 	// turns.create: the cwd goes through containment rather than being named.
 	rpc.Add(r, "terminals.create", d.create)
-	// list is one project's tabs, or every session when no project is named.
-	rpc.Add(r, "terminals.list", d.list)
 	// subscribe keeps a tab strip live, or every project's when no project is
 	// named; renewing is calling it again.
 	rpc.Add(r, "terminals.subscribe", d.subscribe)
@@ -66,12 +66,12 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "terminals.close", d.close)
 }
 
-func (d Deps) create(_ context.Context, c rpc.Caller, a CreateParams) (terminal.Info, error) {
-	return d.Terminals.Create(c.Device, a.Cwd, a.Cols, a.Rows)
-}
-
 func (d Deps) list(_ context.Context, _ rpc.Caller, a CwdParams) (ListResult, error) {
 	return ListResult{Sessions: d.Terminals.List(a.Cwd)}, nil
+}
+
+func (d Deps) create(_ context.Context, c rpc.Caller, a CreateParams) (terminal.Info, error) {
+	return d.Terminals.Create(c.Device, a.Cwd, a.Cols, a.Rows)
 }
 
 func (d Deps) subscribe(_ context.Context, c rpc.Caller, a CwdParams) (rpc.Ack, error) {

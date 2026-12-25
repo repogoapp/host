@@ -51,8 +51,8 @@ var methodExports = map[string]bool{
 	"forward.fetch": true, "forward.pipe_open": true, "forward.pipe_send": true,
 	"forward.pipe_close": true,
 
-	"fs.list": true, "fs.watch": true, "fs.unwatch": true, "fs.read": true, "fs.read_range": true, "fs.locate": true, "fs.write": true,
-	"fs.replace": true, "fs.search": true, "fs.delete": true, "fs.rename": true, "fs.mkdir": true,
+	"fs.list": true, "fs.watch": true, "fs.unwatch": true, "fs.read": true, "fs.read_range": true, "fs.locate": true, "fs.search": true,
+	"fs.write": true, "fs.replace": true, "fs.delete": true, "fs.rename": true, "fs.mkdir": true,
 
 	"git.status": true, "git.changes": true, "git.branches": true, "git.diff": true, "git.patch": true,
 	"git.pull": true, "git.reset_hard": true, "git.switch_branch": true, "git.create_branch": true,
@@ -93,7 +93,7 @@ var methodExports = map[string]bool{
 
 	"schedules.list": true, "schedules.save": true, "schedules.delete": true,
 
-	"terminals.create": true, "terminals.list": true, "terminals.subscribe": true,
+	"terminals.list": true, "terminals.create": true, "terminals.subscribe": true,
 	"terminals.unsubscribe": true, "terminals.attach": true, "terminals.detach": true,
 	"terminals.input": true, "terminals.resize": true, "terminals.close": true,
 

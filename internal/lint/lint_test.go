@@ -345,3 +345,89 @@ func stale(t *testing.T, list map[string]string, used map[string]bool) {
 		}
 	}
 }
+
+// closers are the methods that undo another on the same thing, by their
+// opener, beside any unX that follows an X. A family may add its own.
+var closers = map[string]string{
+	"attach": "detach", "boot": "shutdown", "view": "leave",
+	// apps.list starts the watching apps.unwatch ends.
+	"apps.list": "unwatch",
+}
+
+// lifecycles lets steps sit between an opener and its closer, keyed by the
+// opener; every entry says what happens in between.
+var lifecycles = map[string]string{
+	"tools.install": "a tool is installed, updated, then uninstalled",
+}
+
+// crudRank orders the verbs a family's own records take: reads, then create,
+// update and delete.
+var crudRank = map[string]int{"list": 0, "get": 0, "read": 0, "create": 1, "update": 2, "delete": 3}
+
+// TestFamiliesAreOrdered holds Register to AGENTS.md's order: a family's
+// reads before its create, update and delete, and a pair side by side, the
+// opener first, unless lifecycles names the steps between them.
+func TestFamiliesAreOrdered(t *testing.T) {
+	families, order := map[string][]string{}, []string{}
+	for _, f := range hostFiles(t) {
+		if f.test || !strings.HasPrefix(f.rel, "internal/rpc/") {
+			continue
+		}
+		ast.Inspect(f.ast, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) < 2 {
+				return true
+			}
+			if sel, ok := call.Fun.(*ast.SelectorExpr); !ok || sel.Sel.Name != "Add" || fmt.Sprint(sel.X) != "rpc" {
+				return true
+			}
+			lit, ok := call.Args[1].(*ast.BasicLit)
+			if !ok {
+				return true
+			}
+			name, _ := strconv.Unquote(lit.Value)
+			family, method, _ := strings.Cut(name, ".")
+			if families[family] == nil {
+				order = append(order, family)
+			}
+			families[family] = append(families[family], method)
+			return true
+		})
+	}
+	if len(order) == 0 {
+		t.Fatal("found no rpc.Add calls")
+	}
+	for _, family := range order {
+		methods := families[family]
+		at := map[string]int{}
+		last, lastVerb := 0, ""
+		for i, m := range methods {
+			at[m] = i
+			if rank, ok := crudRank[m]; ok {
+				if rank < last {
+					t.Errorf("%s.%s is registered after %s.%s; reads come first, then create, update and delete", family, m, family, lastVerb)
+				}
+				last, lastVerb = rank, m
+			}
+		}
+		for i, m := range methods {
+			closer := closers[family+"."+m]
+			if closer == "" {
+				closer = closers[m]
+			}
+			if closer == "" {
+				// x_subscribe is undone by x_unsubscribe.
+				cut := strings.LastIndexAny(m, "_.") + 1
+				closer = m[:cut] + "un" + m[cut:]
+			}
+			j, ok := at[closer]
+			switch {
+			case !ok:
+			case lifecycles[family+"."+m] != "" && j < i:
+				t.Errorf("%s.%s ends what %s.%s starts, so it is registered after it", family, closer, family, m)
+			case lifecycles[family+"."+m] == "" && j != i+1:
+				t.Errorf("%s.%s undoes %s.%s, so it is registered right after it", family, closer, family, m)
+			}
+		}
+	}
+}

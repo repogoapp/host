@@ -166,9 +166,9 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "fs.read", d.read)
 	rpc.Add(r, "fs.read_range", d.readRange)
 	rpc.Add(r, "fs.locate", d.locate)
+	rpc.Add(r, "fs.search", d.search)
 	rpc.Add(r, "fs.write", d.write)
 	rpc.Add(r, "fs.replace", d.replace)
-	rpc.Add(r, "fs.search", d.search)
 	rpc.Add(r, "fs.delete", d.delete)
 	rpc.Add(r, "fs.rename", d.rename)
 	rpc.Add(r, "fs.mkdir", d.mkdir)
@@ -201,6 +201,10 @@ func (d Deps) locate(ctx context.Context, _ rpc.Caller, a LocateParams) (LocateR
 	return LocateResult{Files: found}, err
 }
 
+func (d Deps) search(_ context.Context, _ rpc.Caller, a SearchParams) (files.SearchResult, error) {
+	return d.Files.Search(a.Path, a.Query, a.Mode, a.Limit, a.CaseSensitive)
+}
+
 func (d Deps) write(_ context.Context, _ rpc.Caller, a WriteParams) (WriteResult, error) {
 	file, err := d.Files.WriteWith(a.Path, a.Content, files.WriteOptions{Create: a.Create, ModTime: a.ModTime, Scope: a.Scope})
 	return WriteResult{ModTime: file.ModTime}, err
@@ -209,10 +213,6 @@ func (d Deps) write(_ context.Context, _ rpc.Caller, a WriteParams) (WriteResult
 func (d Deps) replace(_ context.Context, _ rpc.Caller, a ReplaceParams) (WriteResult, error) {
 	file, err := d.Files.Replace(a.Path, a.Old, a.New, files.WriteOptions{ModTime: a.ModTime, Scope: a.Scope})
 	return WriteResult{ModTime: file.ModTime}, err
-}
-
-func (d Deps) search(_ context.Context, _ rpc.Caller, a SearchParams) (files.SearchResult, error) {
-	return d.Files.Search(a.Path, a.Query, a.Mode, a.Limit, a.CaseSensitive)
 }
 
 func (d Deps) delete(_ context.Context, _ rpc.Caller, a PathParams) (rpc.Ack, error) {

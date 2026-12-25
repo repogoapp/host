@@ -1016,6 +1016,21 @@ Result:
 
 - `files` [object{Located}]
 
+## `fs.search`
+
+Params:
+
+- `path` string
+- `query` string
+- `mode` string
+- `limit` int
+- `case_sensitive` bool
+
+Result:
+
+- `results` [object{SearchFile}]
+- `truncated` bool
+
 ## `fs.write`
 
 Params:
@@ -1045,21 +1060,6 @@ Params:
 Result:
 
 - `mod_time` int
-
-## `fs.search`
-
-Params:
-
-- `path` string
-- `query` string
-- `mode` string
-- `limit` int
-- `case_sensitive` bool
-
-Result:
-
-- `results` [object{SearchFile}]
-- `truncated` bool
 
 ## `fs.delete`
 
@@ -2765,6 +2765,16 @@ Result:
 
 - `path` string
 
+## `terminals.list`
+
+Params:
+
+- `cwd` string
+
+Result:
+
+- `sessions` [object{Info}]
+
 ## `terminals.create`
 
 Params:
@@ -2779,16 +2789,6 @@ Result:
 - `cwd` string (omitted when empty)
 - `created_at` int
 - `running` bool (omitted when empty)
-
-## `terminals.list`
-
-Params:
-
-- `cwd` string
-
-Result:
-
-- `sessions` [object{Info}]
 
 ## `terminals.subscribe`
 
