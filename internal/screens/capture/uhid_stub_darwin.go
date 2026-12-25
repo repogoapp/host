@@ -9,7 +9,8 @@ package capture
 #include <stdio.h>
 
 // Stands in for the Swift bridge this build doesn't link.
-void *simcap_uhid_capability(const char *udid, const char *metadata, const char *witness) {
+void *simcap_uhid_capability(const char *udid, const char *metadata, const char *witness, bool *timed_out) {
+  *timed_out = false;
   fprintf(stderr, "simcap: no touch input: this build has no Universal HID bridge (build it with -tags simcap_uhid)\n");
   return NULL;
 }
@@ -24,6 +25,6 @@ bool simcap_uhid_control(void *capability, void *data) {
 import "C"
 
 // UniversalHID reports whether this build links the Swift bridge that
-// iOS 27 simulators' touches and keys go through (scripts/build-simcap-uhid.sh,
+// iOS 26 and later simulators' touches and keys go through (scripts/build-simcap-uhid.sh,
 // then -tags simcap_uhid).
 const UniversalHID = false

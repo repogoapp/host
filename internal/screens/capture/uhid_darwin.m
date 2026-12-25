@@ -216,12 +216,14 @@ bool SSCoreDeviceSendTouches(void *capability, uint32_t serviceID, const struct 
 typedef void *(*DisplaysFn)(void *__attribute__((swift_context))) __attribute__((swiftcall));
 typedef uint32_t (*DisplayIDFn)(void *__attribute__((swift_context))) __attribute__((swiftcall));
 typedef uint8_t (*DisplayActiveFn)(void *__attribute__((swift_context))) __attribute__((swiftcall));
+typedef bool (*DisplayPrimaryFn)(void *__attribute__((swift_context))) __attribute__((swiftcall));
 typedef struct SSCoreDeviceSwiftString (*OrientationFn)(void *__attribute__((swift_context))) __attribute__((swiftcall));
 
 static Metadata displayMetadata, infoMetadata;
 static DisplaysFn displays;
 static DisplayIDFn displayID;
 static DisplayActiveFn displayActive;
+static DisplayPrimaryFn displayPrimary;
 static OrientationFn displayOrientation;
 
 bool SSCoreDeviceDisplayAvailable(void) {
@@ -236,8 +238,9 @@ bool SSCoreDeviceDisplayAvailable(void) {
     displays = (DisplaysFn)dlsym(handle, "$s10CoreDevice11DisplayInfoV8displaysSayAA0C0VGvg");
     displayID = (DisplayIDFn)dlsym(handle, "$s10CoreDevice7DisplayV9displayIds6UInt32Vvg");
     displayActive = (DisplayActiveFn)dlsym(handle, "$s10CoreDevice7DisplayV6activeSbSgvg");
+    displayPrimary = (DisplayPrimaryFn)dlsym(handle, "$s10CoreDevice7DisplayV7primarySbvg");
     displayOrientation = (OrientationFn)dlsym(handle, "$s10CoreDevice7DisplayV18currentOrientationSSvg");
-    available = displayMetadata && infoMetadata && displays && displayID && displayActive && displayOrientation;
+    available = displayMetadata && infoMetadata && displays && displayID && displayActive && displayPrimary && displayOrientation;
   });
   return available;
 }
@@ -247,6 +250,7 @@ void *SSCoreDeviceDisplayInfoMetadata(void) { return infoMetadata(0).metadata; }
 void *SSCoreDeviceDisplays(void *info) { return displays(info); }
 uint32_t SSCoreDeviceDisplayID(void *display) { return displayID(display); }
 uint8_t SSCoreDeviceDisplayActive(void *display) { return displayActive(display); }
+bool SSCoreDeviceDisplayPrimary(void *display) { return displayPrimary(display); }
 struct SSCoreDeviceSwiftString SSCoreDeviceDisplayOrientation(void *display) { return displayOrientation(display); }
 
 // MARK: - Vendor controls

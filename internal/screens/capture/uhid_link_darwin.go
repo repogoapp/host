@@ -10,5 +10,5 @@ package capture
 import "C"
 
 // UniversalHID reports whether this build links the Swift bridge that
-// iOS 27 simulators' touches and keys go through.
+// iOS 26 and later simulators' touches and keys go through.
 const UniversalHID = true

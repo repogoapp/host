@@ -17,23 +17,40 @@ import (
 	"unsafe"
 )
 
-func start(developerDir, udid string, universal, headless bool, out *os.File) error {
+func start(developerDir, udid string, universal bool, out *os.File) error {
+	_, err := open(developerDir, udid, universal, false, out)
+	return err
+}
+
+// startInput is stuck, with why, when everything but touches and keys works:
+// the simulator stopped answering for those.
+func startInput(developerDir, udid string, universal bool, out *os.File) (stuck, err error) {
+	code, err := open(developerDir, udid, universal, true, out)
+	if code == C.SIMCAP_INPUT_STUCK {
+		return err, nil
+	}
+	return nil, err
+}
+
+// open starts simcap on udid, for its input or its screen.
+func open(developerDir, udid string, universal, input bool, out *os.File) (code C.int, err error) {
 	cDir, cUDID := C.CString(developerDir), C.CString(udid)
 	defer C.free(unsafe.Pointer(cDir))
 	defer C.free(unsafe.Pointer(cUDID))
-	u := 0
+	u := C.int(0)
 	if universal {
 		u = 1
 	}
-	h := 0
-	if headless {
-		h = 1
-	}
 	var why [256]C.char
-	if C.simcap_start(cDir, cUDID, C.int(u), C.int(h), C.int(out.Fd()), &why[0], C.int(len(why))) != 0 {
-		return errors.New(C.GoString(&why[0]))
+	if input {
+		code = C.simcap_input_start(cDir, cUDID, u, C.int(out.Fd()), &why[0], C.int(len(why)))
+	} else {
+		code = C.simcap_start(cDir, cUDID, u, C.int(out.Fd()), &why[0], C.int(len(why)))
 	}
-	return nil
+	if code != 0 {
+		err = errors.New(C.GoString(&why[0]))
+	}
+	return code, err
 }
 
 func touch(phase int, x, y float64) { C.simcap_touch(C.int(phase), C.double(x), C.double(y)) }

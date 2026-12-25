@@ -49,8 +49,12 @@ func (s Screen) Booted() bool { return s.State == StateBooted }
 // name then newest OS, then this Mac while Screen Sharing is on. An error
 // from one platform is returned alongside the other platforms' screens.
 func List(ctx context.Context) ([]Screen, error) {
+	var android []Screen
+	var androidErr error
+	var listing sync.WaitGroup
+	listing.Go(func() { android, androidErr = ListAndroid(ctx) })
 	ios, iosErr := ListIOS(ctx)
-	android, androidErr := ListAndroid(ctx)
+	listing.Wait()
 	screens := append(ios, android...)
 	if mac, ok := ThisDisplay(ctx); ok {
 		screens = append(screens, mac)
@@ -89,6 +93,12 @@ func newerVersion(a, b string) bool {
 // find looks id up among this machine's screens, so only an id the tools
 // listed ever reaches a command.
 func find(ctx context.Context, id string) (Screen, error) {
+	if id == DisplayID { // no devices to list for it
+		if d, ok := ThisDisplay(ctx); ok {
+			return d, nil
+		}
+		return Screen{}, ErrUnknown
+	}
 	screens, err := List(ctx)
 	for _, d := range screens {
 		if d.ID == id {

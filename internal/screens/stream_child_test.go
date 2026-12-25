@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,12 +23,16 @@ import (
 )
 
 // TestMain lets the test binary stand in for a capture child: run as
-// `test-child <file>`, it copies its input to file until that ends.
+// `test-child <file>`, it sends a frame, then copies its input to file until
+// that ends; as `test-refused <file>`, it does the same with no frame.
 func TestMain(m *testing.M) {
-	if len(os.Args) == 3 && os.Args[1] == "test-child" {
+	if len(os.Args) == 3 && (os.Args[1] == "test-child" || os.Args[1] == "test-refused") {
 		f, err := os.Create(os.Args[2])
 		if err != nil {
 			os.Exit(1)
+		}
+		if os.Args[1] == "test-child" {
+			os.Stdout.Write([]byte{0, 0, 0, 5, 'f', 'r', 'a', 'm', 'e'})
 		}
 		io.Copy(f, os.Stdin)
 		f.Close()
@@ -44,6 +49,9 @@ func TestMain(m *testing.M) {
 		os.Stdout.Write([]byte{0, 0, 0, 5, 'f', 'r', 'a', 'm', 'e'})
 		io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
+	}
+	if len(os.Args) >= 4 && os.Args[1] == "simcap" && os.Args[3] == "input" {
+		fakeSimInput(os.Args[2])
 	}
 	os.Exit(m.Run())
 }
@@ -236,5 +244,25 @@ func TestStreamChildGivesUpOnAnEncoderThatKeepsStalling(t *testing.T) {
 		[]string{"test-stalls", os.DevNull}, nil)
 	if !errors.Is(err, errEncoderStalled) {
 		t.Fatalf("streamChild = %v, want errEncoderStalled", err)
+	}
+}
+
+// Nothing the phone does reaches a Mac before its first frame, which is what
+// proves the password: not its input, nor what the host does for it.
+func TestAMacTakesNoInputBeforeItsFirstFrame(t *testing.T) {
+	c, _ := testController(Screen{ID: DisplayID, Kind: KindDisplay, Platform: PlatformMacOS})
+	path := filepath.Join(t.TempDir(), "lines")
+	q := newInputQueue()
+	var swiped atomic.Bool
+	q.push(item{host: func(context.Context, func(capture.Input) error) error {
+		swiped.Store(true)
+		return nil
+	}})
+	q.push(item{device: capture.Input{Key: &capture.Key{Keysym: 'a', Down: true}}})
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	_ = streamChild(ctx, c, func([]byte) error { return nil }, nil, q, []string{"test-refused", path}, []byte("password"))
+	if b, _ := os.ReadFile(path); swiped.Load() || string(b) != "password\n" {
+		t.Fatalf("before a frame, the host acted: %v, and the child took %q", swiped.Load(), b)
 	}
 }

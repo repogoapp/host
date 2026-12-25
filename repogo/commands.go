@@ -88,7 +88,7 @@ func table() []command {
 		}},
 		{name: "switch-environment", hidden: true, run: switchCommand},
 		{name: "help", args: "[command]", summary: "This list, or one command's flags", run: runHelp},
-		{name: "simcap", args: "<udid> [universal] [headless]", summary: "Stream a booted iOS simulator's screen (run by the host for a live view)",
+		{name: "simcap", args: "<udid> [universal] [input]", summary: "Stream a booted iOS simulator's screen, or play its input (run by the host for live views)",
 			hidden: true, run: simcapCommand},
 		{name: "screencap", summary: "Stream this Mac's screen from Screen Sharing (run by the host for a live view)",
 			hidden: true, run: func(ctx context.Context, _ *flag.FlagSet, _ []string) error {
@@ -125,20 +125,20 @@ func table() []command {
 }
 
 // simcapCommand is the child process the host starts for each live view of
-// an iOS simulator, H.264 on stdout and touches on stdin, and headless for
-// an agent's input with no view open.
+// an iOS simulator, H.264 on stdout, and the one, with input, that plays
+// every view's and agent's touches and keys from stdin.
 func simcapCommand(_ context.Context, _ *flag.FlagSet, args []string) error {
-	usage := fmt.Errorf("usage: repogo simcap <udid> [universal] [headless]")
+	usage := fmt.Errorf("usage: repogo simcap <udid> [universal] [input]")
 	if len(args) < 1 || len(args) > 3 {
 		return usage
 	}
-	var universal, headless bool
+	var universal, input bool
 	for _, a := range args[1:] {
 		switch a {
 		case "universal":
 			universal = true
-		case "headless":
-			headless = true
+		case "input":
+			input = true
 		default:
 			return usage
 		}
@@ -147,7 +147,10 @@ func simcapCommand(_ context.Context, _ *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err
 	}
-	return capture.Run(dir, args[0], universal, headless, os.Stdout, os.Stdin)
+	if input {
+		return capture.RunInput(dir, args[0], universal, os.Stdout, os.Stdin)
+	}
+	return capture.Run(dir, args[0], universal, os.Stdout, os.Stdin)
 }
 
 func withYes(fs *flag.FlagSet) { fs.Bool("yes", false, "don't ask first") }

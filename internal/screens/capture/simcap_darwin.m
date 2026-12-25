@@ -31,6 +31,9 @@
 // A Mac screen (simcap_screen_start) keeps more: its text is smaller.
 static int gMaxShortSide = 720;
 static const int64_t kMinFrameGapNs = 1000000000LL / 60;
+// How early a frame may be: a 60 Hz screen's come a little unevenly, and each
+// held to the full gap would arrive late, and push the one after it later.
+static const int64_t kFrameSlackNs = 4000000LL;
 // The starting bitrate; the host's pacer moves it (simcap_bitrate).
 static int gBitRate = 4000000;
 
@@ -55,9 +58,10 @@ static NSArray<NSObject *> *gDescriptors;
 static NSMutableDictionary<NSValue *, NSUUID *> *gCallbacks;
 static uint32_t gLastSeed;
 static BOOL gHaveSeed;
-static int64_t gLastEncodeNs;
+static int64_t gNextFrameNs;  // when the next frame is due, kMinFrameGapNs apart on average
 static BOOL gTrailingPending;
 static VTCompressionSessionRef gSession;
+static BOOL gSessionIsNew;  // it hasn't encoded a frame yet
 static VTPixelTransferSessionRef gTransfer;
 // gScaledW and gScaledH are the source scaled, before any turn; gTargetW and
 // gTargetH are what the encoder takes, turned.
@@ -150,7 +154,15 @@ static void appendLength(NSMutableData *out, uint32_t length) {
 
 static void giveCreditBack(void);
 
+// When the last frame was written, INT64_MAX while one is. A slow link holds
+// the write, and with it the encoder: that wait isn't the encoder's.
+static _Atomic int64_t gFrameWritten;
+
+// The encoder is done with a frame. frameRef is the semaphore of whoever
+// waits for a session's first; signaled before the write, which a slow link
+// can hold up.
 static void encoded(void *ref, void *frameRef, OSStatus status, VTEncodeInfoFlags flags, CMSampleBufferRef sample) {
+  if (frameRef) dispatch_semaphore_signal((__bridge dispatch_semaphore_t)frameRef);
   // Nothing came out (an error, or low-latency rate control dropped the
   // frame): the host's pacer is still waiting for the frame it allowed, so
   // the credit it spent goes back, or the stream would wait forever.
@@ -190,7 +202,9 @@ static void encoded(void *ref, void *frameRef, OSStatus status, VTEncodeInfoFlag
   if (CMBlockBufferCopyDataBytes(block, 0, total, (uint8_t *)out.mutableBytes + at) != noErr) return;
   uint32_t length = CFSwapInt32HostToBig((uint32_t)(out.length - 4));
   memcpy(out.mutableBytes, &length, 4);
+  atomic_store(&gFrameWritten, INT64_MAX);
   writeAll(out);
+  atomic_store(&gFrameWritten, nowNs());
 }
 
 static void endSession(void) {
@@ -229,7 +243,7 @@ static const int64_t kEncoderCallLimitNs = 3 * NSEC_PER_SEC;
 static _Atomic int64_t gEncoderCallSince;
 
 // Runs call, one call into the encoder, on this thread. If it hasn't returned
-// within kEncoderCallLimitNs this process ends: the call can't be cancelled,
+// within kEncoderCallLimitNs, frame writes aside, this process ends: the call can't be cancelled,
 // and the thread it holds would hold every frame after.
 static void withEncoder(void (^call)(void)) {
   static dispatch_source_t watchdog;
@@ -241,7 +255,7 @@ static void withEncoder(void (^call)(void)) {
                               NSEC_PER_SEC / 10);
     dispatch_source_set_event_handler(watchdog, ^{
       int64_t since = atomic_load(&gEncoderCallSince);
-      if (since == 0 || nowNs() - since < kEncoderCallLimitNs) return;
+      if (since == 0 || nowNs() - MAX(since, atomic_load(&gFrameWritten)) < kEncoderCallLimitNs) return;
       fprintf(stderr, "the video encoder stopped answering\n");
       _exit(SIMCAP_EXIT_ENCODER_STALLED);
     });
@@ -260,6 +274,27 @@ static OSStatus createSession(NSDictionary *spec, VTCompressionSessionRef *sessi
                                         (__bridge CFDictionaryRef)spec, NULL, NULL, encoded, NULL, session);
   });
   return status;
+}
+
+static NSDictionary *lowLatencySpec(void) {
+  return @{
+    (__bridge NSString *)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: @YES,
+    (__bridge NSString *)kVTVideoEncoderSpecification_EnableLowLatencyRateControl: @YES,
+  };
+}
+
+// With a session of its own, off gQueue. A process's first session takes
+// 170 ms or more, which the first picture would wait for.
+void simcap_warm(void) {
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+    VTCompressionSessionRef session = NULL;
+    if (VTCompressionSessionCreate(NULL, 720, 720, kCMVideoCodecType_H264,
+                                   (__bridge CFDictionaryRef)lowLatencySpec(), NULL, NULL, NULL, NULL, &session) != noErr)
+      return;
+    VTCompressionSessionPrepareToEncodeFrames(session);
+    VTCompressionSessionInvalidate(session);
+    CFRelease(session);
+  });
 }
 
 // An encoder for the source's size, scaled so its short side is at most 720
@@ -289,10 +324,7 @@ static BOOL ensureSession(size_t width, size_t height) {
   // bitrate, where the default lets one swell to several times it (half
   // the largest scrolling frame, measured on an M3 Pro). Where the encoder
   // doesn't offer it, the default.
-  NSDictionary *lowLatency = @{
-    (__bridge NSString *)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: @YES,
-    (__bridge NSString *)kVTVideoEncoderSpecification_EnableLowLatencyRateControl: @YES,
-  };
+  NSDictionary *lowLatency = lowLatencySpec();
   NSDictionary *plain = @{(__bridge NSString *)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: @YES};
   BOOL isLowLatency = YES;
   if (createSession(lowLatency, &gSession) != noErr) {
@@ -315,6 +347,7 @@ static BOOL ensureSession(size_t width, size_t height) {
     VTSessionSetProperty(gSession, kVTCompressionPropertyKey_MinAllowedFrameQP, (__bridge CFNumberRef)@(gMinQP));
     VTCompressionSessionPrepareToEncodeFrames(gSession);
   });
+  gSessionIsNew = YES;
   return YES;
 }
 
@@ -364,10 +397,16 @@ static void encodePixelBuffer(CVPixelBufferRef source) {
     gForceKeyframe = NO;
   }
   __block OSStatus status;
+  // A session finishes setting up during its first frame, in the background.
+  // A changed property and a second frame meanwhile lock this process and the
+  // system's encoder against each other, so the first comes out alone.
+  dispatch_semaphore_t first = gSessionIsNew ? dispatch_semaphore_create(0) : nil;
   withEncoder(^{
     status = VTCompressionSessionEncodeFrame(gSession, frame, CMTimeMake(nowNs(), 1000000000), kCMTimeInvalid,
-                                             (__bridge CFDictionaryRef)options, NULL, NULL);
+                                             (__bridge CFDictionaryRef)options, (__bridge void *)first, NULL);
+    if (first && status == noErr) dispatch_semaphore_wait(first, DISPATCH_TIME_FOREVER);
   });
+  gSessionIsNew = gSessionIsNew && status != noErr;
   if (status == noErr && gCredit > 0) gCredit--;
   CVPixelBufferRelease(frame);
 }
@@ -465,7 +504,7 @@ void simcap_screen_start(int out, int maxShortSide, int bitRate) {
                                                             DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
 }
 
-// Encodes one frame of pixels, stride bytes a row: BGRA, or RGBA when rgba
+// Sends one frame of pixels, stride bytes a row: BGRA, or RGBA when rgba
 // (an emulator's), swapped to BGRA as they're copied.
 void simcap_encode_pixels(const void *pixels, int width, int height, int stride, int rgba) {
   // Buffers from a pool for the frame's size, made again when it changes;
@@ -583,28 +622,33 @@ static uint32_t screenID(NSObject *descriptor) {
   return ((uint32_t (*)(id, SEL))objc_msgSend)(properties, idSel);
 }
 
-// Encodes the screen when it changed, at most 60 times a second; a change
-// inside the gap is encoded when the gap ends, so the last frame of an
+static void capture(void);
+
+static void captureAfter(int64_t ns) {
+  if (gTrailingPending) return;
+  gTrailingPending = YES;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ns), gQueue, ^{
+    gTrailingPending = NO;
+    capture();
+  });
+}
+
+// Sends the screen when it changed, at most 60 times a second; a change
+// inside the gap is sent when the gap ends, so the last frame of an
 // animation is never lost.
 static void capture(void) {
   IOSurfaceRef surface = currentSurface();
   if (!surface) return;
   uint32_t seed = IOSurfaceGetSeed(surface);
   if (gHaveSeed && seed == gLastSeed) return;
-  int64_t wait = gLastEncodeNs + kMinFrameGapNs - nowNs();
-  if (wait > 0) {
-    if (!gTrailingPending) {
-      gTrailingPending = YES;
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, wait), gQueue, ^{
-        gTrailingPending = NO;
-        capture();
-      });
-    }
+  int64_t now = nowNs();
+  if (gNextFrameNs - now > kFrameSlackNs) {
+    captureAfter(gNextFrameNs - now);
     return;
   }
   gLastSeed = seed;
   gHaveSeed = YES;
-  gLastEncodeNs = nowNs();
+  gNextFrameNs = MAX(gNextFrameNs, now) + kMinFrameGapNs;
   sawChange();
   encodeSurface(surface);
 }
@@ -652,7 +696,7 @@ static IndigoKeyFn gKey;
 static NSObject *gHID;
 static NSObject *gDevice;
 static uint32_t gEdge;
-// Universal HID capabilities (iOS 27); NULL when touches and keys go through
+// Universal HID capabilities (iOS 26 and later); NULL when touches and keys go through
 // Indigo. gVendor carries Device Hub's controls: hinge, physical orientation.
 static void *gDigitizer, *gKeyboard, *gVendor;
 static const char *gUDID;
@@ -974,6 +1018,12 @@ static void readPanels(NSObject *device) {
   gIntegratedPanels = integrated;
 }
 
+static void tellDisplay(uint32_t screen, int32_t rotation) {
+  // A comparison alone is an int, which JSON says as 1: the host reads a bool.
+  BOOL foldable = gIntegratedPanels == 2;
+  tellHost(@{@"display": @{@"screen": @(screen), @"rotation": @(rotation), @"foldable": @(foldable)}});
+}
+
 // Follows the active panel and its turn, telling the host when either changes.
 static void watchDisplays(void) {
   dispatch_queue_t poll = dispatch_queue_create("app.repogo.simcap.displays", DISPATCH_QUEUE_SERIAL);
@@ -993,7 +1043,7 @@ static void watchDisplays(void) {
       gHaveSeed = NO;
       capture();
     });
-    tellHost(@{@"display": @{@"screen": @(screen), @"rotation": @(rotation), @"foldable": gIntegratedPanels == 2 ? @YES : @NO}});
+    tellDisplay(screen, rotation);
   });
   dispatch_resume(timer);
   // Lives as long as simcap does.
@@ -1004,25 +1054,53 @@ static void watchDisplays(void) {
 // MARK: - Lifecycle
 
 // Finds the device's Universal HID digitizer and keyboard, saying on stderr
-// when this build or this Xcode can't.
-static void setUpUniversalHID(const char *udid) {
+// when this build or this Xcode can't. False when the simulator never
+// answered: the rest would wait as long for nothing.
+static BOOL setUpUniversalHID(const char *udid) {
+  bool timedOut = false;
   if (SSCoreDeviceDigitizerAvailable()) {
     gDigitizer = simcap_uhid_capability(udid, "$s10CoreDevice29UniversalHIDServiceCapabilityVN",
-                                        "$s10CoreDevice29UniversalHIDServiceCapabilityVAA0bE0AAWP");
+                                        "$s10CoreDevice29UniversalHIDServiceCapabilityVAA0bE0AAWP", &timedOut);
   }
-  if (SSCoreDeviceKeyboardAvailable()) {
+  if (!timedOut && SSCoreDeviceKeyboardAvailable()) {
     gKeyboard = simcap_uhid_capability(udid, "$s10CoreDevice21KeyboardHIDCapabilityVN",
-                                       "$s10CoreDevice21KeyboardHIDCapabilityVAA0B10CapabilityAAWP");
+                                       "$s10CoreDevice21KeyboardHIDCapabilityVAA0B10CapabilityAAWP", &timedOut);
   }
+  if (timedOut) return NO;
   if (!gDigitizer) fprintf(stderr, "simcap: no touch input: Universal HID has no digitizer for this device\n");
   gVendor = simcap_uhid_capability(udid, "$s10CoreDevice26VendorDefinedHIDCapabilityVN",
-                                   "$s10CoreDevice26VendorDefinedHIDCapabilityVAA0B10CapabilityAAWP");
-  if (SSCoreDeviceDisplayAvailable()) watchDisplays();
+                                   "$s10CoreDevice26VendorDefinedHIDCapabilityVAA0B10CapabilityAAWP", &timedOut);
+  return YES;
 }
 
-int simcap_start(const char *developer_dir, const char *udid, int universal, int headless, int out, char *err,
-                 int err_len) {
+// Ends the process with its simulator: a capture would hold its last picture,
+// and input play into nothing even once the simulator is up again.
+static void followState(NSObject *device) {
+  static dispatch_source_t timer;
+  timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+  dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 4);
+  dispatch_source_set_event_handler(timer, ^{
+    if ([[device valueForKey:@"stateString"] isEqual:@"Booted"]) return;
+    fprintf(stderr, "the simulator shut down\n");
+    _exit(1);
+  });
+  dispatch_resume(timer);
+}
+
+// What a capture and an input process both start from: the booted device, its
+// panels, and which one is lit, told to the host.
+static int openDevice(const char *developer_dir, const char *udid, int universal, int out, char *err, int err_len) {
   @autoreleasepool {
+    gUDID = strdup(udid);
+    // CoreDevice takes over 100 ms to say which panel is lit: asked while the
+    // simulator is found.
+    __block uint32_t screen = 0;
+    __block int32_t rotation = 0;
+    __block BOOL lit = NO;
+    dispatch_group_t asked = dispatch_group_create();
+    dispatch_group_async(asked, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+      lit = universal && SSCoreDeviceDisplayAvailable() && simcap_uhid_display(gUDID, &screen, &rotation);
+    });
     NSString *developerDir = @(developer_dir);
     if (!dlopen("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator", RTLD_NOW))
       return fail(err, err_len, -1, @"CoreSimulator isn't installed");
@@ -1046,37 +1124,46 @@ int simcap_start(const char *developer_dir, const char *udid, int universal, int
     gQueue = dispatch_queue_create("app.repogo.simcap", dispatch_queue_attr_make_with_qos_class(
                                                            DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
     gDevice = device;
-    gUDID = strdup(udid);
+    followState(device);
     readPanels(device);
     // The active panel and its turn before the first frame: sent after it, the
     // phone painted the frame unturned (or the other panel's) and then flipped.
-    uint32_t screen = 0;
-    int32_t rotation = 0;
-    if (universal && SSCoreDeviceDisplayAvailable() && simcap_uhid_display(udid, &screen, &rotation)) {
+    dispatch_group_wait(asked, DISPATCH_TIME_FOREVER);
+    if (lit) {
       atomic_store(&gActiveScreen, screen);
       // Turned from the first frame: the host's own turn comes after it, and
       // a still screen sends no frame of its own until something moves.
       gTurn = (((int)rotation % 360 + 360) % 360) / 90;
-      tellHost(@{@"display": @{@"screen": @(screen), @"rotation": @(rotation), @"foldable": gIntegratedPanels == 2 ? @YES : @NO}});
+      tellDisplay(screen, rotation);
     }
-    // Headless, for an agent's input with no one watching: no frames, so
-    // nothing is encoded, and the rest (input, the panel's turn) as a view has.
-    if (!headless) {
-      __block int code = 0;
-      dispatch_sync(gQueue, ^{
-        code = wireFramebuffer(err, err_len);
-        if (code == 0) capture();  // the first frame, before anything changes
-      });
-      if (code != 0) return code;
-    }
-    // Reading the screen is best-effort: a view still streams without it.
-    if (simax_start((__bridge void *)device, developer_dir) != 0)
-      fprintf(stderr, "simcap: can't read this simulator's screen by label\n");
-    setUpHID(device);
-    if (universal) setUpUniversalHID(udid);
-    openButtonLink();
     return 0;
   }
+}
+
+int simcap_start(const char *developer_dir, const char *udid, int universal, int out, char *err, int err_len) {
+  simcap_warm();
+  __block int code = openDevice(developer_dir, udid, universal, out, err, err_len);
+  if (code != 0) return code;
+  dispatch_sync(gQueue, ^{
+    code = wireFramebuffer(err, err_len);
+    if (code == 0) capture();  // the first frame, before anything changes
+  });
+  if (code == 0 && universal && SSCoreDeviceDisplayAvailable()) watchDisplays();
+  return code;
+}
+
+int simcap_input_start(const char *developer_dir, const char *udid, int universal, int out, char *err, int err_len) {
+  int code = openDevice(developer_dir, udid, universal, out, err, err_len);
+  if (code != 0) return code;
+  // Reading the screen is best-effort: input plays without it.
+  if (simax_start((__bridge void *)gDevice, developer_dir) != 0)
+    fprintf(stderr, "simcap: can't read this simulator's screen by label\n");
+  setUpHID(gDevice);
+  BOOL answered = !universal || setUpUniversalHID(udid);
+  if (universal && SSCoreDeviceDisplayAvailable()) watchDisplays();
+  openButtonLink();
+  if (answered) return 0;
+  return fail(err, err_len, SIMCAP_INPUT_STUCK, @"the simulator stopped taking touches and keys: restart it");
 }
 
 uint32_t simcap_active_screen(void) { return atomic_load(&gActiveScreen); }

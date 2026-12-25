@@ -111,8 +111,8 @@ func ScreenshotForAgent(path string) ([]byte, error) {
 }
 
 // knowPanel makes sure the host knows which panel a foldable shows, which
-// simctl's screenshots and recordings need: a view reports it, so one is
-// started for agents when none is open.
+// simctl's screenshots and recordings need: the simulator's input process
+// says so as it starts.
 func (c *controller) knowPanel(ctx context.Context) error {
 	c.mu.Lock()
 	known := c.activeScreen != 0 || !c.universalHID()

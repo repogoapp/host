@@ -91,15 +91,18 @@ func TestPacerWaitsForRoomInFlight(t *testing.T) {
 func TestPacerBudgetIsRateTimesRoundTrip(t *testing.T) {
 	now := time.Now()
 	for _, c := range []struct {
-		rtt  time.Duration
-		rate float64
-		want int64
+		rtt     time.Duration
+		rate    float64
+		limited bool
+		want    int64
 	}{
-		{40 * time.Millisecond, 5e6, 300_000},   // 1.5 × 5 MB/s × 40 ms
-		{40 * time.Millisecond, 2e5, minBudget}, // a slow link keeps one frame's room
-		{2 * time.Second, 50e6, maxBudget},
+		{40 * time.Millisecond, 5e6, true, 300_000},      // 1.5 × 5 MB/s × 40 ms
+		{40 * time.Millisecond, 2e5, true, minBudget},    // a slow link keeps one frame's room
+		{40 * time.Millisecond, 2e5, false, startBudget}, // little sent, so nothing says it's slow
+		{2 * time.Second, 50e6, true, maxBudget},
 	} {
 		p := newPacer()
+		p.limited = c.limited
 		// The fastest round trip and the best rate count.
 		p.rtts = []sample{{now, float64(c.rtt)}, {now, float64(3 * c.rtt)}}
 		p.rates = []sample{{now, c.rate / 2}, {now, c.rate}}
@@ -274,6 +277,7 @@ func TestPacerKeepsItsBudgetThroughAQuietSpell(t *testing.T) {
 	now := time.Now()
 	p.rtts = []sample{{now, float64(250 * time.Millisecond)}}
 	p.rates = []sample{{now, 60_000}} // a 3G link: 0.5 Mbps
+	p.limited = true
 	measured := p.budgetLocked(now)
 	if measured >= startBudget {
 		t.Fatalf("measured %d", measured)
@@ -359,5 +363,96 @@ func TestPacerResendsACreditTheEncoderNeverUsed(t *testing.T) {
 	p.wrote(10_000, true)
 	if *allowed != 3 {
 		t.Fatalf("after the frame: %d", *allowed)
+	}
+}
+
+// deliver sends a frame of size and acks it rtt later, as measured over span.
+func deliver(p *pacer, size int, rtt, span time.Duration) {
+	p.wrote(size, true)
+	now := time.Now()
+	p.pending[len(p.pending)-1].at = now.Add(-rtt)
+	p.rateFrom, p.rateFromAck = now.Add(-span), p.acked
+	p.ack(p.sent)
+}
+
+func TestPacerQuietScreenIsNotASlowLink(t *testing.T) {
+	p, _ := pacedTest(t)
+	const rtt = 40 * time.Millisecond
+	// A scroll: 100 KB in 100 ms.
+	deliver(p, 100_000, rtt, 100*time.Millisecond)
+	moving := p.budgetLocked(time.Now())
+	// Then a blinking cursor: a little, as quickly acked. The next scroll
+	// starts with the room the last one had.
+	for range 50 {
+		deliver(p, 500, rtt, 500*time.Millisecond)
+	}
+	if got := p.budgetLocked(time.Now()); got < moving*9/10 {
+		t.Fatalf("budget %d after a quiet spell, was %d", got, moving)
+	}
+	if p.limited {
+		t.Fatal("took a quiet screen for a slow link")
+	}
+}
+
+func TestPacerQuietFromTheStartLeavesRoomForMotion(t *testing.T) {
+	p, _ := pacedTest(t)
+	for range 10 {
+		deliver(p, 500, 5*time.Millisecond, 500*time.Millisecond)
+	}
+	if got := p.budgetLocked(time.Now()); got != startBudget {
+		t.Fatalf("budget %d, want %d", got, startBudget)
+	}
+}
+
+func TestPacerFollowsALinkThatGotSlower(t *testing.T) {
+	p, _ := pacedTest(t)
+	const rtt = 40 * time.Millisecond
+	deliver(p, 100_000, rtt, 50*time.Millisecond)
+	fast := p.budgetLocked(time.Now())
+	// Frames fill the budget and queue: the fast rate goes at once.
+	deliver(p, int(fast)+1, 10*rtt, 2*time.Second)
+	if got := p.budgetLocked(time.Now()); !p.limited || got >= fast/2 {
+		t.Fatalf("budget %d (limited %v) on a slower link, was %d", got, p.limited, fast)
+	}
+	// It recovers: a better rate counts at once.
+	deliver(p, 200_000, rtt, 50*time.Millisecond)
+	if got := p.budgetLocked(time.Now()); got < fast {
+		t.Fatalf("budget %d after recovering, was %d", got, fast)
+	}
+}
+
+func TestPacerSeesALinkQueuedFromTheStart(t *testing.T) {
+	p, _ := pacedTest(t)
+	// Opened mid-scroll at 1.5 Mbps: 300 KB went before the first ack started
+	// pacing, so every round trip is a queue, none faster to tell it by.
+	for range 30 {
+		p.wrote(10_000, true)
+	}
+	start := time.Now().Add(-1200 * time.Millisecond)
+	for i := range p.pending {
+		p.pending[i].at = start
+	}
+	p.ack(10_000)
+	p.rateFrom = start
+	p.ack(200_000)
+	if !p.limited {
+		t.Fatal("a second's round trip with the budget full isn't a slow link")
+	}
+}
+
+func TestPacerForgetsAWiFiHiccup(t *testing.T) {
+	p, _ := pacedTest(t)
+	const rtt = 5 * time.Millisecond
+	p.ack(0)
+	deliver(p, 40_000, rtt, 100*time.Millisecond)
+	// One stall with the budget full reads as a slow link.
+	deliver(p, startBudget+1, 200*time.Millisecond, 2*time.Second)
+	if !p.limited {
+		t.Fatal("a full budget and a slow round trip didn't limit it")
+	}
+	// Motion flows again: back to room for it.
+	deliver(p, 40_000, rtt, 100*time.Millisecond)
+	if got := p.budgetLocked(time.Now()); p.limited || got < startBudget {
+		t.Fatalf("budget %d (limited %v) after a hiccup", got, p.limited)
 	}
 }

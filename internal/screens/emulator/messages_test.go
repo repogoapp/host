@@ -11,11 +11,11 @@ func TestParseImage(t *testing.T) {
 	m := appendBytes(nil, 1, format)
 	m = appendBytes(m, 4, []byte{1, 2, 3, 4, 5, 6, 7, 8})
 	m = appendVarint(m, 5, 9)
-	f, err := ParseImage(m)
-	if err != nil || f.Width != 2 || f.Height != 1 || f.Turns != 3 || len(f.Pixels) != 8 || f.Seq != 9 {
-		t.Fatalf("ParseImage = %+v, %v", f, err)
+	f, err := parseImage(m)
+	if err != nil || f.Width != 2 || f.Height != 1 || f.Turns != 3 || len(f.Pixels) != 8 {
+		t.Fatalf("parseImage = %+v, %v", f, err)
 	}
-	if _, err := ParseImage([]byte{0x0a, 0x7f}); err == nil {
+	if _, err := parseImage([]byte{0x0a, 0x7f}); err == nil {
 		t.Error("a truncated message parsed")
 	}
 }

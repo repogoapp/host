@@ -108,19 +108,29 @@ func iosForm(name string) Form {
 }
 
 // streamIOS runs `repogo simcap` for the device: this binary again, so the
-// private SimulatorKit it loads can crash only this view.
+// private SimulatorKit it loads can crash only this view. It only captures:
+// the input all goes to the simulator's one input process.
 func streamIOS(ctx context.Context, c *controller, framed *framer, input *inputQueue) error {
 	args := []string{"simcap", c.d.ID}
 	if c.universalHID() {
 		args = append(args, "universal")
 	}
-	return streamChild(ctx, c, framed.child, framed.pace, input, args, nil)
+	defer c.sim.hold(ctx)()
+	err := streamChild(ctx, c, framed.child, framed.pace, input, args, nil)
+	if err != nil && ctx.Err() == nil {
+		// The capture leaves with its simulator, which the phone has a screen for.
+		if d, missing := find(ctx, c.d.ID); missing == nil && !d.Booted() {
+			return ErrNotRunning
+		}
+	}
+	return err
 }
 
 // universalHID reports whether the device takes touches and keys through
-// Universal HID: iOS 27 ignores the Indigo HID messages older runtimes take.
+// Universal HID: iOS 26 and later ignore the Indigo messages for those that
+// older runtimes take (checked on 26.5 with Xcode 27.2).
 func (c *controller) universalHID() bool {
-	return c.d.Platform == PlatformIOS && iosMajor(c.d.OS.Version) >= 27
+	return c.d.Platform == PlatformIOS && iosMajor(c.d.OS.Version) >= 26
 }
 
 func (c *controller) readIOS(ctx context.Context) State {
@@ -317,7 +327,7 @@ func (c *controller) rotateIOS(ctx context.Context, t Turn) error {
 			c.missed(was)
 		}
 	}
-	// Else through simcap: Device Hub's control on iOS 27, and before it
+	// Else through simcap: Device Hub's control on iOS 26, and before it
 	// Simulator.app's own event, which needs Simulator.app running.
 	if !c.universalHID() && exec.Command("pgrep", "-xq", "Simulator").Run() != nil {
 		return errors.New("Open Simulator on the Mac to rotate.")
@@ -343,6 +353,9 @@ func (c *controller) aimAt(orientation int) (was int) {
 	views := slices.Clone(c.views)
 	turn := c.turnInput()
 	c.mu.Unlock()
+	if c.sim != nil {
+		c.sim.turn(turn)
+	}
 	for _, v := range views {
 		v.forward(turn)
 	}

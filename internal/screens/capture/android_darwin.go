@@ -25,6 +25,7 @@ import (
 // a simulator's, as frames on out. Touches, keys and buttons from in go
 // into the emulator in order, through the same port.
 func RunAndroid(ctx context.Context, consolePort int, out *os.File, in io.Reader) error {
+	C.simcap_warm()
 	endpoint, err := emulator.Find(consolePort)
 	if err != nil {
 		return err
@@ -43,7 +44,7 @@ func RunAndroid(ctx context.Context, consolePort int, out *os.File, in io.Reader
 		// Closing sends what was written, the lift below too, before the view ends.
 		defer events.Close()
 		lines := bufio.NewScanner(in)
-		var player androidPlayer
+		player := androidPlayer{width: endpoint.Width, height: endpoint.Height}
 		for lines.Scan() {
 			var input Input
 			if json.Unmarshal(lines.Bytes(), &input) != nil || !input.Valid() {
@@ -68,12 +69,7 @@ func RunAndroid(ctx context.Context, consolePort int, out *os.File, in io.Reader
 			events.Send(emulator.TouchInput(emulator.Touch{X: player.x, Y: player.y}))
 		}
 	}()
-	err = client.Stream(ctx, "streamScreenshot", emulator.ScreenFormat(0, 0), func(m []byte) error {
-		frame, err := emulator.ParseImage(m)
-		// An inactive display sends an empty frame; the last one stays.
-		if err != nil || frame.Width == 0 || len(frame.Pixels) < frame.Width*frame.Height*4 {
-			return nil
-		}
+	err = client.Screen(ctx, func(frame emulator.Frame) error {
 		if s := shape.Load(); s == nil || s.width != frame.Width || s.height != frame.Height || s.turns != frame.Turns {
 			shape.Store(&frameShape{width: frame.Width, height: frame.Height, turns: frame.Turns})
 		}
@@ -93,14 +89,17 @@ type frameShape struct {
 	width, height, turns int
 }
 
-// panel maps a point on the frame, as fractions of it, to the touch
-// panel's own pixels: the emulator draws its display turned as the device
-// is held, but takes touches in the panel's upright coordinates (checked
-// upside down and turned a quarter, 11-14).
-func (s frameShape) panel(fx, fy float64) (int, int) {
-	w, h := s.width, s.height
-	if s.turns%2 == 1 {
-		w, h = h, w
+// panel maps a point on the frame, as fractions of it, to the touch panel's
+// own pixels: the emulator draws its display turned as it's held, but takes
+// touches upright (checked 11-14). The panel is w by h, zero for the frame's
+// size; folded, the emulator measures touches on the cover as if it were the
+// inner screen (checked 12-23).
+func (s frameShape) panel(fx, fy float64, w, h int) (int, int) {
+	if w <= 0 || h <= 0 {
+		w, h = s.width, s.height
+		if s.turns%2 == 1 {
+			w, h = h, w
+		}
 	}
 	switch s.turns {
 	case 1:
@@ -115,14 +114,16 @@ func (s frameShape) panel(fx, fy float64) (int, int) {
 
 // androidPlayer turns the phone's input into the emulator's input events.
 type androidPlayer struct {
-	x, y int
-	down bool
+	// The touch panel's size, zero when it's the frame's.
+	width, height int
+	x, y          int
+	down          bool
 }
 
 func (p *androidPlayer) events(in Input, shape *frameShape) [][]byte {
 	var out [][]byte
 	if in.Touch != "" && shape != nil {
-		x, y := shape.panel(in.X, in.Y)
+		x, y := shape.panel(in.X, in.Y, p.width, p.height)
 		pressure := 1
 		if in.Touch == "up" || in.Touch == "cancel" {
 			pressure, x, y = 0, p.x, p.y

@@ -1,11 +1,13 @@
 package screens
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"log/slog"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/emit"
@@ -186,9 +188,12 @@ func TestIOS27OffersTypingOnlyWithUniversalHID(t *testing.T) {
 	if !slices.Contains(c.controls(), ControlOnscreenKeyboard) {
 		t.Fatalf("controls %v lack the on-screen keyboard", c.controls())
 	}
-	old, _ := testController(Screen{Kind: KindSimulator, Platform: PlatformIOS, OS: OS{Name: "iOS", Version: "26.3"}})
-	if old.universalHID() || !slices.Contains(old.buttons(), ButtonLock) {
-		t.Fatal("iOS 26 keeps its Indigo buttons")
+	// iOS 26 takes touches and keys as 27 does, and its buttons as before.
+	for version, universal := range map[string]bool{"26.5": true, "18.2": false} {
+		old, _ := testController(Screen{Kind: KindSimulator, Platform: PlatformIOS, OS: OS{Name: "iOS", Version: version}})
+		if old.universalHID() != universal || !slices.Contains(old.buttons(), ButtonLock) {
+			t.Fatalf("iOS %s: universal %v, buttons %v", version, old.universalHID(), old.buttons())
+		}
 	}
 }
 
@@ -328,5 +333,29 @@ func TestParseOrientationReadsDevicectl(t *testing.T) {
 		if _, ok := parseOrientation(out); ok {
 			t.Fatalf("parseOrientation(%q) read an orientation", out)
 		}
+	}
+}
+
+// A screen just found running opens without the devices being listed again;
+// one found a while ago is checked.
+func TestLookupTrustsAScreenJustSeen(t *testing.T) {
+	m := NewManager(&fakeEvents{}, slog.New(slog.DiscardHandler))
+	c := newController(Screen{ID: "sim", Kind: KindSimulator, Platform: PlatformIOS}, m)
+	m.controllers["sim"] = c
+	// Listing fails or finds no such device either way.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	c.seenAt = time.Now()
+	if got, made, err := m.lookup(ctx, "sim"); got != c || made || err != nil {
+		t.Fatalf("just seen: %v, made %v, %v; want the same controller", got, made, err)
+	}
+	c.seenAt = time.Now().Add(-seenFor)
+	if _, _, err := m.lookup(ctx, "sim"); err == nil {
+		t.Fatal("a screen seen a while ago wasn't checked again")
+	}
+	m.forget("sim")
+	if _, _, err := m.lookup(ctx, "sim"); err == nil {
+		t.Fatal("a screen that shut down was still found")
 	}
 }

@@ -2,6 +2,7 @@ package vnc
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/md5"
@@ -70,7 +71,7 @@ func TestASilentServerIsNotResponding(t *testing.T) {
 			defer conn.Close()
 		}
 	}()
-	_, err = Dial(t.Context(), l.Addr().String(), "me", "pw")
+	_, err = Connect(t.Context(), l.Addr().String())
 	if !errors.Is(err, ErrNotResponding) {
 		t.Fatalf("err %v", err)
 	}
@@ -134,5 +135,61 @@ func TestSnapshotIsACopy(t *testing.T) {
 	c.Screen[0] = 9
 	if w != 2 || h != 1 || pixels[0] != 1 || len(pixels) != 8 {
 		t.Fatalf("snapshot %v %dx%d", pixels, w, h)
+	}
+}
+
+// Connecting gets the server's half of the sign-in with no password sent;
+// SignIn then goes on from there, or says the server refused it.
+func TestSignInGoesOnFromConnect(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		signedIn := make(chan int, 1)
+		go func() {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			_, _ = conn.Write([]byte("RFB 003.889\n"))
+			_, _ = io.ReadFull(conn, make([]byte, 12))
+			_, _ = conn.Write([]byte{1, securityApple})
+			_, _ = io.ReadFull(conn, make([]byte, 1))
+			// Generator 5, a 16-byte prime and the server's key.
+			_, _ = conn.Write(append([]byte{0, 5, 0, 16}, append(bytes.Repeat([]byte{0xfb}, 16), bytes.Repeat([]byte{7}, 16)...)...))
+			n, _ := io.ReadFull(conn, make([]byte, 128+16))
+			signedIn <- n
+			if refused {
+				_, _ = conn.Write([]byte{0, 0, 0, 1})
+				return
+			}
+			_, _ = conn.Write([]byte{0, 0, 0, 0})
+			_, _ = io.ReadFull(conn, make([]byte, 1))
+			_, _ = conn.Write(append([]byte{0, 4, 0, 2}, make([]byte, 20)...))
+			_, _ = io.Copy(io.Discard, conn)
+		}()
+		c, err := Connect(t.Context(), l.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-signedIn:
+			t.Fatal("something was sent before SignIn")
+		case <-time.After(20 * time.Millisecond):
+		}
+		err = c.SignIn("me", "pw")
+		if refused {
+			if !errors.Is(err, ErrRefused) {
+				t.Fatalf("refused: %v", err)
+			}
+			continue
+		}
+		if w, h := c.Size(); err != nil || w != 4 || h != 2 {
+			t.Fatalf("signed in: %v, %dx%d, want 4x2", err, w, h)
+		}
+		c.Close()
 	}
 }

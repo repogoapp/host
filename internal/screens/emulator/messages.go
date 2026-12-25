@@ -12,32 +12,33 @@ import (
 type Frame struct {
 	Width, Height int
 	Pixels        []byte
-	Seq           uint32
 	// Turns is the device's physical turn the frame is drawn at, in quarter
 	// turns (0 portrait, 1 landscape, 2 upside down, 3 the other landscape):
 	// the emulator draws its display as someone holding it would see it.
 	Turns int
 }
 
-// Formats for ImageFormat.format.
-const formatRGBA8888 = 1
+// Values for ImageFormat.format and ImageTransport.channel.
+const (
+	formatRGBA8888 = 1
+	transportMMAP  = 1
+)
 
-// ScreenFormat asks for RGBA frames of the main display, scaled to fit
-// width by height (0 for the display's own size).
-func ScreenFormat(width, height int) []byte {
-	var m []byte
-	m = appendVarint(m, 1, formatRGBA8888)
-	if width > 0 {
-		m = appendVarint(m, 3, uint64(width))
+// screenFormat asks for RGBA frames of the main display at its own size,
+// written into the shared file at handle, a file:/// URL, or sent in the
+// messages when it's empty.
+func screenFormat(handle string) []byte {
+	if handle == "" {
+		return appendVarint(nil, 1, formatRGBA8888)
 	}
-	if height > 0 {
-		m = appendVarint(m, 4, uint64(height))
-	}
-	return m
+	transport := appendVarint(nil, 1, transportMMAP)
+	transport = appendBytes(transport, 2, []byte(handle))
+	return appendBytes(appendVarint(nil, 1, formatRGBA8888), 6, transport)
 }
 
-// ParseImage reads an Image: its format's size and its pixels.
-func ParseImage(m []byte) (Frame, error) {
+// parseImage reads an Image: its format's size, and its pixels unless they
+// were written to shared memory.
+func parseImage(m []byte) (Frame, error) {
 	var f Frame
 	err := fields(m, func(num int, value uint64, data []byte) {
 		switch num {
@@ -66,8 +67,6 @@ func ParseImage(m []byte) (Frame, error) {
 			}
 		case 4:
 			f.Pixels = data
-		case 5:
-			f.Seq = uint32(value)
 		}
 	})
 	return f, err

@@ -29,6 +29,10 @@ type Client struct {
 	r      *bufio.Reader
 	writeM sync.Mutex
 
+	// The server's half of the sign-in, for SignIn.
+	generator        uint16
+	prime, serverKey []byte
+
 	// Screen is the screen's pixels, BGRA, Width*4 bytes a row; only Run's
 	// frame callback may read it, and Snapshot elsewhere.
 	Screen        []byte
@@ -92,8 +96,13 @@ var (
 	drainFor   = 250 * time.Millisecond
 )
 
-// Dial connects to addr and signs in as the Mac account user with password.
-func Dial(ctx context.Context, addr, user, password string) (*Client, error) {
+// signInWait is how long the server has for each half of the sign-in.
+const signInWait = 10 * time.Second
+
+// Connect reaches the server at addr and takes its half of Apple's sign-in,
+// which needs no password and can take a cold server half a second; SignIn
+// goes on from there.
+func Connect(ctx context.Context, addr string) (*Client, error) {
 	c, err := greet(ctx, addr)
 	if errors.Is(err, ErrNotResponding) {
 		select {
@@ -106,13 +115,23 @@ func Dial(ctx context.Context, addr, user, password string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.conn.SetDeadline(time.Now().Add(10 * time.Second))
-	if err := c.handshake(user, password); err != nil {
+	c.conn.SetDeadline(time.Now().Add(signInWait))
+	if err := c.askSignIn(); err != nil {
 		c.conn.Close()
 		return nil, err
 	}
-	c.conn.SetDeadline(time.Time{})
 	return c, nil
+}
+
+// SignIn signs in as the Mac account user with password, closing the
+// connection when it can't.
+func (c *Client) SignIn(user, password string) error {
+	c.conn.SetDeadline(time.Now().Add(signInWait))
+	if err := c.signIn(user, password); err != nil {
+		c.conn.Close()
+		return err
+	}
+	return c.conn.SetDeadline(time.Time{})
 }
 
 // greet connects and reads the server's version greeting; a server that
@@ -155,7 +174,8 @@ func (c *Client) finish() {
 	_ = c.conn.SetReadDeadline(time.Now().Add(drainFor))
 }
 
-func (c *Client) handshake(user, password string) error {
+// askSignIn asks for Apple's account sign-in and reads the keys it's made with.
+func (c *Client) askSignIn() error {
 	if _, err := c.conn.Write([]byte(versionReply)); err != nil {
 		return err
 	}
@@ -173,7 +193,33 @@ func (c *Client) handshake(user, password string) error {
 	if !contains(types, securityApple) {
 		return ErrNoSignIn
 	}
-	if err := c.signInApple(user, password); err != nil {
+	if _, err := c.conn.Write([]byte{securityApple}); err != nil {
+		return err
+	}
+	var head struct{ Generator, KeyLength uint16 }
+	if err := binary.Read(c.r, binary.BigEndian, &head); err != nil {
+		return err
+	}
+	c.generator = head.Generator
+	c.prime = make([]byte, head.KeyLength)
+	c.serverKey = make([]byte, head.KeyLength)
+	if _, err := io.ReadFull(c.r, c.prime); err != nil {
+		return err
+	}
+	_, err = io.ReadFull(c.r, c.serverKey)
+	return err
+}
+
+// signIn sends the account, then starts the session: its size, and the
+// pixels and encodings wanted. The server sent a Diffie-Hellman group and its
+// public key; the MD5 of the shared secret keys AES-128-ECB, which encrypts
+// the user and password, sent with the client's public key.
+func (c *Client) signIn(user, password string) error {
+	credentials, clientKey, err := AppleCredentials(c.generator, c.prime, c.serverKey, user, password)
+	if err != nil {
+		return err
+	}
+	if _, err := c.conn.Write(append(credentials, clientKey...)); err != nil {
 		return err
 	}
 	var result uint32
@@ -207,33 +253,6 @@ func (c *Client) handshake(user, password string) error {
 		message = binary.BigEndian.AppendUint32(message, uint32(e))
 	}
 	return c.write(append(format, message...))
-}
-
-// signInApple is Apple's account sign-in: the server sends a Diffie-Hellman
-// group and its public key; the MD5 of the shared secret keys AES-128-ECB,
-// which encrypts the user and password, sent with the client's public key.
-func (c *Client) signInApple(user, password string) error {
-	if _, err := c.conn.Write([]byte{securityApple}); err != nil {
-		return err
-	}
-	var head struct{ Generator, KeyLength uint16 }
-	if err := binary.Read(c.r, binary.BigEndian, &head); err != nil {
-		return err
-	}
-	prime := make([]byte, head.KeyLength)
-	serverKey := make([]byte, head.KeyLength)
-	if _, err := io.ReadFull(c.r, prime); err != nil {
-		return err
-	}
-	if _, err := io.ReadFull(c.r, serverKey); err != nil {
-		return err
-	}
-	credentials, clientKey, err := AppleCredentials(head.Generator, prime, serverKey, user, password)
-	if err != nil {
-		return err
-	}
-	_, err = c.conn.Write(append(credentials, clientKey...))
-	return err
 }
 
 // AppleCredentials is the client's half of Apple's sign-in: the encrypted

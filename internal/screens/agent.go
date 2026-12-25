@@ -139,9 +139,6 @@ type agentState struct {
 	closed bool
 	// movedAt is when a fold or turn was last asked for; c.mu.
 	movedAt time.Time
-	// headless is the input path started for agents when no live view was
-	// open (iOS); c.mu.
-	headless *headlessView
 	// android reads an emulator's screen; lock.
 	android *axHelper
 	// recording is the screen's recording while it runs; c.mu.

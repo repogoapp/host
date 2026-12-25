@@ -111,16 +111,17 @@ func (m *Manager) current(ctx context.Context, id string) (*controller, error) {
 }
 
 // lookup finds the screen's controller, or makes it, its settings not yet
-// read: made says which. One with a live view open is running, so it skips listing the
-// devices. A screen seen shut down, or started again since, loses its
-// controller: what the host set on it went with that run.
+// read: made says which. One with a live view open, or seen running within
+// seenFor, skips listing the devices. A screen seen shut down, or started
+// again since, loses its controller: what the host set on it went with that run.
 func (m *Manager) lookup(ctx context.Context, id string) (c *controller, made bool, err error) {
 	m.mu.Lock()
-	if c := m.controllers[id]; c != nil && c.streaming() {
+	if c := m.controllers[id]; c != nil && (time.Since(c.seenAt) < seenFor || c.streaming()) {
 		m.mu.Unlock()
 		return c, false, nil
 	}
 	m.mu.Unlock()
+	asked := time.Now()
 	d, err := find(ctx, id)
 	if err != nil {
 		return nil, false, err
@@ -133,10 +134,15 @@ func (m *Manager) lookup(ctx context.Context, id string) (c *controller, made bo
 	m.mu.Lock()
 	old := m.controllers[id]
 	if old != nil && old.d.serial == d.serial && old.d.run == d.run {
+		old.seenAt = asked
 		m.mu.Unlock()
 		return old, false, nil
 	}
 	c = newController(d, m)
+	c.seenAt = asked
+	if old != nil && c.sim != nil {
+		c.sim.prev = old.sim
+	}
 	m.controllers[id] = c
 	m.mu.Unlock()
 	// The last run's recording, input view and reader are for a screen
@@ -146,6 +152,11 @@ func (m *Manager) lookup(ctx context.Context, id string) (c *controller, made bo
 	}
 	return c, true, nil
 }
+
+// seenFor is how long a screen found running is taken to be still: a phone
+// opening one asks for its settings, then its video about half a second
+// later, and the video needn't wait for the devices to be listed again.
+const seenFor = 2 * time.Second
 
 // runOf names this run of a booted screen, so one started again outside the
 // host is told from the last: the time a simulator's launchd started, or
@@ -188,8 +199,12 @@ type ViewResult struct {
 // View joins the device to the screen's room and returns its state, read
 // again so a change made outside the app shows.
 func (m *Manager) View(ctx context.Context, d device.ID, id string) (ViewResult, error) {
-	if _, err := m.current(ctx, id); err != nil {
+	c, err := m.current(ctx, id)
+	if err != nil {
 		return ViewResult{}, err
+	}
+	if c.d.Kind == KindDisplay && displayNeedsPassword && !c.streaming() {
+		c.spare.start(ctx, []string{"screencap"}, spareFor)
 	}
 	snap := m.events.Join(d, room(id))
 	var out ViewResult
@@ -224,6 +239,9 @@ type controller struct {
 	d   Screen
 	m   *Manager
 	adb string
+	// seenAt is when the devices were last listed with it running; the
+	// manager's mu guards it.
+	seenAt time.Time
 
 	// publishMu orders the view's pushes, taken before mu: a push is a
 	// socket write, which mustn't hold up the frames reading mu.
@@ -250,13 +268,17 @@ type controller struct {
 	activeScreen uint32
 	// displayChangedAt is when simcap last reported a new panel or turn.
 	displayChangedAt time.Time
-	// views are the open live views, newest last: an action that needs the
-	// device's input path takes the newest.
+	// views are the open live views, newest last: a Mac's action that needs
+	// an input path takes the newest.
 	views []*liveView
 	// commands are simcap actions waiting for it to say they're done.
 	nextCommand int
 	commands    map[int]chan commandDone
 
+	// sim plays a simulator's input; nil for any other screen.
+	sim *simInput
+	// spare is a Mac screen's capture waiting for its stream.
+	spare spareCapture
 	// agent is what an agent or the CLI drives the screen with: see agent.go.
 	agent agentState
 
@@ -272,7 +294,8 @@ type controller struct {
 	refresh chan struct{}
 }
 
-// liveView is one open /stream: forward writes to its device's input path.
+// liveView is one open /stream: forward writes to its capture, which on a
+// Mac plays input too.
 type liveView struct {
 	phone   string
 	done    <-chan struct{}
@@ -285,6 +308,9 @@ func newController(d Screen, m *Manager) *controller {
 	if d.Platform == PlatformAndroid {
 		c.adb = androidTool("platform-tools", "adb")
 		c.foldable = hasHinge(d.ID)
+	}
+	if d.Kind == KindSimulator && d.Platform == PlatformIOS {
+		c.sim = &simInput{c: c}
 	}
 	return c
 }
@@ -340,10 +366,10 @@ func (c *controller) buttons() []HardwareButton {
 		return []HardwareButton{}
 	case c.d.Platform == PlatformAndroid:
 		return []HardwareButton{ButtonHome, ButtonBack, ButtonRecents, ButtonLock, ButtonVolumeUp, ButtonVolumeDown}
-	case !c.universalHID():
+	case iosMajor(c.d.OS.Version) < 27:
 		return []HardwareButton{ButtonHome, ButtonAppSwitcher, ButtonLock, ButtonSiri, ButtonVolumeUp, ButtonVolumeDown}
 	}
-	// iOS 27 takes its buttons as Indigo messages, which it ignores.
+	// The rest are Indigo messages, which iOS 27 ignores.
 	return []HardwareButton{ButtonHome, ButtonAppSwitcher}
 }
 
@@ -409,13 +435,8 @@ func (c *controller) open(forward func(capture.Input) error) (close func()) {
 func (c *controller) openView(v *liveView) func() {
 	c.mu.Lock()
 	c.views = append(c.views, v)
-	turn := c.turnInput()
-	// A simcap that reports its panel starts at the panel's own turn, which
-	// a turn from here would undo with a guess (portrait, for a device just
-	// met) or a stale one; only a turn the host made itself is sent.
-	guessed := c.displayed || c.rotation == 0
 	c.mu.Unlock()
-	if c.d.Platform == PlatformIOS && c.d.Kind == KindSimulator && !guessed {
+	if turn, ok := c.madeTurn(); ok {
 		v.forward(turn)
 	}
 	return func() {
@@ -446,6 +467,16 @@ func (c *controller) turnInput() capture.Input {
 	return capture.Input{Action: capture.ActionTurn, Value: strconv.Itoa(((c.rotation/90)%4 + 4) % 4)}
 }
 
+// madeTurn is the turn a simcap just started is told: only one the host made
+// itself. A simcap that reports its panel starts at the panel's own, which a
+// turn from here would undo with a guess (portrait, for a device just met) or
+// a stale one.
+func (c *controller) madeTurn() (capture.Input, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.turnInput(), c.sim != nil && !c.displayed && c.rotation != 0
+}
+
 // showTurn has every open view turn its frames to the rotation and send one
 // now: a still screen (the Home screen, which doesn't turn with the device)
 // sends none of its own, so it would keep its unturned shape until
@@ -455,6 +486,9 @@ func (c *controller) showTurn() {
 	views := slices.Clone(c.views)
 	turn := c.turnInput()
 	c.mu.Unlock()
+	if c.sim != nil {
+		c.sim.turn(turn)
+	}
 	for _, v := range views {
 		v.forward(turn)
 		v.forward(capture.Input{Action: capture.ActionKeyframe})
@@ -464,9 +498,8 @@ func (c *controller) showTurn() {
 // commandWait is how long simcap may take to carry out an action.
 const commandWait = 10 * time.Second
 
-// command sends an action to simcap and waits for it to say it's done:
-// through the newest live view, or a headless one when none is open (a
-// fold from the CLI or an agent).
+// command sends an action to the simulator's input process and waits for it
+// to say it's done.
 func (c *controller) command(ctx context.Context, in capture.Input) error {
 	path, err := c.inputPath(ctx)
 	if err != nil {
@@ -510,7 +543,7 @@ func (c *controller) commandVia(ctx context.Context, path func(capture.Input) er
 }
 
 // fromSimcap takes a message simcap sent the host: the active panel and its
-// turn, or that an action finished.
+// turn, that its input plays, or that an action finished.
 func (c *controller) fromSimcap(message []byte) {
 	var m struct {
 		Display *struct {
@@ -518,6 +551,11 @@ func (c *controller) fromSimcap(message []byte) {
 			Rotation int    `json:"rotation"`
 			Foldable bool   `json:"foldable"`
 		} `json:"display"`
+		// Input is the input process playing input, all but touches and keys
+		// with an error.
+		Input *struct {
+			Error string `json:"error"`
+		} `json:"input"`
 		Done *struct {
 			ID    int             `json:"id"`
 			Error string          `json:"error"`
@@ -539,6 +577,9 @@ func (c *controller) fromSimcap(message []byte) {
 			done <- commandDone{err: err, data: d.Data}
 		}
 		return
+	}
+	if m.Input != nil && c.sim != nil {
+		c.sim.ready(m.Input.Error)
 	}
 	if m.Display == nil {
 		return

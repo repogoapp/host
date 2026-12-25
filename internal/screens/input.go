@@ -5,26 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/repogoapp/host/internal/screens/capture"
 )
 
-// Agents' input to a screen: on iOS through the newest live view's simcap,
-// or a headless one started when none is open; on Android as `input`
-// commands over adb.
-
-// headlessView is a simcap child with no frames, kept while agents use it.
-type headlessView struct {
-	cancel context.CancelFunc
-	used   atomic.Int64
-}
-
-// headlessIdle is how long an unused headless view stays.
-const headlessIdle = 2 * time.Minute
+// Agents' input to a screen: on iOS through the simulator's input process
+// (simInput), as a live view's; on Android as `input` commands over adb.
 
 // press runs inputs as a live view would, through one input path;
 // c.agent.lock held. Even one that fails partway may have changed the screen.
@@ -126,91 +114,18 @@ func (c *controller) screenSize(ctx context.Context) (Point, error) {
 	return Point{X: read.Width, Y: read.Height}, nil
 }
 
-// inputPath is where the device's input goes for one action: on iOS the
-// newest live view's simcap, or a headless one started for agents; on
-// Android the emulator's `input` command.
+// inputPath is where the device's input goes for one action, ready to take
+// it: a simulator's input process, or the emulator's `input` command.
 func (c *controller) inputPath(ctx context.Context) (func(capture.Input) error, error) {
-	if c.d.Platform == PlatformAndroid {
+	if c.sim == nil {
 		return c.androidPath(ctx), nil
 	}
-	c.mu.Lock()
-	if c.agent.closed {
-		c.mu.Unlock()
-		return nil, ErrNotRunning
+	// It says which panel shows before it says it's ready: touches before
+	// that may go to the wrong one.
+	if _, err := c.sim.running(ctx); err != nil {
+		return nil, err
 	}
-	h := c.agent.headless
-	open := len(c.views)
-	if open == 0 && h == nil {
-		h = c.startHeadless()
-	}
-	c.mu.Unlock()
-	if h != nil {
-		h.used.Store(time.Now().UnixNano())
-	}
-	// The child takes a moment to start, then to say which panel shows
-	// (iOS 27): touches before that may go to the wrong one.
-	started := time.Now()
-	for {
-		c.mu.Lock()
-		var v *liveView
-		if n := len(c.views); n > 0 {
-			v = c.views[n-1]
-		}
-		displayed := c.displayed || !c.universalHID()
-		c.mu.Unlock()
-		if v != nil && (displayed || time.Since(started) > 2*time.Second) {
-			return v.forward, nil
-		}
-		if time.Since(started) > 8*time.Second {
-			return nil, errors.New("couldn't reach the simulator's input")
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(25 * time.Millisecond):
-		}
-	}
-}
-
-// startHeadless starts a simcap child with no frames for agents' input; c.mu held.
-func (c *controller) startHeadless() *headlessView {
-	ctx, cancel := context.WithCancel(context.Background())
-	h := &headlessView{cancel: cancel}
-	h.used.Store(time.Now().UnixNano())
-	c.agent.headless = h
-	args := []string{"simcap", c.d.ID}
-	if c.universalHID() {
-		args = append(args, "universal")
-	}
-	args = append(args, "headless")
-	go func() {
-		err := streamChild(ctx, c, func([]byte) error { return nil }, nil, newInputQueue(), args, nil)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "screens: headless input:", err)
-		}
-		cancel()
-		c.mu.Lock()
-		if c.agent.headless == h {
-			c.agent.headless = nil
-		}
-		c.mu.Unlock()
-	}()
-	go func() {
-		tick := time.NewTicker(10 * time.Second)
-		defer tick.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-tick.C:
-				if time.Since(time.Unix(0, h.used.Load())) > headlessIdle {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
-	return h
+	return func(in capture.Input) error { return c.sim.send(ctx, in) }, nil
 }
 
 // closeAgent stops what agents started on the screen: it shut down. It
@@ -221,15 +136,15 @@ func (c *controller) closeAgent() {
 	defer c.agent.lock.Unlock()
 	c.mu.Lock()
 	c.agent.closed = true
-	h, r := c.agent.headless, c.agent.recording
-	c.agent.headless, c.agent.recording = nil, nil
+	r := c.agent.recording
+	c.agent.recording = nil
 	c.screenChangedLocked()
 	c.mu.Unlock()
 	if r != nil {
 		r.stop()
 	}
-	if h != nil {
-		h.cancel()
+	if c.sim != nil {
+		c.sim.close()
 	}
 	if c.agent.android != nil {
 		c.agent.android.close()

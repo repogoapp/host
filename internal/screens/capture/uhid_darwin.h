@@ -1,4 +1,4 @@
-// Universal HID: how iOS 27 simulators take touches and keys, through
+// Universal HID: how simulators from iOS 26 take touches and keys, through
 // CoreDevice's private Swift API. Adapted from serve-sim's CoreDeviceShim
 // (Apache-2.0, https://github.com/expo/serve-sim); its SS names are kept so
 // fixes there carry over.
@@ -31,7 +31,9 @@ void *SSCoreDeviceDisplayMetadata(void);
 void *SSCoreDeviceDisplayInfoMetadata(void);
 void *SSCoreDeviceDisplays(void *info);
 uint32_t SSCoreDeviceDisplayID(void *display);
+// 1 lit, 0 dark, 2 unsaid: only a device with two panels says.
 uint8_t SSCoreDeviceDisplayActive(void *display);
+bool SSCoreDeviceDisplayPrimary(void *display);
 struct SSCoreDeviceSwiftString SSCoreDeviceDisplayOrientation(void *display);
 
 // Device Hub's vendor controls: a hinge angle, a physical orientation. Each
@@ -41,9 +43,10 @@ void *SSCoreDeviceOrientationData(const char *value);
 bool SSCoreDeviceSendControl(void *capability, uint64_t data0, uint64_t data1);
 
 // The Swift bridge (uhid/Bridge.swift): a device's capability, found by its
-// type's metadata and conformance symbols, or NULL. Builds tagged simcap_uhid
-// link it; others a stub that says so (uhid_stub_darwin.go).
-void *simcap_uhid_capability(const char *udid, const char *metadata, const char *witness);
+// type's metadata and conformance symbols, or NULL, timed_out saying whether
+// CoreDevice never answered. Builds tagged simcap_uhid link it; others a stub
+// that says so (uhid_stub_darwin.go).
+void *simcap_uhid_capability(const char *udid, const char *metadata, const char *witness, bool *timed_out);
 // The active panel's screen ID and its framebuffer's rotation in degrees
 // (0, 90, 180, 270); false when CoreDevice can't say within two seconds.
 bool simcap_uhid_display(const char *udid, uint32_t *screen, int32_t *rotation);

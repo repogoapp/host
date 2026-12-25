@@ -27,7 +27,8 @@ import (
 // RunScreen is `repogo screencap`: this Mac's screen, read from Screen
 // Sharing on loopback, signed in as the Mac user, as frames on out like
 // simcap's. in's first line is {"password":…}, so it is never in an
-// environment or a file; touches after it move and click, keys type.
+// environment or a file; touches after it move and click, keys type. It
+// connects before it reads that line, so the host may start it ahead (spare).
 func RunScreen(ctx context.Context, out *os.File, in io.Reader) error {
 	account, err := user.Current()
 	if err != nil {
@@ -35,6 +36,12 @@ func RunScreen(ctx context.Context, out *os.File, in io.Reader) error {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	C.simcap_warm()
+	client, err := vnc.Connect(ctx, "127.0.0.1:5900")
+	if err != nil {
+		return err
+	}
+	defer client.Close()
 	lines := bufio.NewScanner(in)
 	var first struct {
 		Password string `json:"password"`
@@ -42,12 +49,11 @@ func RunScreen(ctx context.Context, out *os.File, in io.Reader) error {
 	if !lines.Scan() || json.Unmarshal(lines.Bytes(), &first) != nil {
 		return errors.New("screencap: no password on the first line")
 	}
-	client, err := vnc.Dial(ctx, "127.0.0.1:5900", account.Username, first.Password)
+	err = client.SignIn(account.Username, first.Password)
 	first.Password = ""
 	if err != nil {
 		return err
 	}
-	defer client.Close()
 	// Text is small on a Mac: up to 1080 lines, 8 Mbps.
 	C.simcap_screen_start(C.int(out.Fd()), 1080, 8000000)
 	go func() {

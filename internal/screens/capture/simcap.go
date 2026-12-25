@@ -2,7 +2,8 @@
 // on stdout, one frame per message (a 4-byte big-endian length, the capture
 // time in microseconds, then the access unit), and input from stdin, through Xcode's private
 // SimulatorKit. The host runs it as a child process for each live view, so a
-// SimulatorKit that changed under an Xcode update can crash only that view.
+// SimulatorKit that changed under an Xcode update can crash only that view, and
+// `repogo simcap <udid> input` as one more for the simulator's input.
 package capture
 
 import (
@@ -173,32 +174,45 @@ const ExitEncoderStalled = 75
 // press, where the device takes it.
 const SwitcherPress = "press"
 
-// Run streams udid's screen to out and plays in's lines on it until in ends;
-// universal sends input through Universal HID (iOS 27), and headless sends no
-// frames. Beside the frames, out carries JSON for the host, its length's top
-// bit set: {"display":{"screen","rotation","foldable"}} as the panel or its
-// turn changes, and {"done":{"id","error","data"}} for an action with an ID.
-func Run(developerDir, udid string, universal, headless bool, out *os.File, in io.Reader) error {
-	if err := start(developerDir, udid, universal, headless, out); err != nil {
+// Run streams udid's screen to out until in ends, taking the pacer's lines,
+// keyframes and turns from it.
+// universal follows the panel lit through CoreDevice (iOS 26 and later). JSON for the
+// host comes among the frames, its length's top bit set: a "display" as it changes.
+func Run(developerDir, udid string, universal bool, out *os.File, in io.Reader) error {
+	if err := start(developerDir, udid, universal, out); err != nil {
 		return err
 	}
 	defer stop()
-	// Touches map through the turn simcap started at, the panel's own.
-	turns.Store(int32(currentTurn()))
-	var finger fingerState
-	// A viewer that closes mid-touch (a swipe away to the chat) never lifts
-	// its finger; left down, the simulator reads every later touch as a second.
-	defer finger.lift()
-	lines := bufio.NewScanner(in)
-	for lines.Scan() {
-		var input Input
-		if json.Unmarshal(lines.Bytes(), &input) != nil || !input.Valid() {
-			continue
-		}
+	return inputs(in, func(input Input) {
 		if input.Credit > 0 || input.Bitrate > 0 {
 			pace(input)
-			continue
+			return
 		}
+		playVideo(input)
+	})
+}
+
+// RunInput plays in's lines on udid until in ends, and reads its elements,
+// through Universal HID when universal (iOS 26 and later). It tells the host "input" once
+// it takes them, with an error when touches and keys won't play; then each
+// action's "done", and the "display" as it changes.
+func RunInput(developerDir, udid string, universal bool, out *os.File, in io.Reader) error {
+	stuck, err := startInput(developerDir, udid, universal, out)
+	if err != nil {
+		return err
+	}
+	defer stop()
+	// Touches map through the turn the panel is at, until the host sends one.
+	turns.Store(int32(currentTurn()))
+	ready := map[string]any{}
+	if stuck != nil {
+		ready["error"] = stuck.Error()
+	}
+	tellHost(map[string]any{"input": ready})
+	var finger fingerState
+	// Left down, the simulator reads every later touch as a second finger.
+	defer finger.lift()
+	return inputs(in, func(input Input) {
 		finger.track(input)
 		if input.Action == ActionElements {
 			// A read takes up to seconds: off this loop, so touches don't wait.
@@ -210,11 +224,40 @@ func Run(developerDir, udid string, universal, headless bool, out *os.File, in i
 				}
 				answer(id, err, data)
 			}(input.ID)
-			continue
+			return
 		}
 		answer(input.ID, play(input), nil)
+	})
+}
+
+// inputs hands each valid line of in to take, until in ends.
+func inputs(in io.Reader, take func(Input)) error {
+	lines := bufio.NewScanner(in)
+	for lines.Scan() {
+		var input Input
+		if json.Unmarshal(lines.Bytes(), &input) == nil && input.Valid() {
+			take(input)
+		}
 	}
 	return lines.Err()
+}
+
+// playVideo carries out what the host asks of a view's own frames.
+func playVideo(in Input) {
+	switch in.Action {
+	case ActionKeyframe:
+		keyframe()
+	case ActionTurn:
+		if n, ok := quarterTurns(in); ok {
+			turn(n)
+		}
+	}
+}
+
+// quarterTurns is an ActionTurn's Value.
+func quarterTurns(in Input) (int, bool) {
+	n, err := strconv.Atoi(in.Value)
+	return n, err == nil && n >= 0 && n <= 3
 }
 
 // answer tells the host an action with an ID is done: its error, its data.
@@ -341,12 +384,9 @@ func play(in Input) error {
 		}
 	case ActionSlowAnimations:
 		caDebug("debug_slow_animations", in.Value == "on")
-	case ActionKeyframe:
-		keyframe()
 	case ActionTurn:
-		if n, err := strconv.Atoi(in.Value); err == nil && n >= 0 && n <= 3 {
+		if n, ok := quarterTurns(in); ok {
 			turns.Store(int32(n))
-			turn(n)
 		}
 	}
 	return nil

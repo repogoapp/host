@@ -8,10 +8,18 @@
 // each a 4-byte big-endian length, the capture time (8 bytes, big-endian
 // microseconds), then its length-prefixed NAL units; 0 on
 // success, else a negative code with why in err.
-// universal: touches and keys go through Universal HID (iOS 27), not Indigo.
-// headless: no frames, only input and the screen's elements.
-int simcap_start(const char *developer_dir, const char *udid, int universal, int headless, int out, char *err,
-                 int err_len);
+// universal: the panel and its turn are followed through CoreDevice (iOS 26 and later).
+int simcap_start(const char *developer_dir, const char *udid, int universal, int out, char *err, int err_len);
+// Instead of capturing it, takes the simulator's input, and reads its elements.
+// universal: touches and keys go through Universal HID (iOS 26 and later), not Indigo.
+// 0 on success, SIMCAP_INPUT_STUCK when only touches and keys can't be played,
+// the simulator having stopped answering, else a negative code; with why in err.
+#define SIMCAP_INPUT_STUCK 1
+int simcap_input_start(const char *developer_dir, const char *udid, int universal, int out, char *err, int err_len);
+// Wakes the system's encoder while the screen is still being found.
+// simcap_start does it itself.
+void simcap_warm(void);
+
 // The panel CoreDevice reports active, by screen ID; 0 until it says.
 uint32_t simcap_active_screen(void);
 // A panel's size in points, upright, from the device type; 0 on success.

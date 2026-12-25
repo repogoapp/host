@@ -385,6 +385,10 @@ func (m *Manager) Stream(ctx context.Context, req StreamRequest, phone Phone, se
 				// Answered here, ahead of the queued input, so the round
 				// trip doesn't count the device's work.
 				_ = reply(StreamMessage{Type: "pong", Pong: &StreamPong{ID: in.Ping.ID, HostUS: uptimeUS()}})
+				// A phone that pings acks too, and pings as it opens: paced from
+				// here, a view opened mid-scroll on a slow link doesn't queue
+				// seconds of frames before the first ack is back.
+				pace.ack(0)
 				continue
 			}
 			edges.saw(in)
@@ -638,12 +642,16 @@ func (q *inputQueue) next(ctx context.Context) (item, bool) {
 }
 
 // serve plays the queue on device, the host's own steps in order with it,
-// until the queue ends; then it releases the keys and buttons still held.
-// A finger still down is lifted by the device's own path when its input ends.
+// until the queue ends; then it lifts what is still held: a finger, keys, a
+// cursor's buttons.
 func (c *controller) serve(ctx context.Context, q *inputQueue, device func(capture.Input) error) {
 	keys := map[uint32]bool{}
 	var pointer *capture.Pointer
+	var finger *capture.Input
 	defer func() {
+		if finger != nil {
+			device(capture.Input{Touch: string(TouchCancel), X: finger.X, Y: finger.Y})
+		}
 		for k := range keys {
 			device(capture.Input{Key: &capture.Key{Keysym: k}})
 		}
@@ -673,6 +681,12 @@ func (c *controller) serve(ctx context.Context, q *inputQueue, device func(captu
 		if in.Pointer != nil {
 			p := *in.Pointer
 			pointer = &p
+		}
+		switch TouchPhase(in.Touch) {
+		case TouchDown, TouchMove:
+			finger = &in
+		case TouchUp, TouchCancel:
+			finger = nil
 		}
 		if device(in) != nil {
 			return
@@ -834,37 +848,72 @@ const encoderRestarts = 1
 // so the next one starts afresh.
 const encoderSettled = 10 * time.Second
 
+// child is this binary running again as a capture, or a simulator's input:
+// lines of capture.Input in, frames and messages out.
+type child struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	out    io.Reader
+	stderr tail
+
+	mu    sync.Mutex
+	lines *json.Encoder
+}
+
+// startChild runs this binary as args until its input closes, or childWait
+// after ctx ends.
+func startChild(ctx context.Context, args []string) (*child, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	k := &child{cmd: exec.CommandContext(ctx, exe, args...)}
+	endsWithInput(k.cmd)
+	if k.stdin, err = k.cmd.StdinPipe(); err != nil {
+		return nil, err
+	}
+	if k.out, err = k.cmd.StdoutPipe(); err != nil {
+		return nil, err
+	}
+	k.cmd.Stderr = &k.stderr
+	k.lines = json.NewEncoder(k.stdin)
+	return k, k.cmd.Start()
+}
+
+func (k *child) send(in capture.Input) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.lines.Encode(in)
+}
+
+// finish waits for the child, its input closed, to exit and says why it
+// failed, if it did or wrote anything to stderr.
+func (k *child) finish() error {
+	go io.Copy(io.Discard, k.out)
+	waited := k.cmd.Wait()
+	if exit := (*exec.ExitError)(nil); errors.As(waited, &exit) && exit.ExitCode() == capture.ExitEncoderStalled {
+		return errEncoderStalled
+	}
+	if why := k.stderr.String(); why != "" {
+		return errors.New(why)
+	}
+	return nil
+}
+
 // runChild is one child of streamChild, until the view or the child ends.
 func runChild(ctx context.Context, c *controller, send func([]byte) error, pace *pacer, input *inputQueue,
 	args []string, first []byte) error {
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
 	run, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(run, exe, args...)
-	endsWithInput(cmd)
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return err
+	k := c.spare.take(run)
+	if k == nil {
+		var err error
+		if k, err = startChild(run, args); err != nil {
+			return err
+		}
 	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	var stderr tail
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	var mu sync.Mutex
-	lines := json.NewEncoder(stdin)
-	toChild := func(in capture.Input) error {
-		mu.Lock()
-		defer mu.Unlock()
-		return lines.Encode(in)
-	}
+	// Closed once the phone's input may play.
+	accepted := make(chan struct{})
 	if c.d.Platform == PlatformMacOS {
 		// Only a frame proves Screen Sharing accepted this phone's password.
 		var closeView func()
@@ -876,19 +925,21 @@ func runChild(ctx context.Context, c *controller, send func([]byte) error, pace 
 		frame := send
 		send = func(b []byte) error {
 			if closeView == nil {
-				closeView = c.openView(&liveView{phone: input.phone, done: run.Done(), forward: toChild})
+				closeView = c.openView(&liveView{phone: input.phone, done: run.Done(), forward: k.send})
+				close(accepted)
 			}
 			return frame(b)
 		}
 	} else {
-		defer c.open(toChild)()
+		defer c.open(k.send)()
+		close(accepted)
 	}
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
-		defer stdin.Close()
+		defer k.stdin.Close()
 		if first != nil {
-			if _, err := stdin.Write(append(first, '\n')); err != nil {
+			if _, err := k.stdin.Write(append(first, '\n')); err != nil {
 				return
 			}
 		}
@@ -896,30 +947,46 @@ func runChild(ctx context.Context, c *controller, send func([]byte) error, pace 
 		// line and not through the input queue, so a slow step there
 		// (typing on iOS) never holds frames back.
 		if pace != nil {
-			defer pace.attach(toChild, bitrates(c.d.Kind))()
+			defer pace.attach(k.send, bitrates(c.d.Kind))()
 		}
-		c.serve(run, input, toChild)
+		select {
+		case <-accepted:
+			c.serve(run, input, c.devicePath(run, k.send))
+		case <-run.Done():
+		}
 	}()
-	err = readFrames(out, send, c.fromSimcap)
+	err := readFrames(k.out, send, c.fromSimcap)
 	// The view is over: serve releases what is held, then the child's input
 	// closes and it exits.
 	cancel()
 	<-served
-	go io.Copy(io.Discard, out)
-	waited := cmd.Wait()
+	why := k.finish()
 	if ctx.Err() != nil {
 		return nil
 	}
-	if exit := (*exec.ExitError)(nil); errors.As(waited, &exit) && exit.ExitCode() == capture.ExitEncoderStalled {
-		return errEncoderStalled
-	}
-	if why := stderr.String(); why != "" {
-		return errors.New(why)
+	if why != nil {
+		return why
 	}
 	if err == nil {
 		err = errors.New("the live view stopped")
 	}
 	return err
+}
+
+// devicePath is where a view's input goes: its own child, but on a simulator
+// only what its frames need, the rest to the one input process, whose failure
+// it logs and which starts again, so the view goes on.
+func (c *controller) devicePath(ctx context.Context, own func(capture.Input) error) func(capture.Input) error {
+	if c.sim == nil {
+		return own
+	}
+	return func(in capture.Input) error {
+		if in.Action == capture.ActionKeyframe {
+			return own(in)
+		}
+		_ = c.sim.send(ctx, in)
+		return nil
+	}
 }
 
 // pump runs cmd, whose stdout is Annex B H.264, sending each access unit

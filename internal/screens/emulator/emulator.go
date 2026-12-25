@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +35,11 @@ const service = "/android.emulation.control.EmulatorController/"
 type Endpoint struct {
 	Port  int
 	Token string
+	// Width and Height are the screen its touches are measured on, in pixels:
+	// a foldable's inner one, even folded. Zero when it doesn't say.
+	Width, Height int
+	// Version is the emulator's own, like 37.4.1.
+	Version string
 }
 
 // Find reads the discovery file of the running emulator whose console port
@@ -47,7 +53,12 @@ func Find(consolePort int) (Endpoint, error) {
 	if err != nil || port == 0 {
 		return Endpoint{}, errors.New("the emulator has no gRPC port")
 	}
-	return Endpoint{Port: port, Token: values["grpc.token"]}, nil
+	// What this run was started with, written by the emulator itself.
+	hardware := readIni(filepath.Join(values["avd.dir"], "hardware-qemu.ini"))
+	width, _ := strconv.Atoi(hardware["hw.lcd.width"])
+	height, _ := strconv.Atoi(hardware["hw.lcd.height"])
+	return Endpoint{Port: port, Token: values["grpc.token"], Width: width, Height: height,
+		Version: values["emulator.version"]}, nil
 }
 
 // Run names this run of the emulator on consolePort: its discovery file,
@@ -131,6 +142,8 @@ type Client struct {
 	base  string
 	token string
 	http  *http.Client
+	// shares is whether the emulator can write frames into shared memory.
+	shares bool
 }
 
 func Dial(e Endpoint) *Client {
@@ -141,7 +154,22 @@ func Dial(e Endpoint) *Client {
 			return (&net.Dialer{}).DialContext(ctx, network, addr)
 		},
 	}
-	return &Client{base: fmt.Sprintf("http://127.0.0.1:%d", e.Port), token: e.Token, http: &http.Client{Transport: transport}}
+	return &Client{base: fmt.Sprintf("http://127.0.0.1:%d", e.Port), token: e.Token, http: &http.Client{Transport: transport},
+		shares: sharesFrames(e.Version)}
+}
+
+// sharesFrames is whether an emulator of this version writes frames into
+// shared memory: before 37.2.12, one on a Mac crashes or never writes any.
+func sharesFrames(version string) bool {
+	var have []int
+	for _, part := range strings.Split(version, ".") {
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return false
+		}
+		have = append(have, n)
+	}
+	return slices.Compare(have, []int{37, 2, 12}) >= 0
 }
 
 func (c *Client) request(ctx context.Context, method string, body io.Reader) (*http.Response, error) {

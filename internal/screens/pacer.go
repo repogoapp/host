@@ -10,7 +10,10 @@ import (
 // The pacer's bounds. Before it has measured anything it lets
 // startBudget be in flight; after, the measured budget, kept within these.
 const (
-	startBudget = 128 << 10
+	// Also the least let in flight while the link isn't known to be the
+	// limit: about a round trip of motion on a fast link, and little enough to
+	// drain soon on one that turns out slow (128 KB is 2 s at 0.5 Mbps).
+	startBudget = 48 << 10
 	// minBudget is about one frame while the picture changes (the encoder's
 	// quantizer floor keeps most under 16 KB); a bigger one goes alone. A
 	// larger floor is a standing queue on a slow link: 64 KB was 0.7 s on
@@ -20,11 +23,16 @@ const (
 	// budgetGain is the budget over one round trip's worth of the delivery
 	// rate: room for a frame in transit without a standing queue.
 	budgetGain = 1.5
-	// rttWindow and rateWindow are how long the fastest round trip and the
-	// best delivery rate are remembered: long enough to outlast an idle
-	// spell, short enough to follow a network that got slower.
+	// rttWindow is how long the fastest round trip is remembered: long enough
+	// to outlast an idle spell, short enough to follow a network that got
+	// slower. rateWindow is the same for the best delivery rate, counted
+	// back from the last time the link was the limit.
 	rttWindow  = 10 * time.Second
 	rateWindow = 2 * time.Second
+	// slowTrip is a round trip long enough to be a queue whatever the
+	// fastest was: a view opened mid-scroll on a slow link has queued by its
+	// first ack, so it has no fast one to compare.
+	slowTrip = 150 * time.Millisecond
 	// A delivery rate is measured over at least rateSpan and at least the
 	// fastest round trip: a slow link releases acks in bunches, and a
 	// bunch over a short span reads as a burst of fast delivery.
@@ -77,9 +85,9 @@ func bitrates(kind Kind) bitrateRange {
 
 // pacer lets the encoder make one frame at a time, while what's sent but
 // not acked is under the budget (delivery rate times fastest round trip):
-// a slow link gets fewer, current frames, never a queue, and nothing is
-// dropped after encoding. It sets the bitrate too. It paces only once the
-// phone acks; an older phone gets every frame, as before.
+// a slow link gets fewer, current frames, never a queue. It sets the bitrate
+// too. It paces once the phone acks, or pings, which only one that acks does;
+// an older phone gets every frame.
 type pacer struct {
 	mu sync.Mutex
 	// child takes the pacer's credit and bitrate; nil for a source that
@@ -96,7 +104,10 @@ type pacer struct {
 	// the byte count, and when it went.
 	pending []sentFrame
 	rtts    []sample // round trips, by when they were measured
-	rates   []sample // delivery rates in bytes a second
+	rates   []sample // delivery rates in bytes a second (measuredLocked)
+	// full is whether the budget filled since rateFrom, and limited whether
+	// the link was the limit, until it delivers faster with nothing queued.
+	full, limited bool
 	// rateFrom is where the delivery rate is being measured from.
 	rateFrom    time.Time
 	rateFromAck int64
@@ -176,7 +187,7 @@ func (p *pacer) wrote(n int, video bool) {
 
 // ack takes the phone's count of bytes received: the round trip of the
 // newest frame it covers, the delivery rate since the last, and room for
-// the next frame. The first ack starts pacing.
+// the next frame. The first, even of 0, starts pacing.
 func (p *pacer) ack(bytes int64) {
 	now := time.Now()
 	p.mu.Lock()
@@ -194,13 +205,47 @@ func (p *pacer) ack(bytes int64) {
 			p.rateFrom, p.rateFromAck = now, bytes
 		} else if span := now.Sub(p.rateFrom); span >= max(rateSpan, p.minRTTLocked(now)) {
 			rate := float64(bytes-p.rateFromAck) / span.Seconds()
-			p.rates = keep(append(p.rates, sample{now, rate}), now, rateWindow)
+			p.measuredLocked(rate, newest, now)
 			p.rateFrom, p.rateFromAck = now, bytes
 		}
 	}
 	p.paced = true
 	p.mu.Unlock()
 	p.next()
+}
+
+// measuredLocked takes a delivery rate, measured to an ack that covered
+// newest. Only a link that was the limit can lower the estimate: the budget
+// filled, and the round trip grew, or was slowTrip, as frames queued. Any
+// other low rate says only that little was sent, and taking it for the
+// link's own held a scroll after a still screen to about 30 fps on fast Wi-Fi.
+func (p *pacer) measuredLocked(rate float64, newest *sentFrame, now time.Time) {
+	queued := newest != nil && now.Sub(newest.at) > min(slowTrip, p.minRTTLocked(now)*5/4+10*time.Millisecond)
+	switch {
+	case p.full && queued:
+		// The rate from before it was the limit isn't this link's any more.
+		if !p.limited {
+			p.rates = nil
+		}
+		p.limited = true
+		p.rates = keep(append(p.rates, sample{now, rate}), now, rateWindow)
+	case rate > p.bestRateLocked():
+		p.rates = []sample{{now, rate}}
+		// Faster with nothing queued: that was a hiccup, or it's over.
+		if !queued {
+			p.limited = false
+		}
+	}
+	p.full = false
+}
+
+// bestRateLocked is the best delivery rate remembered, 0 before any.
+func (p *pacer) bestRateLocked() float64 {
+	best := 0.0
+	for _, s := range p.rates {
+		best = max(best, s.value)
+	}
+	return best
 }
 
 // next allows the encoder one frame when it isn't already allowed one and
@@ -214,6 +259,7 @@ func (p *pacer) next() {
 		return
 	}
 	if p.sent-p.acked >= p.budgetLocked(now) {
+		p.full = true
 		if p.heldSince.IsZero() {
 			p.heldSince = now
 		}
@@ -320,12 +366,11 @@ func (p *pacer) pace() (sent, inFlight int64, budget *int64, bitrate *int) {
 	return p.sent, max(0, p.sent-p.acked), budget, bitrate
 }
 
-// budgetLocked is how many bytes may be in flight: the best recent
-// delivery rate over the fastest recent round trip, with budgetGain; the
-// last one measured while there are no recent samples, startBudget before
-// any.
+// budgetLocked is how many bytes may be in flight: the best delivery rate
+// over the fastest recent round trip, with budgetGain, and at least
+// startBudget unless the link was the limit; the last one measured
+// while there are no recent round trips, startBudget before any.
 func (p *pacer) budgetLocked(now time.Time) int64 {
-	p.rates = keep(p.rates, now, rateWindow)
 	rtt := p.minRTTLocked(now)
 	if rtt == 0 || len(p.rates) == 0 {
 		if p.lastBudget > 0 {
@@ -333,11 +378,11 @@ func (p *pacer) budgetLocked(now time.Time) int64 {
 		}
 		return startBudget
 	}
-	rate := 0.0
-	for _, s := range p.rates {
-		rate = max(rate, s.value)
+	least := int64(startBudget)
+	if p.limited {
+		least = minBudget
 	}
-	budget := min(max(int64(budgetGain*rate*rtt.Seconds()), minBudget), maxBudget)
+	budget := min(max(int64(budgetGain*p.bestRateLocked()*rtt.Seconds()), least), maxBudget)
 	p.lastBudget = budget
 	return budget
 }

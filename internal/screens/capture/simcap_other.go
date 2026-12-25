@@ -9,9 +9,11 @@ import (
 	"os"
 )
 
-func start(string, string, bool, bool, *os.File) error {
-	return errors.New("simulator capture needs macOS")
-}
+var errNeedsMac = errors.New("simulator capture needs macOS")
+
+func start(string, string, bool, *os.File) error { return errNeedsMac }
+
+func startInput(string, string, bool, *os.File) (stuck, err error) { return nil, errNeedsMac }
 
 func touch(int, float64, float64) {}
 func button(int, int)             {}

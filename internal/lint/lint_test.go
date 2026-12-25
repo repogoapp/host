@@ -18,6 +18,7 @@ import (
 // sleeps lets a test call time.Sleep, keyed "path:Func" relative to the module root;
 // every entry says why no hook or testwait.For can replace it.
 var sleeps = map[string]string{
+	"internal/screens/sim_input_test.go:fakeSimInput":                    "the child it stands in for takes a moment to leave, which the next must wait out",
 	"internal/passthrough/spare_test.go:TestSparesHaveABudgetOfTheirOwn": "proves a third spare never lands: a refused spare leaves no state to wait on",
 }
 
@@ -27,7 +28,7 @@ var backgrounds = map[string]string{
 	"internal/forward/pipe.go:Pipes.open":                      "the dial is bounded by dialTimeout, and the pipe it opens outlives the request that asked for it",
 	"internal/assistants/owner.go:Service.DeviceShows":         "a device opening the screen belongs to no request; the ask it starts doesn't wait on it",
 	"internal/permissions/service.go:Service.Enable":           "watching for a grant outlives the ask that started it; its timeout and Close end it",
-	"internal/screens/input.go:controller.startHeadless":       "an agent's input view outlives the action that started it; idle or a shutdown ends it",
+	"internal/screens/sim_input.go:simInput.startLocked":       "a simulator's input outlives the view or action that started it; idle or a shutdown ends it",
 	"internal/power/power.go:Keeper.Release":                   "runs at shutdown, after the host's context has ended",
 	"internal/agent/manager.go:Manager.newTurn":                "a turn outlives the call that queued it; Stop cancels it",
 	"internal/clilogin/clilogin.go:launch":                     "a sign-in CLI outlives the call that started it; its timeout ends it",

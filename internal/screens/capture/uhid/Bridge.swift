@@ -7,11 +7,13 @@ import Foundation
 import SimcapUHID
 
 /// A device's capability, by its type's metadata and conformance symbols, or
-/// nil after 10 seconds. Blocks the calling thread, which must not be one of
-/// Swift's concurrency threads; simcap calls it once per capability at start.
+/// nil: timedOut is then set when CoreDevice never answered in 10 seconds,
+/// and clear when the device has no such capability. Blocks the calling
+/// thread, which must not be one of Swift's concurrency threads; simcap calls
+/// it once per capability at start.
 @_cdecl("simcap_uhid_capability")
 public func capability(_ udid: UnsafePointer<CChar>, _ metadata: UnsafePointer<CChar>,
-                       _ witness: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? {
+                       _ witness: UnsafePointer<CChar>, _ timedOut: UnsafeMutablePointer<Bool>) -> UnsafeMutableRawPointer? {
   let request = (String(cString: udid), String(cString: metadata), String(cString: witness))
   let done = DispatchSemaphore(value: 0)
   let found = Found()
@@ -19,7 +21,8 @@ public func capability(_ udid: UnsafePointer<CChar>, _ metadata: UnsafePointer<C
     found.storage = try? await CoreDeviceBridge.capability(udid: request.0, metadata: request.1, witness: request.2)
     done.signal()
   }
-  return done.wait(timeout: .now() + 10) == .success ? found.storage : nil
+  timedOut.pointee = done.wait(timeout: .now() + 10) == .timedOut
+  return timedOut.pointee ? nil : found.storage
 }
 
 private final class Found: @unchecked Sendable {
@@ -120,8 +123,8 @@ private enum CoreDeviceBridge {
     return device
   }
 
-  /// The display CoreDevice marks active, and its framebuffer's turn in
-  /// degrees, read from Apple's own Display values at their real type.
+  /// The display CoreDevice marks active, or the primary one of a device that
+  /// marks none (one panel), and its framebuffer's turn in degrees, read from Apple's own Display values at their real type.
   static func activeDisplay(udid: String) async throws -> (screen: UInt32, rotation: Int32)? {
     guard SSCoreDeviceDisplayAvailable(), let infoMetadata = SSCoreDeviceDisplayInfoMetadata(),
           let displayMetadata = SSCoreDeviceDisplayMetadata()
@@ -133,18 +136,23 @@ private enum CoreDeviceBridge {
     defer { SSCoreDeviceDestroyValue(info, infoMetadata) }
     func active<T>(_: T.Type) -> (screen: UInt32, rotation: Int32)? {
       guard let array = SSCoreDeviceDisplays(info) else { return nil }
+      var primary: (UInt32, Int32)?
+      var isMarked = false
       for value in unsafeBitCast(array, to: [T].self) {
         var value = value
-        let found: (UInt32, Int32)? = withUnsafeMutablePointer(to: &value) { pointer in
-          guard SSCoreDeviceDisplayActive(pointer) == 1 else { return nil }
+        let lit: (UInt32, Int32)? = withUnsafeMutablePointer(to: &value) { pointer in
           let orientation = unsafeBitCast(SSCoreDeviceDisplayOrientation(pointer), to: String.self)
           // "rot0", "rot90", "rot180", "rot270".
           let degrees = Int32(orientation.dropFirst(3)) ?? 0
-          return (SSCoreDeviceDisplayID(pointer), degrees)
+          let display = (SSCoreDeviceDisplayID(pointer), degrees)
+          let active = SSCoreDeviceDisplayActive(pointer)
+          if active != 2 { isMarked = true }
+          if SSCoreDeviceDisplayPrimary(pointer) { primary = display }
+          return active == 1 ? display : nil
         }
-        if let found { return found }
+        if let lit { return lit }
       }
-      return nil
+      return isMarked ? nil : primary
     }
     return _openExistential(unsafeBitCast(displayMetadata, to: Any.Type.self), do: active)
   }
