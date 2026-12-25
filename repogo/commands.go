@@ -45,6 +45,7 @@ func table() []command {
 		}, run: devicesCommand},
 		{name: "host", args: "rename <name>", summary: "Rename this host for every device; \"\" for the machine's own name", run: hostCommand},
 		{name: "call", args: "<method> < params.json", summary: "Run one host method, params on stdin, and print its result", run: callCommand},
+		{name: "watch", args: "[--join 'method {params}'] [event…]", summary: "Print the events the host sends, one JSON object per line, until interrupted", hidden: true, flags: watchFlags, run: watchCommand},
 		{name: "hosts", args: "[list] [--refresh] [--json]", summary: "List the other RepoGo hosts you reach over SSH", flags: func(fs *flag.FlagSet) {
 			fs.Bool("refresh", false, "look again now rather than reuse a look under two minutes old")
 			fs.Bool("json", false, "print the host's answer as JSON")
@@ -110,16 +111,25 @@ func table() []command {
 				}
 				return capture.RunMic(os.Stdin, os.Stdout, args[0], args[1], capture.RepoGoMicFeedUID)
 			}},
-		{name: "androidcap", args: "<console port>", summary: "Stream a running Android emulator's screen (run by the host for a live view)",
+		{name: "androidcap", args: "<console port> [share=<service>/<token>]", summary: "Stream a running Android emulator's screen (run by the host for a live view)",
 			hidden: true, run: func(ctx context.Context, _ *flag.FlagSet, args []string) error {
-				if len(args) != 1 {
-					return fmt.Errorf("usage: repogo androidcap <console port>")
+				usage := fmt.Errorf("usage: repogo androidcap <console port> [share=<service>/<token>]")
+				if len(args) < 1 || len(args) > 2 {
+					return usage
 				}
 				port, err := strconv.Atoi(args[0])
 				if err != nil {
-					return fmt.Errorf("usage: repogo androidcap <console port>")
+					return usage
 				}
-				return capture.RunAndroid(ctx, port, os.Stdout, os.Stdin)
+				var share string
+				if len(args) == 2 {
+					to, sharing := strings.CutPrefix(args[1], "share=")
+					if !sharing {
+						return usage
+					}
+					share = to
+				}
+				return capture.RunAndroid(ctx, port, share, os.Stdout, os.Stdin)
 			}},
 	}
 }
@@ -128,17 +138,21 @@ func table() []command {
 // an iOS simulator, H.264 on stdout, and the one, with input, that plays
 // every view's and agent's touches and keys from stdin.
 func simcapCommand(_ context.Context, _ *flag.FlagSet, args []string) error {
-	usage := fmt.Errorf("usage: repogo simcap <udid> [universal] [input]")
-	if len(args) < 1 || len(args) > 3 {
+	usage := fmt.Errorf("usage: repogo simcap <udid> [universal] [input] [share=<service>/<token>]")
+	if len(args) < 1 || len(args) > 4 {
 		return usage
 	}
 	var universal, input bool
+	var share string
 	for _, a := range args[1:] {
-		switch a {
-		case "universal":
+		to, sharing := strings.CutPrefix(a, "share=")
+		switch {
+		case a == "universal":
 			universal = true
-		case "input":
+		case a == "input":
 			input = true
+		case sharing:
+			share = to
 		default:
 			return usage
 		}
@@ -150,7 +164,7 @@ func simcapCommand(_ context.Context, _ *flag.FlagSet, args []string) error {
 	if input {
 		return capture.RunInput(dir, args[0], universal, os.Stdout, os.Stdin)
 	}
-	return capture.Run(dir, args[0], universal, os.Stdout, os.Stdin)
+	return capture.Run(dir, args[0], universal, share, os.Stdout, os.Stdin)
 }
 
 func withYes(fs *flag.FlagSet) { fs.Bool("yes", false, "don't ask first") }

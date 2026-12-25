@@ -22,17 +22,23 @@ func call(ctx context.Context, method string, params, out any) error {
 	return callWithin(ctx, 8*time.Second, method, params, out)
 }
 
-func callWithin(ctx context.Context, timeout time.Duration, method string, params, out any) error {
+// runningConf is the running host's port and token, as it wrote them at start.
+func runningConf() (localConf, error) {
+	var conf localConf
 	path, err := confPath()
 	if err != nil {
-		return err
+		return conf, err
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return notRunning("host is not running; run repogo start")
+		return conf, notRunning("host is not running; run repogo start")
 	}
-	var conf localConf
-	if err := json.Unmarshal(data, &conf); err != nil {
+	return conf, json.Unmarshal(data, &conf)
+}
+
+func callWithin(ctx context.Context, timeout time.Duration, method string, params, out any) error {
+	conf, err := runningConf()
+	if err != nil {
 		return err
 	}
 	body, err := json.Marshal(params)

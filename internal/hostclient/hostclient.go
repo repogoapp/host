@@ -1,5 +1,6 @@
-// Package hostclient is the Go client the benches and conformance suite drive,
-// on loopback or over a host's pinned TLS through the relay.
+// Package hostclient is the Go client `repogo watch`, the benches and the
+// conformance suite drive, on loopback or over a host's pinned TLS through
+// the relay.
 package hostclient
 
 import (

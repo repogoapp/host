@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func watched(t *testing.T, gone time.Duration) (exe string, replaced chan string, deleted, missing chan struct{}) {
+func watchedApp(t *testing.T, gone time.Duration) (exe string, replaced chan string, deleted, missing chan struct{}) {
 	t.Helper()
 	was, heard := appDeletedAfter, appLooked
 	started := make(chan struct{})
@@ -48,7 +48,7 @@ func writeHost(t *testing.T, exe, version string) {
 }
 
 func TestADeletedAppStopsItsHost(t *testing.T) {
-	exe, replaced, deleted, _ := watched(t, 0)
+	exe, replaced, deleted, _ := watchedApp(t, 0)
 	if err := os.Remove(exe); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestADeletedAppStopsItsHost(t *testing.T) {
 
 // An update leaves the binary missing for a moment.
 func TestAnUpdateIsNotADeletion(t *testing.T) {
-	exe, replaced, deleted, missing := watched(t, time.Minute)
+	exe, replaced, deleted, missing := watchedApp(t, time.Minute)
 	if err := os.Remove(exe); err != nil {
 		t.Fatal(err)
 	}
