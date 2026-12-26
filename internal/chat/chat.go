@@ -156,6 +156,9 @@ func (s *Service) Messages(id store.ChatID, p Page) (store.Page, error) {
 	return page, err
 }
 
+// Outline is every prompt in one chat, for its timeline.
+func (s *Service) Outline(id store.ChatID) (store.Outline, error) { return s.d.Cache.Outline(id) }
+
 // Subagent is the transcript of an agent the call callID started, as the
 // cache holds it: with agentKey that agent of a workflow, else the call's
 // only one.

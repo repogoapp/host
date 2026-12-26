@@ -71,6 +71,13 @@ type MessagesParams struct {
 	BeforeIndex *int `json:"before_index" doc:"Messages before this index, to page older"`
 }
 
+// OutlineResult is every prompt in the chat, oldest first, and the generation
+// their indexes were read from.
+type OutlineResult struct {
+	Prompts    []store.OutlinePrompt `json:"prompts" wire:"array"`
+	Generation int64                 `json:"generation"`
+}
+
 type ToolsSubscribeParams struct {
 	ChatID  store.ChatID `json:"chat_id"`
 	CallIDs []string     `json:"call_ids" wire:"array"`

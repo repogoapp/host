@@ -55,7 +55,8 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "chats.messages", d.messages, rpc.MCP, rpc.Tool("A page of one chat's messages. "+
 		"tail with a limit reads the newest; before_index pages older."),
 		rpc.Read, rpc.LiveOn("chats.changed"))
-	// Every prompt's index, so the scrubber reaches prompts not yet paged in.
+	// Every prompt, so a chat's timeline reaches those not yet paged in.
+	rpc.Add(r, "chats.outline", d.outline)
 	rpc.Add(r, "chats.subagent", d.subagent)
 	rpc.Add(r, "chats.workflow", d.workflow)
 	// A tool sheet's calls whole, and each again as its rows land while open.
@@ -119,6 +120,11 @@ func (d Deps) messages(_ context.Context, _ rpc.Caller, a MessagesParams) (chatw
 		}
 	}
 	return out, nil
+}
+
+func (d Deps) outline(_ context.Context, _ rpc.Caller, a ChatParams) (OutlineResult, error) {
+	outline, err := d.Chats.Outline(a.ChatID)
+	return OutlineResult{Prompts: outline.Prompts, Generation: outline.Generation}, err
 }
 
 // subagent is in the same event shape as chats.messages. With agent_id it is

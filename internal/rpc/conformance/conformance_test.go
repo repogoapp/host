@@ -44,6 +44,7 @@ func vocabulary(root string) []check {
 		{method: "chats.list", params: map[string]any{"limit": 5}, key: "chats"},
 		{method: "chats.info", params: map[string]any{"chat_id": "claude:missing"}, key: "id"},
 		{method: "chats.messages", params: map[string]any{"chat_id": "claude:missing", "tail": true}, key: "events"},
+		{method: "chats.outline", params: map[string]any{"chat_id": "claude:missing"}, key: "prompts"},
 		{method: "chats.unsubscribe", key: "ok"},
 		{method: "chats.viewing", key: "ok"},
 		{method: "chats.queue", params: map[string]any{"chat_id": "claude:missing"}, key: "queued"},

@@ -1,0 +1,10 @@
+{
+  "prompts": [
+    {
+      "index": 1,
+      "prompt": "prompt",
+      "reply": "reply"
+    }
+  ],
+  "generation": 1
+}

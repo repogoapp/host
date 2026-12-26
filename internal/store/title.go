@@ -179,9 +179,13 @@ func previewOf(text string) string {
 			lines = append(lines, line)
 		}
 	}
-	out := collapseSpace(strings.Join(lines, " "))
-	if runes := []rune(out); len(runes) > previewMaxChars {
-		out = strings.TrimRight(string(runes[:previewMaxChars]), " ") + "…"
+	return clipped(collapseSpace(strings.Join(lines, " ")), previewMaxChars)
+}
+
+// clipped is text cut to at most max characters, with an ellipsis for the rest.
+func clipped(text string, max int) string {
+	if runes := []rune(text); len(runes) > max {
+		return strings.TrimRight(string(runes[:max]), " ") + "…"
 	}
-	return out
+	return text
 }

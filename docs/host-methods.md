@@ -484,6 +484,17 @@ Result:
 - `has_before` bool
 - `turn_live` bool (omitted when empty)
 
+## `chats.outline`
+
+Params:
+
+- `chat_id` string: The chat's id, as chats.list gives it
+
+Result:
+
+- `prompts` [object{OutlinePrompt}]
+- `generation` int
+
 ## `chats.subagent`
 
 Params:

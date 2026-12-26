@@ -33,7 +33,7 @@ var methodExports = map[string]bool{
 	"catalog.read": true,
 
 	"chats.list": true, "chats.info": true, "chats.sync": true,
-	"chats.messages": true, "chats.subagent": true, "chats.workflow": true, "chats.tools_subscribe": true,
+	"chats.messages": true, "chats.outline": true, "chats.subagent": true, "chats.workflow": true, "chats.tools_subscribe": true,
 	"chats.tools_unsubscribe": true, "chats.send": true, "chats.start": true, "chats.fork": true, "chats.resolve": true,
 	"chats.pin": true, "chats.update": true, "chats.delete": true, "chats.stop": true,
 	"chats.subscribe": true, "chats.unsubscribe": true, "chats.queue": true, "chats.handoff": true,
@@ -654,7 +654,7 @@ func (g *swiftGen) assignNames() {
 		}
 		if t.PkgPath() == "github.com/repogoapp/host/internal/store" {
 			switch t.Name() {
-			case "Chat", "ChatCursor", "ForkEvent", "Queue", "QueuedTurn", "SyncParams", "SyncResult":
+			case "Chat", "ChatCursor", "ForkEvent", "OutlinePrompt", "Queue", "QueuedTurn", "SyncParams", "SyncResult":
 				family = "chats"
 			case "Schedule":
 				family = "schedules"
