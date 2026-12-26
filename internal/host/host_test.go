@@ -383,3 +383,39 @@ func TestAViewedChatsTurnEndAlertsNoPhone(t *testing.T) {
 		t.Fatalf("alert = %s, want only the chat not on screen", alert)
 	}
 }
+
+// A chat another chat's agent started alerts no phone when its turn ends, and
+// tells the open ones to show nothing; a chat of the user's still alerts.
+func TestAChildChatsTurnEndAlertsNoPhone(t *testing.T) {
+	th, phone, alerts := pushPhone(t, withAdapter(failingAdapter{}))
+	open := make(pushes, 256)
+	th.Pushes.Attach(phone, open)
+	run := func(session, parent string) {
+		t.Helper()
+		req := agent.TurnRequest{ChatID: "claude:" + session, SessionID: session, Cwd: th.Root, Agent: agent.KindClaude, Prompt: "go", Parent: parent}
+		if _, err := th.Services.Runner.Send(req); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	run("s1", "claude:parent")
+	deadline := time.After(testwait.Timeout)
+	for ended := false; !ended; {
+		select {
+		case p := <-open:
+			if strings.HasPrefix(p, chatlive.Attention{}.Method()+" ") {
+				if !strings.Contains(p, `"viewed":true`) {
+					t.Fatalf("attention = %s, want viewed", p)
+				}
+				ended = true
+			}
+		case <-deadline:
+			t.Fatal("the turn's end never reached the open phone")
+		}
+	}
+
+	run("s2", "")
+	if alert := nextAlert(t, alerts); !strings.Contains(alert, `"chat_id":"claude:s2"`) {
+		t.Fatalf("alert = %s, want only the chat with no parent", alert)
+	}
+}

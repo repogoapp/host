@@ -821,9 +821,13 @@ func (h *Host) openTransports() error {
 // attention tells the phones' open apps, and alerts the phones when a chat
 // waits on the user or a turn ends, as the app's own alert shows it.
 func (h *Host) attention(at chatlive.Attention) {
-	at.Viewed = h.live.Viewed(store.ChatID(at.ChatID))
+	row, err := h.db.Info(store.ChatID(at.ChatID))
+	// A chat another chat's agent started ends for that agent, not the user:
+	// its turn's end counts as seen, which every app and push already skip.
+	child := err == nil && row.ParentID != "" && at.Ended()
+	at.Viewed = child || h.live.Viewed(store.ChatID(at.ChatID))
 	h.announcer.Attention(at)
-	// The user saw the turn end; an approval still alerts, since work waits on it.
+	// The user saw the turn end, or it isn't theirs; an approval still alerts, since work waits on it.
 	if at.Viewed && at.Kind != chatlive.AttentionApproval {
 		return
 	}
@@ -835,7 +839,6 @@ func (h *Host) attention(at chatlive.Attention) {
 	if h.alerts == nil {
 		return
 	}
-	row, err := h.db.Info(store.ChatID(at.ChatID))
 	if err != nil {
 		h.log.Warn("push: could not read the chat", "chat", at.ChatID, "err", err)
 		return

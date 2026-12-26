@@ -180,7 +180,8 @@ type Attention struct {
 	// An ended turn that is answerable gets the chat's composer in the phone's alert.
 	Answerable bool `json:"answerable"`
 	// Viewed is whether the user is looking at the chat on a device
-	// (chats.viewing): a turn's end then alerts nowhere else.
+	// (chats.viewing), or its turn ended for the chat that started it
+	// (parent_id): a turn's end then alerts nowhere else.
 	Viewed bool `json:"viewed,omitempty"`
 	// Final is an ended turn's last message as the agent wrote it, for the
 	// host's own alert; phones get Summary.
@@ -188,3 +189,8 @@ type Attention struct {
 }
 
 func (Attention) Method() string { return "chats.attention" }
+
+// Ended is whether a turn is over, rather than waiting or unblocked.
+func (a Attention) Ended() bool {
+	return a.Kind == AttentionFinished || a.Kind == AttentionFailed || a.Kind == AttentionStopped
+}
