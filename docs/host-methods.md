@@ -1009,8 +1009,8 @@ Result:
 
 Params:
 
-- `project` string
-- `paths` [string]
+- `path` string
+- `files` [string]
 
 Result:
 

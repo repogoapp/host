@@ -30,14 +30,14 @@ func noGit(context.Context, string) ([]string, error) { return nil, errors.New("
 
 func locate(t *testing.T, svc *files.Service, project string, list files.Lister, paths ...string) []files.Located {
 	t.Helper()
-	found, err := svc.Locate(context.Background(), project, paths, list)
+	result, err := svc.Locate(context.Background(), files.LocateParams{Path: project, Files: paths}, list)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(found) != len(paths) {
-		t.Fatalf("%d answers for %d paths", len(found), len(paths))
+	if len(result.Files) != len(paths) {
+		t.Fatalf("%d answers for %d paths", len(result.Files), len(paths))
 	}
-	return found
+	return result.Files
 }
 
 func TestLocateFindsAPathWrittenFromASubfolder(t *testing.T) {
@@ -89,10 +89,12 @@ func TestLocateAsksForNamesOnlyWhenAFileIsMissing(t *testing.T) {
 
 func TestLocateRefusesAFolderOutsideTheRootsAndTooManyPaths(t *testing.T) {
 	svc, root, secret := project(t)
-	if _, err := svc.Locate(context.Background(), filepath.Dir(secret), []string{"secrets.txt"}, noGit); !errors.Is(err, files.ErrOutsideRoots) {
+	outside := files.LocateParams{Path: filepath.Dir(secret), Files: []string{"secrets.txt"}}
+	if _, err := svc.Locate(context.Background(), outside, noGit); !errors.Is(err, files.ErrOutsideRoots) {
 		t.Errorf("outside the roots: %v", err)
 	}
-	if _, err := svc.Locate(context.Background(), root, make([]string, files.MaxLocatePaths+1), noGit); !errors.Is(err, files.ErrInvalidOperation) {
+	tooMany := files.LocateParams{Path: root, Files: make([]string, files.MaxLocatePaths+1)}
+	if _, err := svc.Locate(context.Background(), tooMany, noGit); !errors.Is(err, files.ErrInvalidOperation) {
 		t.Errorf("too many: %v", err)
 	}
 }

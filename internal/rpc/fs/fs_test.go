@@ -161,7 +161,7 @@ func TestFilesystemRPCGuards(t *testing.T) {
 		}
 		t.Run(method, func(t *testing.T) {
 			for _, p := range []string{`{`, `[]`, `{"path":1}`} {
-				if p == `{"path":1}` && (method == "fs.watch" || method == "fs.unwatch" || method == "fs.locate") {
+				if p == `{"path":1}` && (method == "fs.watch" || method == "fs.unwatch") {
 					p = `{"paths":1}` // no path field; a wrong-typed set is the same mistake
 				}
 				if p == `{"paths":1}` && method == "fs.unwatch" {

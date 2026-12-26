@@ -13,6 +13,19 @@ import (
 // MaxLocatePaths bounds one Locate: the files one page of a chat links.
 const MaxLocatePaths = 100
 
+// LocateParams finds the files a chat's links and images name: absolute, under
+// `~/`, or relative to Path, the project's folder; at most
+// MaxLocatePaths of them.
+type LocateParams struct {
+	Path  string   `json:"path"`
+	Files []string `json:"files" wire:"array"`
+}
+
+// LocateResult answers each file in the order asked.
+type LocateResult struct {
+	Files []Located `json:"files" wire:"array"`
+}
+
 // Located is where one path written in a chat leads. Not found, only Found is
 // set. Width and Height are an image's or video's in pixels as it is drawn,
 // turned by its rotation, and 0 for anything else or a format it can't read.
@@ -28,27 +41,27 @@ type Located struct {
 // Lister names every file under a folder, relative to it, with slashes.
 type Lister func(ctx context.Context, dir string) ([]string, error)
 
-// Locate finds the files paths name, answered in their order. Each is absolute,
-// under `~/`, or relative to project. One that isn't there is looked for in the
+// Locate finds the requested files, answered in their order. Each is absolute,
+// under `~/`, or relative to the project. One that isn't there is looked for in the
 // project by the end of its path, since an agent that ran `cd apps/web` writes
 // `src/a.ts` for `apps/web/src/a.ts`; it is found only when one file matches.
 // list names the project's files; where it fails (no git), the folder is walked.
-func (s *Service) Locate(ctx context.Context, project string, paths []string, list Lister) ([]Located, error) {
-	if len(paths) > MaxLocatePaths {
-		return nil, fmt.Errorf("%w: %d paths, at most %d", ErrInvalidOperation, len(paths), MaxLocatePaths)
+func (s *Service) Locate(ctx context.Context, a LocateParams, list Lister) (LocateResult, error) {
+	if len(a.Files) > MaxLocatePaths {
+		return LocateResult{}, fmt.Errorf("%w: %d files, at most %d", ErrInvalidOperation, len(a.Files), MaxLocatePaths)
 	}
-	project = filepath.Clean(s.expand(project))
+	project := filepath.Clean(s.expand(a.Path))
 	root, dir, err := s.directory(project, Scope{})
 	if err != nil {
-		return nil, err
+		return LocateResult{}, err
 	}
 	defer root.Close()
 
-	out := make([]Located, len(paths))
+	out := LocateResult{Files: make([]Located, len(a.Files))}
 	missing := map[string][]int{} // the end of a path to look for, and who asked
-	for i, path := range paths {
+	for i, path := range a.Files {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return LocateResult{}, err
 		}
 		if path == "" {
 			continue
@@ -59,7 +72,7 @@ func (s *Service) Locate(ctx context.Context, project string, paths []string, li
 		}
 		found, err := s.inspect(full)
 		if err == nil {
-			out[i] = found
+			out.Files[i] = found
 			continue
 		}
 		if !errors.Is(err, ErrNotFound) {
@@ -76,7 +89,7 @@ func (s *Service) Locate(ctx context.Context, project string, paths []string, li
 	names, err := list(ctx, dir)
 	if err != nil {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return LocateResult{}, err
 		}
 		names = walkNames(ctx, root)
 	}
@@ -86,7 +99,7 @@ func (s *Service) Locate(ctx context.Context, project string, paths []string, li
 			continue
 		}
 		for _, i := range asked {
-			out[i] = found
+			out.Files[i] = found
 		}
 	}
 	return out, ctx.Err()

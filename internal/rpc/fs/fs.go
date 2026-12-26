@@ -78,18 +78,6 @@ type ReadRangeResult struct {
 	ModTime int64  `json:"mod_time"`
 }
 
-// LocateParams finds the files a chat's links and images name: absolute, under
-// `~/`, or relative to Project, at most files.MaxLocatePaths of them.
-type LocateParams struct {
-	Project string   `json:"project"`
-	Paths   []string `json:"paths" wire:"array"`
-}
-
-// LocateResult answers each path in the order asked.
-type LocateResult struct {
-	Files []files.Located `json:"files" wire:"array"`
-}
-
 // ListParams lists one folder: inside a root all of it, and past the roots
 // the pickers' names under home, starting there when path is empty.
 type ListParams struct {
@@ -196,9 +184,8 @@ func (d Deps) readRange(_ context.Context, _ rpc.Caller, a ReadRangeParams) (Rea
 	return ReadRangeResult{Path: file.Path, Offset: a.Offset, Content: file.Content, Size: file.Size, ModTime: file.ModTime}, err
 }
 
-func (d Deps) locate(ctx context.Context, _ rpc.Caller, a LocateParams) (LocateResult, error) {
-	found, err := d.Files.Locate(ctx, a.Project, a.Paths, d.Git.Files)
-	return LocateResult{Files: found}, err
+func (d Deps) locate(ctx context.Context, _ rpc.Caller, a files.LocateParams) (files.LocateResult, error) {
+	return d.Files.Locate(ctx, a, d.Git.Files)
 }
 
 func (d Deps) search(_ context.Context, _ rpc.Caller, a SearchParams) (files.SearchResult, error) {
