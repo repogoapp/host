@@ -9,7 +9,7 @@ import { Collection } from "./collections";
 import { checkTimezone, nextDue, parseSchedule, type Schedule } from "./cron";
 import { Database } from "./database";
 import { parseDuration } from "./duration";
-import type { Activity, AgentOptions, AgentReply, Caller, Context, CronEntry, CronStatus, Manifest, ManifestCron, Notice } from "./context";
+import type { Activity, AgentOptions, AgentReply, Ask, AskAnswer, Caller, Context, CronEntry, CronStatus, Manifest, ManifestCron, Notice } from "./context";
 
 import type { Effect, HTTPAddresses, PermissionMode, PluginDefinition } from "./define";
 import { MethodError, toCallError } from "./errors";
@@ -53,8 +53,9 @@ type NoticeListener = (notice: SentNotice) => void;
 /**
  * What the call making a host request may do: the host holds a read to the
  * host methods that only read, and `confirmed` is the user's yes to this call.
+ * `device` is the one whose tap started it: a question it asks goes there alone.
  */
-export type HostAccess = { readOnly: boolean; confirmed: boolean };
+export type HostAccess = { readOnly: boolean; confirmed: boolean; device?: string };
 
 /** Runs a host method for a plugin's `ctx.host`; the plugins server passes it to the host. */
 export type HostCaller = (plugin: string, method: string, params: unknown, access?: HostAccess) => Promise<unknown>;
@@ -151,6 +152,8 @@ export class Runtime {
   private callCaller = new AsyncLocalStorage<Caller>();
   /** Whether the user answered an `approve` for this call or one it runs within, which a destructive MCP tool needs. */
   private callConfirmed = new AsyncLocalStorage<boolean>();
+  /** The device whose tap started the outermost call, for the host to ask its questions there alone. */
+  private callDevice = new AsyncLocalStorage<string>();
   /** Read through `ctx.plugins()` and written as each cron run starts and ends; this runtime's own, so other Workers aren't stirred. */
   private cronsTag = `crons.${crypto.randomUUID()}`;
 
@@ -256,7 +259,7 @@ export class Runtime {
     }
 
     const runtime = this;
-    const access = (): HostAccess => ({ readOnly: currentAccess()?.readOnly ?? false, confirmed: runtime.callConfirmed.getStore() ?? false });
+    const access = (): HostAccess => ({ readOnly: currentAccess()?.readOnly ?? false, confirmed: runtime.callConfirmed.getStore() ?? false, device: runtime.callDevice.getStore() });
     const ctx: Context = {
       plugin: name,
       get caller() { return runtime.callCaller.getStore() ?? "code"; },
@@ -300,6 +303,20 @@ export class Runtime {
         if (!runtime.host) throw new MethodError("INTERNAL", "ctx.activity runs only under the RepoGo host.");
         await runtime.host(name, "activities.set", activityParams(activity, ctx.root), access());
       },
+      ask: async (question) => {
+        assertWritable("questions");
+        if (!runtime.host) throw new MethodError("INTERNAL", "ctx.ask runs only under the RepoGo host.");
+        return askAnswer(question, await runtime.host(name, "approvals.ask", {
+          title: question.title,
+          options: question.options,
+          card: question.card,
+          // The project the call is for; a cron or an HTTP call has none.
+          path: runtime.callRoot.getStore(),
+          timeout_ms: question.timeout === undefined ? undefined : parseDuration(question.timeout),
+        }, access()) as HostAnswer);
+      },
+      choose: async (title, options, more) => (await ctx.ask({ title, options, ...more })).option,
+      approve: async (title, more) => !(await ctx.ask({ title, ...more })).cancel,
       agent: (prompt, options) => this.agent(name, ctx, prompt, options ?? {}),
       // The console is captured under the running plugin, so this adds nothing to it.
       log: (...args) => console.log(...args),
@@ -362,7 +379,7 @@ export class Runtime {
    * `root` (the caller's project, for the environment's own plugins) and `caller`
    * pass on to the code the method calls.
    */
-  async call(name: string, input: unknown = {}, options: { expect?: "read"; confirmed?: boolean; root?: string; caller?: Caller; chat?: string; files?: UploadedFile[]; signal?: AbortSignal } = {}): Promise<CallResult> {
+  async call(name: string, input: unknown = {}, options: { expect?: "read"; confirmed?: boolean; root?: string; caller?: Caller; chat?: string; device?: string; files?: UploadedFile[]; signal?: AbortSignal } = {}): Promise<CallResult> {
     // `ctx.signal` for this call and the calls it makes: aborted when the caller leaves.
     if (options.signal) {
       const { signal, ...rest } = options;
@@ -382,6 +399,10 @@ export class Runtime {
     if (options.caller && options.caller !== this.callCaller.getStore()) {
       const { caller, ...rest } = options;
       return this.callCaller.run(caller, () => this.call(name, input, rest));
+    }
+    if (options.device && options.device !== this.callDevice.getStore()) {
+      const { device, ...rest } = options;
+      return this.callDevice.run(device, () => this.call(name, input, rest));
     }
     const method = this.methods.get(name);
     if (!method) {
@@ -814,4 +835,15 @@ function activityParams(activity: Activity, project: string) {
 
 function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
   return typeof (value as AsyncIterable<unknown> | null)?.[Symbol.asyncIterator] === "function";
+}
+
+/** What `approvals.ask` answers: how the question ended, the option picked and the card's state. */
+type HostAnswer = { decision: "allowed" | "denied" | "expired" | "cancelled" | "busy"; option?: string; state?: Record<string, string>; by?: string };
+
+/** The host's answer as a plugin reads it: every way but a pick that isn't the way out is a cancel naming the way out. */
+function askAnswer(question: Ask, answer: HostAnswer): AskAnswer {
+  const by = answer.by ? { by: answer.by } : {};
+  if (answer.decision === "allowed") return { option: answer.option ?? "", state: answer.state ?? {}, cancel: false, ...by };
+  const wayOut = answer.option ?? question.options?.find(option => option.role === "cancel")?.id ?? (question.options ? "cancel" : "deny");
+  return answer.decision === "denied" ? { option: wayOut, state: {}, cancel: true, ...by } : { option: wayOut, state: {}, cancel: true, reason: answer.decision };
 }

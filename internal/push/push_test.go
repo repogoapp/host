@@ -553,3 +553,26 @@ func TestChatAlertsStackByProject(t *testing.T) {
 		t.Errorf("needs you: thread = %q", got)
 	}
 }
+
+// A test alert goes to the phone it names, or to every phone that can take
+// one, as it was written; a tap's fields ride along with this host's id.
+func TestTestAlertGoesWhereItIsSent(t *testing.T) {
+	store, id := storeWithPhones(t)
+	sender := &pushtest.Sender{}
+	n := New(store, sender, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	alert := TestAlert{Title: "Hello", Subtitle: "From a test", Body: "Body", Fields: map[string]string{"chat_id": "c1"}}
+
+	if sent := n.Test(context.Background(), "", alert); sent != 1 || len(sender.Calls) != 1 {
+		t.Fatalf("to everyone: sent %d, %d pushes, want 1", sent, len(sender.Calls))
+	}
+	a := opened(t, store, sender.Calls[0].Payload)
+	if a.Title != "Hello" || a.Subtitle != "From a test" || a.Body != "Body" || a.Fields["chat_id"] != "c1" || a.Fields["host_id"] != string(store.Identity().ID) {
+		t.Errorf("alert %+v", a)
+	}
+	if sent := n.Test(context.Background(), id, alert); sent != 1 || len(sender.Calls) != 2 {
+		t.Fatalf("to the phone: sent %d, %d pushes, want 2", sent, len(sender.Calls))
+	}
+	if sent := n.Test(context.Background(), "nobody", alert); sent != 0 || len(sender.Calls) != 2 {
+		t.Fatalf("to no one: sent %d, %d pushes", sent, len(sender.Calls))
+	}
+}

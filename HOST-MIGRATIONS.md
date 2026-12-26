@@ -4,16 +4,17 @@ How the host's data and its contract with the phones change between versions, an
 kind of change costs. Read this before touching a schema, a method's params or result, or an
 event. `AGENTS.md` has the short rules; this is the why and the how.
 
-## The three databases
+## The databases
 
-All three live in `~/.repogo/`. They are treated differently because only one of them can be
-rebuilt.
+All four live in `~/.repogo/`. They are treated differently because only one of them can be
+rebuilt, and one more can simply be lost.
 
 | File | What it holds | Can it be rebuilt? | On a schema change |
 | --- | --- | --- | --- |
 | `cache.db` | Chats, events, the project list: what `session` parsed from the agents' transcripts | Yes, from the transcripts | Deleted and rebuilt |
 | `state.db` | What the user made: pins, names, marks, queues, schedules, action runs | **No** | Columns added; nothing ever dropped |
 | `usage.db` | The token ledger (one row per model request) and `activity` (devices' screen time and prompting, and agents' work, as spans) | **No**: rows outlive the transcripts, and screen time exists nowhere else | Columns added; a version bump re-reads the transcripts |
+| `approvals.db` | The questions the host asked the phones and how each ended | No, and it needn't be: an open one dies with its asker, the rest is 30 days of history | Dropped and started over |
 
 ### `cache.db`: change the schema, the host rebuilds
 
@@ -66,6 +67,14 @@ deleted**. Never delete it to "migrate".
 - **A parser rule changed** (a new field read from transcripts, a fix): bump `ledgerVersion`. The
   host forgets its file fingerprints and re-reads every transcript, correcting rows in place. Rows
   whose transcript is gone keep their old values (for `cwd`, empty: they count in totals, in no project).
+
+### `approvals.db`: asked and answered, safe to lose
+
+Every question the host put on the phones and how it ended (`internal/approvals`,
+`store.go`). Nothing in it is precious: a question open when the host stops
+has lost its asker and is cancelled on the next start, and the rest is history
+kept 30 days. So a change of shape bumps `storeVersion`, which drops the table
+and starts over. Do not move what must survive an update into this file.
 
 ### `activity`: spans, never totals
 

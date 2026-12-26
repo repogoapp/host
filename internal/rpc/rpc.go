@@ -52,6 +52,9 @@ type Caller struct {
 	// yes to the plugin call making it. The plugins runtime sets both, never
 	// the plugin's params.
 	PluginRead, PluginConfirmed bool
+	// PluginDevice is the device whose tap started the plugin's call, when
+	// one did and it can still be reached; set by the host, like the rest.
+	PluginDevice device.ID
 }
 
 // AgentCaller is a chat calling through its agent, and what its turn runs

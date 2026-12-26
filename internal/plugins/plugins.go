@@ -240,6 +240,9 @@ const (
 type Origin struct {
 	Caller Caller
 	Chat   string
+	// Device is the one whose tap this is; the call's own questions go to
+	// it alone. Empty when no device tapped: an agent, a schedule.
+	Device string
 }
 
 // recentErrors is each plugin's error lines in the last hour, for the `plugins` tool's list.
@@ -263,7 +266,7 @@ func (s *Service) Call(ctx context.Context, path, name string, input json.RawMes
 		return outcome.Answer{}, err
 	}
 	return s.ask(ctx, t, "call", callParams{
-		Target: t, Name: name, Input: orEmpty(input), Files: files, Confirmed: confirmed, Caller: by.Caller, Chat: by.Chat,
+		Target: t, Name: name, Input: orEmpty(input), Files: files, Confirmed: confirmed, Caller: by.Caller, Chat: by.Chat, Device: by.Device,
 	})
 }
 
@@ -404,6 +407,7 @@ type callParams struct {
 	Confirmed bool            `json:"confirmed,omitempty"`
 	Caller    Caller          `json:"caller,omitempty"`
 	Chat      string          `json:"chat,omitempty"`
+	Device    string          `json:"device,omitempty"`
 }
 
 type subscribeParams struct {

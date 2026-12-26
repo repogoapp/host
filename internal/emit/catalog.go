@@ -9,8 +9,8 @@ import (
 	"github.com/repogoapp/host/internal/wiredoc"
 )
 
-// The catalog is every event producers declare in init; only the test that
-// the client handles the same set reads it.
+// The catalog is every event producers declare in init: the test that the
+// client handles the same set reads it, and Raw sends only a name in it.
 
 var (
 	catalogMu sync.Mutex

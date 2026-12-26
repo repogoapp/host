@@ -131,3 +131,43 @@ test("ctx.activity sets the activity through the host in snake_case, with the ca
   expect(calls.length).toBe(1);
   await app.close();
 });
+
+test("ctx.ask puts a question to the host and reads its answer; choose and approve wrap it", async () => {
+  const lab = definePlugin({
+    methods: {
+      name: method(z.object({}), (_, ctx) => ctx.ask({
+        title: "Name it", card: '<Input name="name"/>', timeout: "5m",
+        options: [{ id: "create", label: "Create" }, { id: "later", label: "Not now", role: "cancel" }],
+      })),
+      pick: method(z.object({}), (_, ctx) => ctx.choose("Ship it?", [{ id: "ship", label: "Ship" }])),
+      yes: method(z.object({}), (_, ctx) => ctx.approve("Redeploy main?")),
+      peek: method(z.object({}), (_, ctx) => ctx.approve("From a read?"), { effect: "read" }),
+    },
+  });
+  const calls: { method: string; params: any }[] = [];
+  const answers = [
+    { decision: "allowed", option: "create", state: { name: "Studio" }, by: "phone-1" },
+    { decision: "denied", option: "later" },
+    { decision: "expired" },
+    { decision: "allowed", option: "allow" },
+    { decision: "busy" },
+  ];
+  const app = await testRuntime({ lab }, { host: (method, params) => { calls.push({ method, params }); return answers.shift(); } });
+
+  expect(await app.call("lab.name")).toEqual({ option: "create", state: { name: "Studio" }, cancel: false, by: "phone-1" });
+  expect(calls[0]).toEqual({
+    method: "approvals.ask",
+    params: {
+      title: "Name it", card: '<Input name="name"/>', timeout_ms: 300_000,
+      options: [{ id: "create", label: "Create" }, { id: "later", label: "Not now", role: "cancel" }],
+    },
+  });
+  expect(await app.call("lab.name")).toEqual({ option: "later", state: {}, cancel: true });
+  // Nobody picked: the way out's id, and why.
+  expect(await app.call("lab.pick")).toBe("cancel");
+  expect(await app.call("lab.yes")).toBe(true);
+  expect(await app.call("lab.yes")).toBe(false);
+  await expect(app.call("lab.peek")).rejects.toBeInstanceOf(MethodError);
+  expect(calls).toHaveLength(5);
+  await app.close();
+});

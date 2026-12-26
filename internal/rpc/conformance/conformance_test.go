@@ -132,6 +132,12 @@ var unchecked = map[string]string{
 	"voice.status":      "reads the Mac's installed driver and Core Audio; State is covered in internal/micdriver",
 	"voice.install":     "local only; shows macOS's password dialog and restarts Core Audio",
 
+	"approvals.ask": "plugins only; waits on a phone's answer, covered in internal/rpc/approvals",
+
+	"dev.emit_event":   "local only; sends a client an event by hand, covered in internal/rpc/dev",
+	"dev.send_alert":   "local only; pushes through the relay, covered in internal/rpc/dev and internal/push",
+	"dev.ask_approval": "local only; waits on a phone's answer, covered in internal/rpc/dev",
+
 	"devices.register_push": "paired-device token storage; loopback callers are denied",
 	"devices.push_key":      "paired-device push key; loopback callers are denied; covered in internal/rpc/devices",
 	"activities.set":        "plugins only, keyed by the calling plugin; covered in internal/stepactivity and its rpc family",

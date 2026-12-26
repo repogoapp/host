@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/approvals"
@@ -23,7 +27,15 @@ func (nopSink) All(emit.Event)                 {}
 // the method's question, and comes back as plugins.go's approve reads a chat's.
 func TestAskPhone(t *testing.T) {
 	notified := make(chan approvals.Approval, 1)
-	svc := approvals.New(approvals.Config{Events: nopSink{}, Notify: func(a approvals.Approval) { notified <- a }})
+	saved, err := approvals.OpenStore(filepath.Join(t.TempDir(), "approvals.db"), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { saved.Close() })
+	svc := approvals.New(approvals.Config{
+		Events: nopSink{}, Notify: func(a approvals.Approval) { notified <- a }, Store: saved,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
 	s := &Server{cfg: Config{Approvals: svc}}
 	tok := store.MCPToken{ID: "t1", Name: "Claude"}
 	asked := agent.Approval{Title: "Ring Ada?", Input: json.RawMessage(`{"method":"lab.ring","input":{"name":"Ada"}}`)}
@@ -32,10 +44,11 @@ func TestAskPhone(t *testing.T) {
 		got := make(chan json.RawMessage, 1)
 		go func() { answer, _ := s.askPhone(context.Background(), tok, asked); got <- answer }()
 		a := <-notified
-		if a.Asker != "Claude" || a.Title != "Ring Ada?" || a.Plugin != "lab" || a.Method != "lab.ring" || string(a.Input) != `{"name":"Ada"}` {
+		if a.Asker != "Claude" || a.Title != "Ring Ada?" || a.Method != "lab.ring" || string(a.Input) != `{"name":"Ada"}` {
 			t.Fatalf("the phone saw %+v", a)
 		}
-		if _, err := svc.Answer(a.ID, allow); err != nil {
+		option := map[bool]string{true: "allow", false: "deny"}[allow]
+		if _, err := svc.Answer("phone", approvals.AnswerParams{ID: a.ID, Option: option}); err != nil {
 			t.Fatal(err)
 		}
 		var picked string
@@ -51,8 +64,8 @@ func TestAskPhone(t *testing.T) {
 	go func() { _, err := s.askPhone(ctx, tok, asked); errs <- err }()
 	<-notified
 	cancel()
-	if err := <-errs; !errors.Is(err, context.Canceled) || len(svc.List()) != 0 {
-		t.Fatalf("a cancelled call: %v, open %d", err, len(svc.List()))
+	if err := <-errs; !errors.Is(err, context.Canceled) || len(svc.List("").Approvals) != 0 {
+		t.Fatalf("a cancelled call: %v, open %d", err, len(svc.List("").Approvals))
 	}
 }
 

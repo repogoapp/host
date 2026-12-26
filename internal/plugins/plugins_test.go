@@ -562,6 +562,13 @@ export default definePlugin({
 	if a := <-got; !a.access.ReadOnly || a.access.Confirmed {
 		t.Fatalf("a read's host call carried %+v, want read-only and unconfirmed", a.access)
 	}
+	// A tap's host call names the device that tapped, for a question to go there alone.
+	if _, err := s.Call(t.Context(), root, "notes.status", nil, nil, true, Origin{Caller: CallerCard, Device: "air"}); err != nil {
+		t.Fatal(err)
+	}
+	if a := <-got; a.access.Device != "air" {
+		t.Fatalf("a tap's host call carried %+v, want its device", a.access)
+	}
 }
 
 // A repo's plugin code never runs: listing, calling and subscribing from a

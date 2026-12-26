@@ -72,6 +72,8 @@ type hostCall struct {
 type HostAccess struct {
 	ReadOnly  bool `json:"readOnly"`
 	Confirmed bool `json:"confirmed"`
+	// Device is the one whose tap started the call, as the host sent it.
+	Device string `json:"device,omitempty"`
 }
 
 // push is a subscription's news as the server sends it: a query's new answer,

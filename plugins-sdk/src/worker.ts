@@ -156,7 +156,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
     }
     return post({ type: "reply", id: message.id, result: statuses });
   }
-  if (message.type === "call") return call(message.id, message.name, message.input, message.files, message.confirmed, message.caller, message.root, message.chat);
+  if (message.type === "call") return call(message.id, message.name, message.input, message.files, message.confirmed, message.caller, message.root, message.chat, message.device);
   if (message.type === "subscribe") {
     if (runtime.methods.get(message.name)?.stream) {
       return subscribeStream(message.id, message.subscription, message.name, message.input, message.root);
@@ -206,11 +206,11 @@ async function open(dir: string, dataDir: string, root: string, only: string[] |
 /** The calls running, by request id, for a `cancel` to abort. */
 const calls = new Map<number, AbortController>();
 
-async function call(id: number, name: string, input: unknown, files: UploadedFile[] | undefined, confirmed: boolean, caller: Caller, root?: string, chat?: string) {
+async function call(id: number, name: string, input: unknown, files: UploadedFile[] | undefined, confirmed: boolean, caller: Caller, root?: string, chat?: string, device?: string) {
   const abort = new AbortController();
   calls.set(id, abort);
   try {
-    const { result } = await runtime!.call(name, input, { files, confirmed, caller, root, chat, signal: abort.signal });
+    const { result } = await runtime!.call(name, input, { files, confirmed, caller, root, chat, device, signal: abort.signal });
     post({ type: "reply", id, result });
   } catch (error) {
     post({ type: "reply", id, error: toCallError(error) });

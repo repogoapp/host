@@ -4,11 +4,19 @@
       "id": "id",
       "title": "title",
       "asker": "asker",
-      "plugin": "plugin",
       "method": "method",
       "input": {
         "input": "input"
       },
+      "path": "path",
+      "options": [
+        {
+          "id": "id",
+          "label": "label",
+          "role": "role"
+        }
+      ],
+      "card": "card",
       "opened_at": 1,
       "expires_at": 1
     }

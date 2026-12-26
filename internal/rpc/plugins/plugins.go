@@ -206,9 +206,9 @@ func (d Deps) call(ctx context.Context, c rpc.Caller, p CallParams) (outcome.Ans
 		files = held
 	}
 	if p.Ask == askWrites {
-		return d.Plugins.CallAskingWrites(ctx, p.Project, p.Method, p.Input, files, p.Confirmed, pluginscore.Origin{Caller: pluginscore.CallerCard})
+		return d.Plugins.CallAskingWrites(ctx, p.Project, p.Method, p.Input, files, p.Confirmed, pluginscore.Origin{Caller: pluginscore.CallerCard, Device: string(c.Device)})
 	}
-	return d.Plugins.Call(ctx, p.Project, p.Method, p.Input, files, p.Confirmed, pluginscore.Origin{Caller: pluginscore.CallerCard})
+	return d.Plugins.Call(ctx, p.Project, p.Method, p.Input, files, p.Confirmed, pluginscore.Origin{Caller: pluginscore.CallerCard, Device: string(c.Device)})
 }
 
 // subscribe runs a query now and again whenever a write changes its answer,

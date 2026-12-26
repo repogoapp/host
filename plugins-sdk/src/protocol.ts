@@ -21,9 +21,10 @@ export type Request =
   | { id: number; method: "list"; params: Target }
   /**
    * `confirmed`: the user has answered the method's `confirm`, or the caller isn't a tap; `chat` is the agent's,
-   * for its log lines; `files` are the phone's uploads the host resolved, which become the input's `files`.
+   * for its log lines; `files` are the phone's uploads the host resolved, which become the input's `files`;
+   * `device` is the one whose tap this is, which alone is asked the call's own questions.
    */
-  | { id: number; method: "call"; params: Target & { name: string; input?: unknown; files?: UploadedFile[]; confirmed?: boolean; caller?: Caller; chat?: string } }
+  | { id: number; method: "call"; params: Target & { name: string; input?: unknown; files?: UploadedFile[]; confirmed?: boolean; caller?: Caller; chat?: string; device?: string } }
   /** `subscription` is the caller's id, so a push can't arrive before the caller
    *  knows it; subscribing again under an id replaces it. */
   | { id: number; method: "subscribe"; params: Target & { subscription: string; name: string; input?: unknown } }
@@ -79,7 +80,7 @@ export type ToWorker =
   /** The folder's schedules; the reply is each one's status. */
   | { type: "crons"; id: number; crons: CronEntry[] }
   | { type: "list"; id: number }
-  | { type: "call"; id: number; name: string; input: unknown; files?: UploadedFile[]; confirmed: boolean; caller: Caller; root?: string; chat?: string }
+  | { type: "call"; id: number; name: string; input: unknown; files?: UploadedFile[]; confirmed: boolean; caller: Caller; root?: string; chat?: string; device?: string }
   | { type: "subscribe"; id: number; subscription: string; name: string; input: unknown; root?: string }
   | { type: "unsubscribe"; subscription: string }
   /** Aborts the signal of the call sent under `id`. */

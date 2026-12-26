@@ -154,6 +154,34 @@ export type Manifest = {
 /** Who started a call: a tap or a card's query, an agent's `plugin_call`, a cron, plugin code with none of those behind it, or a request at the public (`http`) or device address. */
 export type Caller = "card" | "agent" | "cron" | "code" | "http" | "device";
 
+/** One answer a question offers. The first without a role is the sheet's main button. */
+export type AskOption = { id: string; label: string; role?: "cancel" | "destructive" };
+
+/** What `ctx.ask` puts on the user's phones. */
+export type Ask = {
+  /** What is asked, in a line: `"Name the new environment"`. */
+  title: string;
+  /** The answers, in order. Left out, they are Allow and Deny; a Cancel is added when none has the `cancel` role. */
+  options?: AskOption[];
+  /** The sheet's body, as card markup: what to show, and fields to fill in. Its state comes back with the answer. */
+  card?: string;
+  /** How long to wait for an answer: ten minutes unless said, a day at most. */
+  timeout?: Duration;
+};
+
+/** How a question ended. `cancel` is every way but the user picking an option that isn't the way out. */
+export type AskAnswer = {
+  /** The option's `id`; the way out's when `cancel`. */
+  option: string;
+  /** The card's state when the option was tapped, as text by name; empty when `cancel`. */
+  state: Record<string, string>;
+  cancel: boolean;
+  /** Why nobody picked: the wait ran out, the question was withdrawn, or this plugin already has too many open. */
+  reason?: "expired" | "cancelled" | "busy";
+  /** The device that answered, when one did. */
+  by?: string;
+};
+
 /** How `ctx.agent` runs a chat: which agent, in which project, and how long to wait for its answer. */
 export type AgentOptions = {
   /** `claude` or `codex`, as `agents.list` names them. */
@@ -209,6 +237,17 @@ export type Context = {
    * A plugin shows at most two at once.
    */
   activity: (activity: Activity) => Promise<void>;
+  /**
+   * Asks the user a question on their phones and waits for the answer:
+   * `await ctx.ask({ title: "Name it", card: '<Input name="name"/>', options: [{ id: "create", label: "Create" }] })`.
+   * A no, a timeout and a withdrawn question all answer `cancel: true`; none throws.
+   * Not from a read or a stream. Never ask for a key or a password.
+   */
+  ask: (question: Ask) => Promise<AskAnswer>;
+  /** `ctx.ask` for a choice: answers the picked option's `id`, the way out's when nobody picked. */
+  choose: (title: string, options: AskOption[], more?: Pick<Ask, "card" | "timeout">) => Promise<string>;
+  /** `ctx.ask` for a yes or no: true only when the user tapped Allow. */
+  approve: (title: string, more?: Pick<Ask, "card" | "timeout">) => Promise<boolean>;
   /**
    * Starts a chat with `prompt` and waits for the agent's whole answer:
    * `await ctx.agent("Why is the build failing?", { agent: "claude" })`.

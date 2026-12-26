@@ -109,6 +109,24 @@ Result:
 
 - `agents` [object{AgentChoice}]
 
+## `approvals.ask`
+
+Params:
+
+- `title` string
+- `options` [object{Option}] (omitted when empty) (nullable)
+- `card` string (omitted when empty)
+- `path` string (omitted when empty)
+- `timeout_ms` int (omitted when empty)
+
+Result:
+
+- `decision` string
+- `option` string (omitted when empty)
+- `state` object (omitted when empty) (nullable)
+- `by` string (omitted when empty)
+- `field_errors` object (omitted when empty) (nullable)
+
 ## `approvals.list`
 
 Params:
@@ -126,17 +144,23 @@ Paired devices only: refused at the machine.
 Params:
 
 - `id` string
-- `allow` bool
+- `option` string
+- `state` object (omitted when empty) (nullable)
 
 Result:
 
 - `decision` string
+- `option` string (omitted when empty)
+- `by` string (omitted when empty)
+- `field_errors` object (omitted when empty) (nullable)
 
 ## `apps.list`
 
+Tool (read): The iOS and Android apps built and run on this environment, path's own included: what builds each, the simulators, emulators and phones it's on, and the builds apps.run started. Phones are as last checked, and each call checks them again for the next.
+
 Params:
 
-- `path` string (omitted when empty)
+- `path` string (omitted when empty): A project's folder, for its own apps too, on a screen or not
 
 Result:
 
@@ -775,6 +799,60 @@ Params:
 Result:
 
 - `flow` object{Flow}
+
+## `dev.emit_event`
+
+Local only: refused to a paired device.
+
+Params:
+
+- `method` string: The event's name, such as chats.approval
+- `params` json (omitted when empty) (nullable): The event's fields; {} when left out
+- `device` string (omitted when empty): The device to send it to; every device when left out
+
+Result:
+
+- `ok` bool
+
+## `dev.send_alert`
+
+Local only: refused to a paired device.
+
+Params:
+
+- `title` string
+- `subtitle` string (omitted when empty)
+- `body` string (omitted when empty)
+- `urgent` bool (omitted when empty): Break through Focus, as an approval does
+- `fields` object (omitted when empty) (nullable): What a tap reads, such as chat_id
+- `device` string (omitted when empty): The paired phone to alert; every one when left out
+
+Result:
+
+- `sent` int
+
+## `dev.ask_approval`
+
+Local only: refused to a paired device.
+
+Params:
+
+- `title` string: What will happen, as a question: Ring Ada?
+- `asker` string (omitted when empty): Who asks; Test when left out
+- `method` string (omitted when empty): The call that waits, such as phone.ring
+- `input` json (omitted when empty) (nullable): The caller's input, drawn field by field
+- `path` string (omitted when empty): The project the question is about
+- `options` [object{Option}] (omitted when empty) (nullable): The answers; Allow and Deny when left out
+- `card` string (omitted when empty): The sheet's body, as card markup; its state comes back with the answer
+- `wait_seconds` int (omitted when empty): How long to wait for an answer, up to 300; 60 when left out
+
+Result:
+
+- `decision` string
+- `option` string (omitted when empty)
+- `state` object (omitted when empty) (nullable)
+- `by` string (omitted when empty)
+- `field_errors` object (omitted when empty) (nullable)
 
 ## `devices.list`
 

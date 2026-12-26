@@ -45,6 +45,9 @@ func table() []command {
 		}, run: devicesCommand},
 		{name: "host", args: "rename <name>", summary: "Rename this host for every device; \"\" for the machine's own name", run: hostCommand},
 		{name: "call", args: "<method> < params.json", summary: "Run one host method, params on stdin, and print its result", run: callCommand},
+		{name: "emit", args: "<event> [--device ID] < params.json", summary: "Send the host's clients one event, params on stdin, to try what a client does with it", hidden: true, flags: func(fs *flag.FlagSet) {
+			fs.String("device", "", "the device to send it to (default: every device)")
+		}, run: emitCommand},
 		{name: "watch", args: "[--join 'method {params}'] [event…]", summary: "Print the events the host sends, one JSON object per line, until interrupted", hidden: true, flags: watchFlags, run: watchCommand},
 		{name: "hosts", args: "[list] [--refresh] [--json]", summary: "List the other RepoGo hosts you reach over SSH", flags: func(fs *flag.FlagSet) {
 			fs.Bool("refresh", false, "look again now rather than reuse a look under two minutes old")

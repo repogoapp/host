@@ -713,6 +713,7 @@ Every method, handler and cron gets `ctx`:
 | `mcp(server, tool, input)` | Runs a tool of an MCP server the user connected in RepoGo and switched on for the calling project; see below |
 | `notify({ title, body, page?, url?, collapse?, priority? })` | Alerts every paired phone; a tap opens `url` (an `https` or `itms-services` link) if set, else `page`, and alerts sharing `collapse` replace each other. `priority: "high"` is for what the user must act on soon (a site down): Time Sensitive on iOS, breaking through Focus, and the "Needs you" channel on Android |
 | `activity({ id, title, body?, page?, symbol?, tint?, label?, compactLabel?, progress?, timer?, status? })` | Shows or updates a Live Activity on every paired phone; see below |
+| `ask({ title, options?, card?, timeout? })`, `choose(title, options)`, `approve(title)` | Asks the user on their phones and waits: the option picked and the card's state, the option's `id`, or true for Allow; see [Asking the user](#asking-the-user) |
 | `agent(prompt, { agent, project?, title?, timeout? })` | Starts a chat with `prompt` and waits for the agent's whole answer: `{ chatId, text }`; see below |
 | `emit(event, payload)` | Sends `<plugin>.<event>` to handlers |
 | `signal` | Aborts when a stream's card goes, or when an HTTP caller leaves before a read or write answers |
@@ -963,6 +964,74 @@ rename: method(Rename, run, {
 
 In full access an agent can run commands without asking, so there the
 question catches a careless call rather than stopping a determined one.
+
+### Asking the user
+
+A plugin's own code can put a question on the user's phones and wait for the
+answer, from a method, a cron or an HTTP call:
+
+```ts
+const answer = await ctx.ask({
+  title: "Name the new environment",
+  card: `<Input name="name" label="Name"/>
+         <Select name="region" label="Region" options="us-east|eu-west"/>`,
+  options: [{ id: "create", label: "Create" }, { id: "cancel", label: "Cancel", role: "cancel" }],
+  timeout: "30m",                          // default 10m, at most a day
+});
+// { option: "create", state: { name: "Studio", region: "us-east" }, cancel: false }
+
+const pick = await ctx.choose("1.0.8 is ready", [{ id: "submit", label: "Submit" }]);  // the option's id
+const ok = await ctx.approve("Redeploy main?");                                         // true only for Allow
+```
+
+- **`options`** are the buttons, in order: the first without a `role` is the
+  main one, `destructive` draws as a warning, and `cancel` is the way out.
+  Left out, they are Allow and Deny. A Cancel is added when none is the way
+  out, so there always is one. Up to six.
+- **`card`** is the sheet's body, in card markup: what to show and fields to
+  fill in. The answer's `state` is every state name in it and its value, as
+  text. A question's card only shows and collects, so it takes a short list
+  of elements: `Text`, `Badge`, `Icon`, `Divider`, `Spacer`, `Progress`,
+  `Col`, `Row`, `Grid`, `List`, `Section`, `Item`, `Button`, `If` / `ElseIf` /
+  `Else`, `State`, and the fields `Input`, `TextArea`, `Select`, `Radio`,
+  `Tabs`, `Toggle` and `Slider`. Anything else is refused when you ask: no
+  `Image`, `Markdown` or `Data`, whose addresses could carry what the user
+  typed off the phone, no action but `set:` and `toggle:`, and no field named
+  like a secret.
+- **Rules are the fields' own attributes.** `required="true"` on any field;
+  `min` and `max` on a number (`<Input type="number">`, a `Slider`); a
+  `Select`, `Radio` or `Tabs` takes only its `options`. A required `Toggle`
+  must be on, as a required check box must be ticked ("I understand this
+  deletes the data"). The host checks every
+  answer against them and sends a bad one back to the sheet with the field
+  marked, so your code only gets answers that passed. The way out skips them.
+  A required field can't be hidden (`show=`, inside an `If`).
+- **The answer** names the option's `id`, never its label. A no, a wait that
+  ran out and a question the host withdrew all answer `cancel: true` with the
+  way out's `id` and an empty `state`; `reason` says which when nobody picked
+  (`expired`, `cancelled`, or `busy` when the plugin already has three open).
+  Nothing throws for a no. `by` is the device that answered.
+- **Check the state.** It is what the user typed, as text: parse it as any input.
+- **Not from a read or a stream:** a card showing one would ask on every refresh.
+- **Never ask for a key or a password.** An answer isn't stored as a secret is.
+- **Two askers, two questions.** A method's `approve` is the caller asking
+  the user's leave to run it: an agent's call asks in its chat, a card's tap
+  on the spot. `ctx.ask` is the plugin asking for a choice or input once it
+  runs, on the sheet. A method may have both when they ask different things
+  ("Run the release?" then "Submit, or Submit and Expedite?"); asking the same
+  thing twice is the mistake.
+- **Only a paired device answers,** by a tap on its sheet: not an agent, the
+  command line or another plugin.
+- **A tap's question goes to the device that tapped.** When a card, a page or
+  the phone's voice agent started the call, only that device sees and answers
+  the sheet, and it is alerted only when its app isn't connected. An agent's
+  call, a schedule or a webhook has no such device: every phone is asked.
+- **A question ends with the host.** It is saved, so it is answered once and
+  kept as history for 30 days, but a host restart ends it as a cancel: the
+  call that waited is gone. In a workflow, ask inside `ctx.step.run`, so the answer is saved and
+  a restart asks again instead of losing it.
+- **An HTTP caller rarely waits.** A webhook should answer its caller and
+  start a workflow that asks.
 
 ## Testing
 

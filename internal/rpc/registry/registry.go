@@ -3,6 +3,7 @@
 package registry
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"reflect"
@@ -21,6 +22,7 @@ import (
 	"github.com/repogoapp/host/internal/clitool"
 	connectcore "github.com/repogoapp/host/internal/connect"
 	"github.com/repogoapp/host/internal/device"
+	"github.com/repogoapp/host/internal/emit"
 	"github.com/repogoapp/host/internal/envsource"
 	"github.com/repogoapp/host/internal/files"
 	forwardcore "github.com/repogoapp/host/internal/forward"
@@ -37,6 +39,7 @@ import (
 	pluginscore "github.com/repogoapp/host/internal/plugins"
 	projectcore "github.com/repogoapp/host/internal/project"
 	"github.com/repogoapp/host/internal/projectsync"
+	"github.com/repogoapp/host/internal/push"
 	"github.com/repogoapp/host/internal/reminder"
 	"github.com/repogoapp/host/internal/remotehost"
 	"github.com/repogoapp/host/internal/repogomcp"
@@ -51,6 +54,7 @@ import (
 	catalogrpc "github.com/repogoapp/host/internal/rpc/catalog"
 	"github.com/repogoapp/host/internal/rpc/chats"
 	connectrpc "github.com/repogoapp/host/internal/rpc/connect"
+	devrpc "github.com/repogoapp/host/internal/rpc/dev"
 	"github.com/repogoapp/host/internal/rpc/devices"
 	envrpc "github.com/repogoapp/host/internal/rpc/env"
 	forwardrpc "github.com/repogoapp/host/internal/rpc/forward"
@@ -196,6 +200,11 @@ type Config struct {
 	// Activities is the step Live Activities plugins show on the phones.
 	Activities *stepactivity.Driver
 
+	// Events and TestAlert send a phone an event or an alert by hand (dev.*);
+	// the alert resolves late, with the relay.
+	Events    *emit.Emitter
+	TestAlert func(ctx context.Context, to device.ID, a push.TestAlert) (int, error)
+
 	Log *slog.Logger
 }
 
@@ -262,6 +271,7 @@ func New(cfg Config) (*rpc.Router, error) {
 	remindersrpc.Register(r, remindersrpc.Deps{Reminders: cfg.Reminders})
 	activitiesrpc.Register(r, activitiesrpc.Deps{Activities: cfg.Activities})
 	uploadsrpc.Register(r, uploadsrpc.Deps{Uploads: cfg.Uploads})
+	devrpc.Register(r, devrpc.Deps{Events: cfg.Events, Alert: cfg.TestAlert, Approvals: cfg.Approvals})
 	chats.Register(r, chats.Deps{
 		Chats: cfg.Chats, Live: cfg.Live, Agents: cfg.Agents, Wire: cfg.Wire,
 		Keys: idempotency.New(cfg.Store), Turns: cfg.Runner, TurnChats: cfg.Store,

@@ -35,6 +35,7 @@ import (
 	"github.com/repogoapp/host/internal/connect"
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/envsource"
+	"github.com/repogoapp/host/internal/errkind"
 	"github.com/repogoapp/host/internal/files"
 	"github.com/repogoapp/host/internal/forward"
 	gitcore "github.com/repogoapp/host/internal/git"
@@ -138,8 +139,18 @@ func (h *Host) openAgents() error {
 	}
 	h.onClose(func() { s.Usage.Close() })
 	s.MCP = h.mcps
+	s.Events = h.emitter
+	s.TestAlert = h.testAlert
 	s.Log = h.log
 	return nil
+}
+
+// testAlert pushes a developer's alert; a host with no relay sends no pushes.
+func (h *Host) testAlert(ctx context.Context, to device.ID, a push.TestAlert) (int, error) {
+	if h.alerts == nil {
+		return 0, errkind.ErrUnavailable.Errorf("this host has no relay to send alerts through")
+	}
+	return h.alerts.Test(ctx, to, a), nil
 }
 
 // mcpForTurn is the MCP servers a turn gets, their credentials remembered so
@@ -225,10 +236,20 @@ func (h *Host) openTools() error {
 		ServesPlugin: h.servesPluginMCP,
 		SignedOut:    h.stopAppTurns,
 	})
+	asked, err := approvals.OpenStore(h.state("approvals.db"), time.Now())
+	if err != nil {
+		return err
+	}
+	h.onClose(func() { asked.Close() })
 	h.Services.Approvals = approvals.New(approvals.Config{
-		Events: h.emitter,
+		Events: h.emitter, Store: asked, Log: h.log,
 		// A host with no relay has no notifier, and nowhere to push.
+		// One device's question alerts it alone, and only when its app isn't
+		// connected to be told.
 		Notify: func(a approvals.Approval) {
+			if a.To != "" && h.online(device.ID(a.To)) {
+				return
+			}
 			if h.alerts != nil {
 				go h.alerts.Approval(h.ctx, a)
 			}
@@ -396,6 +417,13 @@ func (h *Host) pluginHost(ctx context.Context, plugin, method string, params jso
 	caller := rpc.Caller{
 		Device: h.devices.Identity().ID, Scope: rpc.ScopeLocal, Plugin: plugin,
 		PluginRead: access.ReadOnly, PluginConfirmed: access.Confirmed,
+	}
+	// A tap from the CLI or a removed phone has no app to ask: its questions
+	// go to every phone, as an agent's do.
+	if d := device.ID(access.Device); d != "" {
+		if _, err := h.devices.Peer(d); err == nil || h.online(d) {
+			caller.PluginDevice = d
+		}
 	}
 	return h.Router.Call(ctx, caller, method, params)
 }

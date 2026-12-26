@@ -146,13 +146,21 @@ func (n *Notifier) AssistantStopped(ctx context.Context, to device.ID, assistant
 // asks: Ring Ada?". A tap opens the app, whose sheet answers it; the alert
 // itself never does, since only the sheet shows the full detail.
 func (n *Notifier) Approval(ctx context.Context, a approvals.Approval) {
-	n.push(ctx, note{
+	m := note{
 		title: a.Asker + " asks", body: a.Title, collapse: "approval:" + a.ID,
 		fields: map[string]string{"host_id": n.hostID(), "kind": "approval", "approval_id": a.ID},
 		// So the phone has the question before the user opens it.
 		wake:   true,
 		urgent: true,
-	})
+	}
+	if a.To == "" {
+		n.push(ctx, m)
+		return
+	}
+	// A question for the one device that tapped.
+	if peer, err := n.store.Peer(device.ID(a.To)); err == nil {
+		n.pushPeer(ctx, peer, m)
+	}
 }
 
 // DevicePaired tells every other paired phone that joined can now reach this
@@ -314,6 +322,35 @@ func (n *Notifier) Reminder(ctx context.Context, r reminder.Alert) {
 		title: "Reminder", body: body, thread: thread, collapse: "reminder:" + r.ID,
 		fields: map[string]string{"host_id": n.hostID(), "chat_id": r.ChatID},
 	})
+}
+
+// TestAlert is an alert a developer wrote, for trying what a phone shows.
+type TestAlert struct {
+	Title, Subtitle, Body string
+	// Urgent breaks through Focus, as an approval does.
+	Urgent bool
+	// Fields are what a tap reads, such as chat_id; host_id is this host's
+	// unless given.
+	Fields map[string]string
+}
+
+// Test pushes a to one paired phone, or to every one when to is empty, and
+// reports how many could take an alert. A later one with the same title
+// replaces the earlier.
+func (n *Notifier) Test(ctx context.Context, to device.ID, a TestAlert) int {
+	fields := map[string]string{"host_id": n.hostID()}
+	maps.Copy(fields, a.Fields)
+	m := note{
+		title: a.Title, subtitle: a.Subtitle, body: a.Body, thread: "test", collapse: "test:" + a.Title,
+		fields: fields, urgent: a.Urgent,
+	}
+	sent := 0
+	for _, peer := range n.store.Peers() {
+		if (to == "" || peer.ID == to) && n.pushPeer(ctx, peer, m) {
+			sent++
+		}
+	}
+	return sent
 }
 
 func (n *Notifier) hostID() string { return string(n.store.Identity().ID) }

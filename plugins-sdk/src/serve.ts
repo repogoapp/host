@@ -28,7 +28,7 @@ const uploadedFile = z.object({ id: z.string(), name: z.string(), type: z.string
 
 const requestSchema = z.discriminatedUnion("method", [
   z.object({ id: z.number(), method: z.literal("list"), params: target }),
-  z.object({ id: z.number(), method: z.literal("call"), params: named.extend({ files: z.array(uploadedFile).optional(), confirmed: z.boolean().optional(), caller: z.enum(["card", "agent", "cron", "code", "http", "device"]).optional(), chat: z.string().optional() }) }),
+  z.object({ id: z.number(), method: z.literal("call"), params: named.extend({ files: z.array(uploadedFile).optional(), confirmed: z.boolean().optional(), caller: z.enum(["card", "agent", "cron", "code", "http", "device"]).optional(), chat: z.string().optional(), device: z.string().optional() }) }),
   z.object({ id: z.number(), method: z.literal("subscribe"), params: named.extend({ subscription: z.string().min(1) }) }),
   z.object({ id: z.number(), method: z.literal("unsubscribe"), params: z.object({ subscription: z.string() }) }),
   z.object({ id: z.number(), method: z.literal("cancel"), params: z.object({ call: z.number() }) }),
@@ -125,7 +125,7 @@ class Checkout {
     return "error" in answer ? answer : { statuses: answer.result as CronStatus[] };
   }
 
-  request(message: { type: "list" } | { type: "crons"; crons: CronEntry[] } | { type: "call"; name: string; input: unknown; files?: UploadedFile[]; confirmed: boolean; caller: Caller; root?: string; chat?: string } | { type: "subscribe"; subscription: string; name: string; input: unknown; root?: string }): Promise<Answer> {
+  request(message: { type: "list" } | { type: "crons"; crons: CronEntry[] } | { type: "call"; name: string; input: unknown; files?: UploadedFile[]; confirmed: boolean; caller: Caller; root?: string; chat?: string; device?: string } | { type: "subscribe"; subscription: string; name: string; input: unknown; root?: string }): Promise<Answer> {
     return this.send(message).answer;
   }
 
@@ -338,7 +338,7 @@ export async function serve(options: ServeOptions) {
         const checkout = checkoutFor(request.params.dir);
         const sent = checkout.send({
           type: "call", name: request.params.name, input: request.params.input ?? {}, files: request.params.files,
-          confirmed: request.params.confirmed ?? false, caller: request.params.caller ?? "code", root: request.params.root, chat: request.params.chat,
+          confirmed: request.params.confirmed ?? false, caller: request.params.caller ?? "code", root: request.params.root, chat: request.params.chat, device: request.params.device,
         });
         connection.data.calls.set(id, () => checkout.post({ type: "cancel", id: sent.id }));
         try {

@@ -115,10 +115,13 @@ func (s *Server) askPhone(ctx context.Context, tok store.MCPToken, a agent.Appro
 		Input  json.RawMessage `json:"input"`
 	}
 	_ = json.Unmarshal(a.Input, &call)
-	plugin, _, _ := strings.Cut(call.Method, ".")
-	switch s.cfg.Approvals.Ask(ctx, approvals.Approval{
-		Title: a.Title, Asker: tok.Name, Plugin: plugin, Method: call.Method, Input: orEmpty(call.Input), From: tok.ID,
-	}, outsideApproveWait) {
+	answer, err := s.cfg.Approvals.Ask(ctx, approvals.Approval{
+		Title: a.Title, Asker: tok.Name, Method: call.Method, Input: orEmpty(call.Input), From: tok.ID,
+	}, outsideApproveWait)
+	if err != nil {
+		return nil, err
+	}
+	switch answer.Decision {
 	case approvals.Allowed:
 		return mustJSON(approveYesID), nil
 	case approvals.Denied:
