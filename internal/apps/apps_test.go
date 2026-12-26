@@ -93,7 +93,7 @@ func testService(t *testing.T, db *store.Store, change func(*Deps)) *Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := Deps{Paths: f, Actions: acts, Store: db, Events: f, Screens: f, Log: log, Steps: t.TempDir(),
+	d := Deps{Paths: f, Actions: acts, Store: db, Events: f, Screens: f, Log: log, Steps: t.TempDir(), Packages: t.TempDir(),
 		Files:            func(context.Context, string) ([]string, error) { return nil, nil },
 		Apps:             func(string) []project.App { return nil },
 		Builds:           project.BuildsOf,
@@ -149,7 +149,7 @@ func TestChangesMadeOutsideAreSent(t *testing.T) {
 		}
 	})
 	f := s.d.Events.(*fakes)
-	first, err := s.List(t.Context(), "d", "")
+	first, err := s.List(t.Context(), "d", ListParams{})
 	if err != nil || len(first.Installs) != 2 || len(first.Apps) != 2 || first.Installs[0].Running {
 		t.Fatalf("first = %+v, %v", first, err)
 	}
@@ -195,12 +195,12 @@ func TestInstallsAreTiedToTheirBuild(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := s.List(t.Context(), "d", "")
+	got, err := s.List(t.Context(), "d", ListParams{})
 	if err != nil || got.Installs[0].BuildID != "ours" || len(got.Builds) != 2 {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 	installed = 90_000
-	if got, err = s.List(t.Context(), "d", ""); err != nil || got.Installs[0].BuildID != "" {
+	if got, err = s.List(t.Context(), "d", ListParams{}); err != nil || got.Installs[0].BuildID != "" {
 		t.Fatalf("an Xcode install was tied to a build: %+v, %v", got.Installs, err)
 	}
 }
@@ -320,7 +320,7 @@ func TestFirstListHasASyncedProjectsRootCommit(t *testing.T) {
 	s := testService(t, db, func(d *Deps) {
 		d.Root = func(context.Context, string) string { t.Error("asked git"); return "" }
 	})
-	s.addProject("/shop")
+	s.addProject("/shop", false)
 	if got := s.projects["/shop"].root; got != "f1257" {
 		t.Fatalf("root commit %q", got)
 	}
@@ -350,27 +350,48 @@ func TestAProjectsAppsAndPhones(t *testing.T) {
 			return []screens.Handset{{ID: "p", Name: "Mine", Platform: screens.PlatformIOS, Status: screens.PhoneReady}}
 		}
 	})
-	got, err := s.List(t.Context(), "d", proj)
+	got, err := s.List(t.Context(), "d", ListParams{Path: proj})
 	if err != nil || len(got.Apps) != 1 || got.Apps[0].ID != "app.shop" || len(got.Phones) != 0 {
 		t.Fatalf("got %+v, %v", got, err)
 	}
-	if src := got.Apps[0].Projects[0]; src.Name != "Shop" || src.Kind != "swift" || src.Folder == "" || !src.Main {
+	if src := got.Apps[0].Projects[0]; src.Name != "Shop" || src.Kind != "swift" || src.Folder == "" || !src.Main ||
+		src.Container != filepath.Join(proj, "Shop.xcodeproj") || src.Scheme != "Shop" {
 		t.Fatalf("source = %+v", src)
 	}
 	close(release)
 	testwait.For(t, "the phones", func() bool { return len(s.phonesNow()) == 1 })
 	sims = []screens.SimApp{clip}
-	if got, err = s.List(t.Context(), "d", proj); err != nil || len(got.Apps) != 2 || len(got.Phones) != 1 || got.Phones[0].Name != "Mine" {
+	if got, err = s.List(t.Context(), "d", ListParams{Path: proj}); err != nil || len(got.Apps) != 2 || len(got.Phones) != 1 || got.Phones[0].Name != "Mine" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 	for _, a := range got.Apps {
-		if a.ID == clip.BundleID && a.Projects[0].Main {
+		if a.ID == clip.BundleID && (a.Projects[0].Main || a.Projects[0].Scheme != "") {
 			t.Fatal("the Clip was offered as the app")
 		}
 	}
 	sent := s.d.Events.(*fakes).changes()
 	if len(sent) != 1 || len(sent[0].Phones) != 1 {
 		t.Fatalf("sent %+v", sent)
+	}
+}
+
+// A caller that can't hear changes, as a plugin, leaves nothing watching, and
+// gets the project as it is now.
+func TestListWithoutACallerWatchesNothing(t *testing.T) {
+	var apps []project.App
+	s := testService(t, openStore(t), func(d *Deps) {
+		d.Apps = func(string) []project.App { return apps }
+	})
+	if got, err := s.List(t.Context(), "", ListParams{Path: "/p"}); err != nil || len(got.Apps) != 0 {
+		t.Fatalf("got %+v, %v", got.Apps, err)
+	}
+	apps = []project.App{{Path: "/p", Name: "Shop", Platforms: []string{"android"}, IDs: []string{"app.shop"}},
+		{Path: "/p/mac", Name: "Shop Mac", Platforms: []string{"macos"}, IDs: []string{"app.shop.mac"}}}
+	if len(s.d.Events.Members(room)) != 0 {
+		t.Fatal("watching")
+	}
+	if _, err := s.List(t.Context(), "", ListParams{Path: "/p"}); err != nil || len(s.projects["/p"].apps) != 2 {
+		t.Fatalf("the project wasn't read again: %+v, %v", s.projects["/p"].apps, err)
 	}
 }
 
@@ -393,7 +414,7 @@ func TestRunRefusesWhatIsNotThere(t *testing.T) {
 		{"SIM", "app.else", ErrUnknownApp},
 		{"Pixel", "app.shop", ErrUnknownApp}, // the project's app with that ID is for iOS
 	} {
-		if _, err := s.Run(t.Context(), "d", proj, c.screen, c.app, ""); err != c.want {
+		if _, err := s.Run(t.Context(), "d", RunParams{Path: proj, ScreenID: c.screen, AppID: c.app}); err != c.want {
 			t.Errorf("%s on %s: got %v, want %v", c.app, c.screen, err, c.want)
 		}
 	}
@@ -464,12 +485,54 @@ func TestInstallsAreComparedWithEachProject(t *testing.T) {
 			s.code[codeKey(src.builds.CodeFolders(app))] = code{hash: hash}
 		}
 	}
-	got, err := s.List(t.Context(), "d", "")
+	got, err := s.List(t.Context(), "d", ListParams{})
 	if err != nil || !slices.Equal(got.Installs[0].CurrentIn, []string{"/a"}) || !slices.Equal(got.Installs[0].StaleIn, []string{"/b"}) {
 		t.Fatalf("got %+v, %v", got.Installs, err)
 	}
 	s.Unwatch("d")
 	if len(s.d.Events.Members(room)) != 0 {
 		t.Fatal("still watching")
+	}
+}
+
+func TestIconUsesPlatformAndID(t *testing.T) {
+	s := testService(t, openStore(t), func(*Deps) {})
+	file := filepath.Join(t.TempDir(), "icon.png")
+	if err := os.WriteFile(file, []byte("shop"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.icons = map[appKey]string{{screens.PlatformIOS, "app.shop"}: file}
+	if _, err := s.Icon(IconParams{Platform: screens.PlatformAndroid, ID: "app.shop"}); err != ErrNoIcon {
+		t.Fatalf("wrong platform: %v", err)
+	}
+	got, err := s.Icon(IconParams{Platform: screens.PlatformIOS, ID: "app.shop"})
+	if err != nil || string(got.Bytes) != "shop" || got.Icon == "" {
+		t.Fatalf("icon: %+v, %v", got, err)
+	}
+}
+
+type openRecorder struct {
+	fakes
+	opened OpenParams
+}
+
+func (r *openRecorder) Open(_ context.Context, screenID, appID string) error {
+	r.opened = OpenParams{ScreenID: screenID, AppID: appID}
+	return nil
+}
+
+func TestOpenTargetsTheRequestedScreenAndApp(t *testing.T) {
+	var recorder openRecorder
+	var booted string
+	s := testService(t, openStore(t), func(d *Deps) {
+		d.Screens = &recorder
+		d.Boot = func(_ context.Context, id string) error {
+			booted = id
+			return nil
+		}
+	})
+	want := OpenParams{ScreenID: "SIM", AppID: "app.shop"}
+	if err := s.Open(t.Context(), want); err != nil || booted != want.ScreenID || recorder.opened != want {
+		t.Fatalf("booted %q, opened %+v, err %v", booted, recorder.opened, err)
 	}
 }

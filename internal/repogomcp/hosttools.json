@@ -88,6 +88,21 @@
     }
   },
   {
+    "name": "actions_output",
+    "method": "actions.output",
+    "description": "What an action's run, or an apps.run build, has printed so far.",
+    "read_only": true,
+    "input_schema": {
+      "properties": {
+        "run_id": {
+          "description": "The run's id, as actions.start or actions.list gives it",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "agents_list",
     "method": "agents.list",
     "description": "The agents a chat can start with, for chats.start: each one's models, default model, the efforts (reasoning_level) each model accepts, and its modes and permission modes. The same in every project; pass a project folder anyway when calling another environment, whose host may be older.",
@@ -97,6 +112,78 @@
       "properties": {
         "project": {
           "description": "A project's folder. Ignored here, the list is the same for every project, but send one when calling another environment, which may run an older host that requires it",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "apps_list",
+    "method": "apps.list",
+    "description": "The iOS and Android apps built and run on this environment, path's own included: what builds each, the simulators, emulators and phones it's on, and the builds apps.run started. Phones are as last checked, and each call checks them again for the next.",
+    "read_only": true,
+    "input_schema": {
+      "properties": {
+        "path": {
+          "description": "A project's folder, for its own apps too, on a screen or not",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "apps_run",
+    "method": "apps.run",
+    "description": "Build one of a project's apps, install it on a simulator, an emulator or a phone this environment can reach, and open it. It answers once started: apps.list has the build, by the run's id, and actions.output its log.",
+    "read_only": false,
+    "input_schema": {
+      "properties": {
+        "app_id": {
+          "type": "string"
+        },
+        "configuration": {
+          "type": "string"
+        },
+        "path": {
+          "description": "The project's folder",
+          "type": "string"
+        },
+        "screen_id": {
+          "description": "The simulator or emulator, as screens.list gives it, or the phone, as apps.list does",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "apps_package",
+    "method": "apps.package",
+    "description": "Build one of a project's apps into a signed .ipa or an .apk a phone anywhere can install. It answers once started, with where the file will be: it's there when the run, in actions.list, has exited with 0, and is kept a day. An .apk has Gradle's output-metadata.json beside it.",
+    "read_only": false,
+    "input_schema": {
+      "properties": {
+        "ad_hoc": {
+          "description": "Sign an iOS app for ad hoc distribution, not development",
+          "type": "boolean"
+        },
+        "app_id": {
+          "type": "string"
+        },
+        "configuration": {
+          "type": "string"
+        },
+        "path": {
+          "description": "The project's folder",
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "xcode": {
+          "description": "The Xcode.app to build with; empty is the selected one",
           "type": "string"
         }
       },

@@ -2,6 +2,7 @@ package apps
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 
 	"github.com/repogoapp/host/internal/actions"
@@ -11,38 +12,47 @@ import (
 	"github.com/repogoapp/host/internal/store"
 )
 
+type RunParams struct {
+	Path     string `json:"path" doc:"The project's folder"`
+	ScreenID string `json:"screen_id" doc:"The simulator or emulator, as screens.list gives it, or the phone, as apps.list does"`
+	AppID    string `json:"app_id"`
+	// Configuration is one of the project's; empty is the installed build's, else the project's default.
+	Configuration string `json:"configuration,omitempty"`
+}
+
+type RunResult struct {
+	Run actions.Run `json:"run"`
+}
+
 // Run builds the app, installs it on that simulator, starting one that's
 // off, or that phone, and opens it, as one of the project's action runs. An empty
 // configuration is the installed build's, else the project's own default. One
 // already going is answered, unless another configuration was asked for.
-func (s *Service) Run(ctx context.Context, caller device.ID, path, screenID, appID, configuration string) (actions.Run, error) {
-	dir, err := s.d.Paths.Contain(path)
+func (s *Service) Run(ctx context.Context, caller device.ID, p RunParams) (RunResult, error) {
+	dir, err := s.d.Paths.Contain(p.Path)
 	if err != nil {
-		return actions.Run{}, err
+		return RunResult{}, err
 	}
-	in, phone, err := s.target(ctx, screenID, appID)
+	in, phone, err := s.target(ctx, p.ScreenID, p.AppID)
 	if err != nil {
-		return actions.Run{}, err
+		return RunResult{}, err
 	}
 	apps := s.d.Apps(dir)
-	// An iOS app and an Android one can share an ID.
-	a := slices.IndexFunc(apps, func(a project.App) bool {
-		return slices.Contains(a.IDs, appID) && slices.Contains(a.Platforms, string(in.Screen.Platform))
-	})
-	if a < 0 {
-		return actions.Run{}, ErrUnknownApp
+	index := indexOn(apps, in.Screen.Platform, p.AppID)
+	if index < 0 {
+		return RunResult{}, ErrUnknownApp
 	}
-	asked := configuration != ""
-	if configuration == "" {
-		configuration = in.Configuration
+	asked := p.Configuration != ""
+	if !asked {
+		p.Configuration = in.Configuration
 	}
 	how := s.d.Builds(dir)
-	cmd, ok := script(how, in, phone, configuration)
+	cmd, ok := script(how, in, phone, p.Configuration)
 	if !ok {
-		return actions.Run{}, ErrCannotBuild
+		return RunResult{}, ErrCannotBuild
 	}
 	// Read before the build starts: an edit made during it may not be in it.
-	folders := how.CodeFolders(apps[a])
+	folders := how.CodeFolders(apps[index])
 	code := s.codeIn(ctx, folders)
 	s.mu.Lock()
 	s.code[codeKey(folders)] = code
@@ -51,9 +61,9 @@ func (s *Service) Run(ctx context.Context, caller device.ID, path, screenID, app
 	s.sync.Lock()
 	defer s.sync.Unlock()
 	cmd = "env " + stepsEnv + "=" + quote(s.d.Steps) + " " + cmd
-	run, err := s.d.Actions.StartCommand(caller, dir, "run_app "+appID+" "+screenID, cmd)
+	run, err := s.d.Actions.StartCommand(caller, dir, "run_app "+p.AppID+" "+p.ScreenID, cmd)
 	if err != nil {
-		return actions.Run{}, err
+		return RunResult{}, err
 	}
 	builds, err := s.d.Store.CurrentAppBuilds()
 	if err != nil {
@@ -61,13 +71,13 @@ func (s *Service) Run(ctx context.Context, caller device.ID, path, screenID, app
 	}
 	if slices.ContainsFunc(builds, func(b store.AppBuild) bool { return b.ID == run.ID }) {
 		// It was going already.
-		if kept, ok, err := s.d.Store.ActionRun(run.ID); asked && err == nil && ok && kept.Cmd != cmd {
-			return actions.Run{}, ErrBuilding
+		if asked && s.differentCommand(run.ID, cmd) {
+			return RunResult{}, ErrBuilding
 		}
-		return run, nil
+		return RunResult{Run: run}, nil
 	}
-	if err := s.d.Store.InsertAppBuild(store.AppBuild{ID: run.ID, Platform: string(in.Screen.Platform), AppID: appID, DeviceID: screenID, Project: dir,
-		Code: code.hash, Commit: commit, Branch: branch, Configuration: configuration, Step: string(StepBuilding), StartedAt: run.StartedAt}); err != nil {
+	if err := s.d.Store.InsertAppBuild(store.AppBuild{ID: run.ID, Platform: string(in.Screen.Platform), AppID: p.AppID, DeviceID: p.ScreenID, Project: dir,
+		Code: code.hash, Commit: commit, Branch: branch, Configuration: p.Configuration, Step: string(StepBuilding), StartedAt: run.StartedAt}); err != nil {
 		s.d.Log.Warn("apps: build not kept", "run", run.ID, "err", err)
 	}
 	// Sent now, so the caller holds the build before it hears its id.
@@ -78,12 +88,18 @@ func (s *Service) Run(ctx context.Context, caller device.ID, path, screenID, app
 		// It boots during the build. An emulator is the host's to start, not the
 		// run's, so stopping the run leaves it on.
 		go func() {
-			if err := s.d.Boot(context.WithoutCancel(ctx), screenID); err != nil {
-				s.d.Log.Warn("apps: simulator not started", "screen", screenID, "err", err)
+			if err := s.d.Boot(context.WithoutCancel(ctx), p.ScreenID); err != nil {
+				s.d.Log.Warn("apps: simulator not started", "screen", p.ScreenID, "err", err)
 			}
 		}()
 	}
-	return run, nil
+	return RunResult{Run: run}, nil
+}
+
+// Only a known mismatch rules out reusing an active build.
+func (s *Service) differentCommand(id, cmd string) bool {
+	kept, ok, err := s.d.Store.ActionRun(id)
+	return err == nil && ok && kept.Cmd != cmd
 }
 
 // target is where Run puts the app, with what's known of the copy there now.
@@ -124,4 +140,14 @@ func configurations(builds project.Builds, platform screens.Platform, id string)
 		return append([]string{}, builds.Configurations(id)...)
 	}
 	return []string{"Debug", "Release"} // every Android module has these
+}
+
+// builtWith is Source's Container and Scheme for an app configurations found a way to build.
+func builtWith(builds project.Builds, platform screens.Platform, id string) (container, scheme string) {
+	if platform == screens.PlatformAndroid {
+		how, _ := builds.Gradle(id)
+		return filepath.Dir(how.Wrapper), ""
+	}
+	how, _ := builds.Xcode(id, "", "")
+	return how.Container, how.Scheme
 }

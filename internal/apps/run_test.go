@@ -200,8 +200,9 @@ mkdir "$APP/busy" || exit 65; sleep 0.3; rmdir "$APP/busy"`,
 	builds.Wait()
 }
 
-// Asking again for a build that's going answers it; asking for it another way is refused.
-func TestRunAgainWhileBuilding(t *testing.T) {
+// Keep the first build running while a second request arrives.
+func pendingBuild(t *testing.T) (*Service, string) {
+	t.Helper()
 	if runtime.GOOS != "darwin" {
 		t.Skip("only a Mac builds an iOS app")
 	}
@@ -227,15 +228,110 @@ func TestRunAgainWhileBuilding(t *testing.T) {
 			return screens.Screen{ID: id, Platform: screens.PlatformIOS}, true
 		}
 	})
-	first, err := s.Run(t.Context(), "d", proj, "SIM", "app.shop", "")
+	return s, proj
+}
+
+// Asking again for a build that's going answers it; asking for it another way is refused.
+func TestRunAgainWhileBuilding(t *testing.T) {
+	s, proj := pendingBuild(t)
+	params := RunParams{Path: proj, ScreenID: "SIM", AppID: "app.shop"}
+	first, err := s.Run(t.Context(), "d", params)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s.d.Actions.Stop(first.ID) })
+	t.Cleanup(func() { s.d.Actions.Stop(first.Run.ID) })
 	for configuration, want := range map[string]error{"": nil, "debug": nil, "Release": ErrBuilding} {
-		run, err := s.Run(t.Context(), "d", proj, "SIM", "app.shop", configuration)
-		if err != want || want == nil && run.ID != first.ID {
-			t.Errorf("%q: run %q, %v; first was %q", configuration, run.ID, err, first.ID)
+		params.Configuration = configuration
+		got, err := s.Run(t.Context(), "d", params)
+		if err != want || want == nil && got.Run.ID != first.Run.ID {
+			t.Errorf("%q: run %q, %v; first was %q", configuration, got.Run.ID, err, first.Run.ID)
 		}
+	}
+}
+
+func TestPackageAgainWhileBuilding(t *testing.T) {
+	s, proj := pendingBuild(t)
+	params := PackageParams{Path: proj, Platform: screens.PlatformIOS, AppID: "app.shop"}
+	first, err := s.Package("d", params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.d.Actions.Stop(first.Run.ID) })
+	if first.Run.ID == "" || first.File != filepath.Join(s.d.Packages, first.Run.ID, "app.ipa") {
+		t.Fatalf("package destination: %+v", first)
+	}
+	if again, err := s.Package("d", params); err != nil || again.Run.ID != first.Run.ID || again.File != first.File {
+		t.Fatalf("repeat package: %+v, %v", again, err)
+	}
+	params.AdHoc = true
+	if _, err := s.Package("d", params); err != ErrBuilding {
+		t.Fatalf("changed signing: got %v, want %v", err, ErrBuilding)
+	}
+}
+
+// The packaged app is whole in its run's folder, and a failed build leaves none.
+func TestIPhonePackage(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"xcodebuild": `echo "$DEVELOPER_DIR $*" >> "$CALLS"; [ "$BUILD" = 0 ] || exit "$BUILD"
+while [ "$1" != -archivePath ]; do shift; done; mkdir -p "$2/Products/Applications/Ana's Shop.app"`,
+		"zip": `ls Payload > "$2"`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := iphonePackage(project.XcodeRun{Container: "/p/Ana's.xcodeproj", Scheme: "Shop", Configuration: "Debug", Product: "Ana's Shop.app"},
+		PackageParams{Xcode: "/X.app"})
+	for _, build := range []string{"0", "65"} {
+		calls := filepath.Join(dir, "calls"+build)
+		cmd := exec.Command("/bin/sh", "-c", script)
+		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "CALLS="+calls, "BUILD="+build,
+			packagesEnv+"="+dir, "REPOGO_RUN_ID=run"+build)
+		out, err := cmd.CombinedOutput()
+		made, _ := os.ReadFile(filepath.Join(dir, "run"+build, "app.ipa"))
+		if build != "0" {
+			if err == nil || made != nil {
+				t.Fatalf("a failed build left %q: %v", made, err)
+			}
+			continue
+		}
+		if err != nil || string(made) != "Ana's Shop.app\n" {
+			t.Fatalf("err %v, made %q, said\n%s", err, made, out)
+		}
+		got, _ := os.ReadFile(calls)
+		if want := "/X.app/Contents/Developer -project /p/Ana's.xcodeproj -scheme Shop -configuration Debug -destination generic/platform=iOS -archivePath "; !strings.HasPrefix(string(got), want) {
+			t.Fatalf("called %s", got)
+		}
+	}
+}
+
+// The APK is the variant's own, never its tests', wherever the project builds to.
+func TestAndroidPackage(t *testing.T) {
+	root := t.TempDir()
+	how := project.GradleRun{Wrapper: filepath.Join(root, "gradlew"), Module: filepath.Join(root, "apps", "shop"), Name: "Shop"}
+	outputs := filepath.Join(root, "build", "shop", "outputs", "apk")
+	put := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(how.Wrapper, "")
+	for folder, variant := range map[string]string{"release": "release", "debug": "debug", "androidTest/release": "release"} {
+		put(filepath.Join(outputs, folder, "output-metadata.json"), "{\n  \"variantName\": \""+variant+"\",\n  \"outputFile\": \"shop.apk\"\n}")
+		put(filepath.Join(outputs, folder, "shop.apk"), folder)
+	}
+	cmd := exec.Command("/bin/sh", "-c", androidPackage(how, "Release"))
+	cmd.Env = append(os.Environ(), packagesEnv+"="+root, "REPOGO_RUN_ID=run")
+	out, err := cmd.CombinedOutput()
+	if made, _ := os.ReadFile(filepath.Join(root, "run", "app.apk")); err != nil || string(made) != "release" {
+		t.Fatalf("err %v, made %q, said\n%s", err, made, out)
+	}
+	if _, err := os.Stat(filepath.Join(root, "run", "output-metadata.json")); err != nil {
+		t.Fatal(err)
 	}
 }

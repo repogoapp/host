@@ -48,7 +48,6 @@ func androidScript(how project.GradleRun, in screens.Install, phone bool, config
 	adb, sdk := screens.AndroidTools()
 	adb = quote(adb)
 	variant := strings.ToUpper(configuration[:1]) + configuration[1:]
-	gradle := "/bin/sh " + quote(how.Wrapper) + " -p " + quote(how.Module) + " --console=plain -q "
 	prop, tries, missing := "ro.boot.qemu.avd_name", 90, "The emulator didn't start."
 	if phone {
 		prop, tries, missing = "ro.serialno", 3, in.Screen.Name+" can't be reached. Connect it for debugging and try again."
@@ -69,17 +68,27 @@ func androidScript(how project.GradleRun, in screens.Install, phone bool, config
 	return shell(
 		before,
 		"echo "+quote(fmt.Sprintf("Building %s (%s) for %s", in.App, variant, in.Screen.Name)),
-		`if [ -z "$JAVA_HOME" ] && ! java -version >/dev/null 2>&1; then export JAVA_HOME=`+quote(studioJava)+"; fi",
-		`[ -n "$ANDROID_HOME" ] || export ANDROID_HOME=`+quote(sdk),
-		gradle+quote("assemble"+variant),
+		gradleTools(sdk),
+		gradle(how)+quote("assemble"+variant),
 		"echo Installing; step installing",
 		after,
-		explained(gradle+quote("install"+variant), "INSTALL_FAILED_UPDATE_INCOMPATIBLE", in.Screen.Name+" has a copy of "+in.App+" signed with another key, from a store or another computer. It has to be uninstalled there first, which erases its data."),
+		explained(gradle(how)+quote("install"+variant), "INSTALL_FAILED_UPDATE_INCOMPATIBLE", in.Screen.Name+" has a copy of "+in.App+" signed with another key, from a store or another computer. It has to be uninstalled there first, which erases its data."),
 		"step opening",
 		// am opens a screen by its name, which the device knows.
 		adb+" shell "+quote("am start -n \"$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "+in.BundleID+" | tail -n 1)\"")+" </dev/null >/dev/null",
 		"echo Opened",
 	)
+}
+
+// gradleTools has Gradle find a JDK and the Android SDK where the user's shell names none.
+func gradleTools(sdk string) string {
+	return `if [ -z "$JAVA_HOME" ] && ! java -version >/dev/null 2>&1; then export JAVA_HOME=` + quote(studioJava) + "; fi\n" +
+		`[ -n "$ANDROID_HOME" ] || export ANDROID_HOME=` + quote(sdk)
+}
+
+// gradle runs the project's own Gradle on the app's module, up to its task.
+func gradle(how project.GradleRun) string {
+	return "/bin/sh " + quote(how.Wrapper) + " -p " + quote(how.Module) + " --console=plain -q "
 }
 
 // iphoneScript is simScript for a real iPhone or iPad. It looks for the phone
@@ -142,12 +151,29 @@ func building(how project.XcodeRun, name string) string {
 // app's path in $app and its id in $id. It builds where Xcode does, so what
 // Xcode already built is reused.
 func xcodeBuild(how project.XcodeRun, device, appID, flags string) string {
+	build := xcodebuild(how, "id="+device) + flags
+	return strings.Join([]string{
+		xcodeTurn(how, build+" -quiet build"),
+		"app=$(" + build + " -showBuildSettings 2>/dev/null | sed -n 's/^ *CODESIGNING_FOLDER_PATH = //p' | grep -F " + quote("/"+how.Product) + " | head -1)",
+		`[ -d "$app" ] || { echo "The build finished, but its app wasn't found."; exit 1; }`,
+		// A configuration can give the app an id of its own.
+		`id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist" 2>/dev/null) || id=` + quote(appID),
+		"echo Installing; step installing",
+	}, "\n")
+}
+
+// xcodebuild is the command for how, up to its flags and action.
+func xcodebuild(how project.XcodeRun, destination string) string {
 	container := "-project"
 	if strings.HasSuffix(how.Container, ".xcworkspace") {
 		container = "-workspace"
 	}
-	build := strings.Join([]string{"xcodebuild", container, quote(how.Container), "-scheme", quote(how.Scheme),
-		"-configuration", quote(how.Configuration), "-destination", quote("id=" + device)}, " ") + flags
+	return strings.Join([]string{"xcodebuild", container, quote(how.Container), "-scheme", quote(how.Scheme),
+		"-configuration", quote(how.Configuration), "-destination", quote(destination)}, " ")
+}
+
+// xcodeTurn runs an xcodebuild command once the project's other builds here are done.
+func xcodeTurn(how project.XcodeRun, command string) string {
 	// Xcode fails a second build in the same folder rather than wait for the first.
 	lock := "/usr/bin/lockf -k "
 	file := fmt.Sprintf("/tmp/repogo-xcodebuild-%d-%x", os.Getuid(), sha256.Sum256([]byte(how.Container)))[:60]
@@ -156,11 +182,6 @@ func xcodeBuild(how project.XcodeRun, device, appID, flags string) string {
 		"  lock='" + lock + file + "'",
 		"  " + lock + "-t 0 " + file + ` true 2>/dev/null || echo "Waiting for this project's other build to finish"`,
 		"fi",
-		explained("$lock "+build+" -quiet build", "Validate plug-in", "This project has a package plug-in Xcode hasn't been told to trust. Open the project in Xcode, build it once and choose Trust & Enable."),
-		"app=$(" + build + " -showBuildSettings 2>/dev/null | sed -n 's/^ *CODESIGNING_FOLDER_PATH = //p' | grep -F " + quote("/"+how.Product) + " | head -1)",
-		`[ -d "$app" ] || { echo "The build finished, but its app wasn't found."; exit 1; }`,
-		// A configuration can give the app an id of its own.
-		`id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist" 2>/dev/null) || id=` + quote(appID),
-		"echo Installing; step installing",
+		explained("$lock "+command, "Validate plug-in", "This project has a package plug-in Xcode hasn't been told to trust. Open the project in Xcode, build it once and choose Trust & Enable."),
 	}, "\n")
 }

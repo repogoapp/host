@@ -44,7 +44,7 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "actions.start", d.start, rpc.Tool("Start an action that keeps running, such as a dev "+
 		"server; answers with its run."), rpc.Write)
 	rpc.Add(r, "actions.stop", d.stop, rpc.Tool("Stop an action's run."), rpc.Write)
-	rpc.Add(r, "actions.output", d.output)
+	rpc.Add(r, "actions.output", d.output, rpc.Tool("What an action's run, or an apps.run build, has printed so far."), rpc.Read)
 }
 
 func (d Deps) list(_ context.Context, _ rpc.Caller, a ListParams) (actionscore.Snapshot, error) {

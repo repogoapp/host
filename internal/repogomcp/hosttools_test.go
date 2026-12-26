@@ -109,6 +109,7 @@ func TestAgentsCantRunActions(t *testing.T) {
 	}
 	for _, denied := range []string{
 		"actions_run", "actions_start", "actions_stop", "actions_list",
+		"actions_output", "apps_list", "apps_run", "apps_package",
 		"git_status", "git_changes", "git_diff", "limits_read",
 	} {
 		if strings.Contains(names, ","+denied+",") {

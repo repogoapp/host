@@ -18,7 +18,9 @@
           "code": "code",
           "configurations": [
             "configurations"
-          ]
+          ],
+          "container": "container",
+          "scheme": "scheme"
         }
       ]
     }

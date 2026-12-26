@@ -219,6 +219,7 @@ var unchecked = map[string]string{
 	"apps.icon":            "needs an app apps.list found; covered in internal/apps",
 	"apps.open":            "opens an app on a real simulator",
 	"apps.run":             "builds an app with Xcode; covered in internal/project and internal/apps",
+	"apps.package":         "builds an app with Xcode or Gradle; covered in internal/apps",
 	"projects.hints":       "reads the machine's listening sockets; covered in internal/ports and internal/actions",
 
 	"chats.start": "spawns an agent; covered in internal/chat and the Manager",

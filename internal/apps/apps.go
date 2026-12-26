@@ -30,6 +30,7 @@ var (
 	ErrBuilding    = errkind.New(errkind.Invalid, "apps: that app is already building there with another configuration")
 	ErrPhoneAway   = errkind.New(errkind.Invalid, "apps: that phone hasn't been found since RepoGo started; connect or unlock it and try again")
 	ErrOnPhone     = errkind.New(errkind.Invalid, "apps: only a simulator or emulator can open an app without building it")
+	ErrNoXcode     = errkind.New(errkind.Invalid, "apps: there's no Xcode at that path")
 	ErrNoIcon      = errkind.New(errkind.NotFound, "apps: that app has no icon here")
 )
 
@@ -66,6 +67,11 @@ type Source struct {
 	Code string `json:"code,omitempty"`
 	// Configurations is what apps.run takes; absent when the project doesn't say how to build it.
 	Configurations []string `json:"configurations,omitempty"`
+	// Container and Scheme are what builds the Main app, for a caller that builds
+	// it itself: the Xcode workspace or project, absolute, and its scheme, or the
+	// folder of the Gradle wrapper, with no scheme. Absent as Configurations is.
+	Container string `json:"container,omitempty"`
+	Scheme    string `json:"scheme,omitempty"`
 }
 
 // Install is an app on a simulator, emulator or phone. One that's off is as last seen.
@@ -145,6 +151,20 @@ type Build struct {
 	EndedAt     int64 `json:"ended_at,omitempty"`
 }
 
+type ListParams struct {
+	Path string `json:"path,omitempty" doc:"A project's folder, for its own apps too, on a screen or not"`
+}
+
+type IconParams struct {
+	Platform screens.Platform `json:"platform"`
+	ID       string           `json:"id"`
+}
+
+type OpenParams struct {
+	ScreenID string `json:"screen_id"`
+	AppID    string `json:"app_id"`
+}
+
 // Snapshot is every app, install, phone and current build here: for each app on
 // each screen, its newest build and the one that's installed. An apps.changed whose
 // revision is one more follows it; any other gap means reading it again.
@@ -200,7 +220,9 @@ type Deps struct {
 	Files func(ctx context.Context, dir string) ([]string, error)
 	// Steps is the folder builds mark their steps in.
 	Steps string
-	Log   *slog.Logger
+	// Packages is the folder packaged apps are left in, a folder each by run ID.
+	Packages string
+	Log      *slog.Logger
 
 	// The rest read the machine; System is the real ones.
 	Apps      func(dir string) []project.App
@@ -244,35 +266,39 @@ type Service struct {
 
 // New refuses Deps with a field unset.
 func New(d Deps) (*Service, error) {
-	if d.Paths == nil || d.Actions == nil || d.Store == nil || d.Events == nil || d.Screens == nil || d.Files == nil || d.Steps == "" || d.Log == nil ||
+	if d.Paths == nil || d.Actions == nil || d.Store == nil || d.Events == nil || d.Screens == nil || d.Files == nil || d.Steps == "" || d.Packages == "" || d.Log == nil ||
 		d.Apps == nil || d.Builds == nil || d.Head == nil || d.Root == nil || d.Sims == nil || d.Simulator == nil || d.Emulator == nil || d.Boot == nil ||
 		d.Phones == nil || d.Emulators == nil || d.RunningEmulators == nil || d.WatchFolders == nil {
 		return nil, errors.New("apps: missing a dependency")
 	}
-	if err := os.MkdirAll(d.Steps, 0o700); err != nil {
-		return nil, err
+	for _, dir := range []string{d.Steps, d.Packages} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
 	}
 	return &Service{d: d, moved: make(chan struct{}, 1), projects: map[string]source{}, code: map[string]code{},
 		running: map[string][]string{}, front: map[string]string{},
 		now: Snapshot{Epoch: randhex.New(8), Apps: []App{}, Installs: []Install{}, Builds: []Build{}, Phones: []Phone{}}}, nil
 }
 
-// List is every app here, and sends caller each change from then on. path,
-// when set, is a project whose own apps are wanted too, on a screen or not.
-func (s *Service) List(ctx context.Context, caller device.ID, path string) (Snapshot, error) {
-	if path != "" {
-		dir, err := s.d.Paths.Contain(path)
+// List is every app here, and sends caller each change from then on; with no
+// caller it only answers and refreshes the project since nothing keeps it current.
+func (s *Service) List(ctx context.Context, caller device.ID, p ListParams) (Snapshot, error) {
+	if p.Path != "" {
+		dir, err := s.d.Paths.Contain(p.Path)
 		if err != nil {
 			return Snapshot{}, err
 		}
-		s.addProject(dir)
+		s.addProject(dir, caller == "")
 	}
 	s.sync.Lock()
 	defer s.sync.Unlock()
 	if err := s.refresh(ctx); err != nil {
 		return Snapshot{}, err
 	}
-	s.d.Events.Join(caller, room)
+	if caller != "" {
+		s.d.Events.Join(caller, room)
+	}
 	// What the phones say comes as a change: they take seconds to answer.
 	s.checkPhones(s.projectIDs(), phonesEvery, false)
 	s.poke()
@@ -283,9 +309,9 @@ func (s *Service) List(ctx context.Context, caller device.ID, path string) (Snap
 func (s *Service) Unwatch(caller device.ID) { s.d.Events.Leave(caller, room) }
 
 // Icon is an app's icon, from what's installed or its project.
-func (s *Service) Icon(platform screens.Platform, id string) (Icon, error) {
+func (s *Service) Icon(p IconParams) (Icon, error) {
 	s.mu.Lock()
-	file := s.icons[appKey{platform, id}]
+	file := s.icons[appKey{p.Platform, p.ID}]
 	s.mu.Unlock()
 	if file == "" {
 		return Icon{}, ErrNoIcon
@@ -299,14 +325,14 @@ func (s *Service) Icon(platform screens.Platform, id string) (Icon, error) {
 
 // Open opens an installed app on a simulator or emulator, starting one that's
 // off first. It never builds.
-func (s *Service) Open(ctx context.Context, screenID, appID string) error {
-	if s.phone(screenID) != nil {
+func (s *Service) Open(ctx context.Context, p OpenParams) error {
+	if s.phone(p.ScreenID) != nil {
 		return ErrOnPhone
 	}
-	if err := s.d.Boot(ctx, screenID); err != nil {
+	if err := s.d.Boot(ctx, p.ScreenID); err != nil {
 		return err
 	}
-	err := s.d.Screens.Open(ctx, screenID, appID)
+	err := s.d.Screens.Open(ctx, p.ScreenID, p.AppID)
 	s.askEmulators()
 	return err
 }

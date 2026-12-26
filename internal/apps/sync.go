@@ -64,7 +64,7 @@ func (s *Service) refresh(ctx context.Context) error {
 		return err
 	}
 	for _, b := range builds {
-		s.addProject(b.Project)
+		s.addProject(b.Project, false)
 	}
 	sims, err := s.d.Sims(ctx)
 	if err != nil {
@@ -104,17 +104,17 @@ func (s *Service) refresh(ctx context.Context) error {
 	return nil
 }
 
-// addProject reads a project's apps unless they already are.
-func (s *Service) addProject(dir string) {
+// addProject reads a project's apps, unless they already are and fresh doesn't ask again.
+func (s *Service) addProject(dir string, fresh bool) {
 	s.mu.Lock()
-	_, known := s.projects[dir]
+	was, known := s.projects[dir]
 	s.mu.Unlock()
-	if known {
+	if known && !fresh {
 		return
 	}
-	src := source{apps: s.d.Apps(dir), builds: s.d.Builds(dir)}
+	src := source{apps: s.d.Apps(dir), builds: s.d.Builds(dir), root: was.root}
 	// The first list has it for a project already synced; readCode asks git for the rest.
-	if p, err := s.d.Store.Project(dir); err == nil {
+	if p, err := s.d.Store.Project(dir); err == nil && src.root == "" {
 		src.root = p.RootCommit
 	}
 	s.mu.Lock()
@@ -314,8 +314,12 @@ func (s *Service) appsNow(sims []screens.SimApp, installs []Install) []App {
 						continue
 					}
 					app := add(key, a.Name, a.Icon)
-					app.Projects = append(app.Projects, Source{Path: path, Folder: a.Path, Name: a.Name, Kind: a.Kind, Main: id == main,
-						RootCommit: src.root, Code: code.hash, Configurations: how})
+					from := Source{Path: path, Folder: a.Path, Name: a.Name, Kind: a.Kind, Main: id == main,
+						RootCommit: src.root, Code: code.hash, Configurations: how}
+					if from.Main {
+						from.Container, from.Scheme = builtWith(src.builds, platform, id)
+					}
+					app.Projects = append(app.Projects, from)
 				}
 			}
 		}

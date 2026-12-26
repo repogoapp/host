@@ -746,7 +746,7 @@ func (h *Host) openProjects() error {
 	s.Actions = acts
 	if s.Apps, err = apps.New(apps.System(apps.Deps{
 		Paths: projectFiles, Actions: acts, Store: h.db, Events: h.emitter, Screens: s.Screens, Files: gitService.Files,
-		Steps: h.state("app-builds"), Log: h.log,
+		Steps: h.state("app-builds"), Packages: h.state("app-packages"), Log: h.log,
 	})); err != nil {
 		return err
 	}

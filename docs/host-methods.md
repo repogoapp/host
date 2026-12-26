@@ -67,6 +67,8 @@ Result:
 
 ## `actions.output`
 
+Tool (read): What an action's run, or an apps.run build, has printed so far.
+
 Params:
 
 - `run_id` string: The run's id, as actions.start or actions.list gives it
@@ -208,6 +210,8 @@ Result:
 
 ## `apps.run`
 
+Tool (write): Build one of a project's apps, install it on a simulator, an emulator or a phone this environment can reach, and open it. It answers once started: apps.list has the build, by the run's id, and actions.output its log.
+
 Params:
 
 - `path` string: The project's folder
@@ -218,6 +222,24 @@ Params:
 Result:
 
 - `run` object{Run}
+
+## `apps.package`
+
+Tool (write): Build one of a project's apps into a signed .ipa or an .apk a phone anywhere can install. It answers once started, with where the file will be: it's there when the run, in actions.list, has exited with 0, and is kept a day. An .apk has Gradle's output-metadata.json beside it.
+
+Params:
+
+- `path` string: The project's folder
+- `platform` string
+- `app_id` string
+- `configuration` string (omitted when empty)
+- `ad_hoc` bool (omitted when empty): Sign an iOS app for ad hoc distribution, not development
+- `xcode` string (omitted when empty): The Xcode.app to build with; empty is the selected one
+
+Result:
+
+- `run` object{Run}
+- `file` string
 
 ## `assistants.list`
 
