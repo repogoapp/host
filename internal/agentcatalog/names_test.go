@@ -74,3 +74,20 @@ func TestModelLabel(t *testing.T) {
 		}
 	}
 }
+
+// A turn that names no model runs on the agent's default; with no catalog read
+// yet, nothing names it.
+func TestTurnModelLabel(t *testing.T) {
+	catalog := claudeCatalog
+	catalog.DefaultModel = "opus"
+	s := New(slog.New(slog.DiscardHandler), namingProvider{catalog})
+	if got := s.TurnModelLabel(agent.KindClaude, ""); got != "" {
+		t.Errorf("before a catalog: %q", got)
+	}
+	s.One(t.Context(), agent.KindClaude, Install{}, false)
+	for id, want := range map[string]string{"": "Opus", "sonnet": "Sonnet"} {
+		if got := s.TurnModelLabel(agent.KindClaude, id); got != want {
+			t.Errorf("TurnModelLabel(%q) = %q, want %q", id, got, want)
+		}
+	}
+}

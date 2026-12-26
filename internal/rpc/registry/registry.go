@@ -275,6 +275,7 @@ func New(cfg Config) (*rpc.Router, error) {
 	chats.Register(r, chats.Deps{
 		Chats: cfg.Chats, Live: cfg.Live, Agents: cfg.Agents, Wire: cfg.Wire,
 		Keys: idempotency.New(cfg.Store), Turns: cfg.Runner, TurnChats: cfg.Store,
+		ModelLabel: cfg.AgentCatalog.TurnModelLabel,
 	})
 	return r, nil
 }

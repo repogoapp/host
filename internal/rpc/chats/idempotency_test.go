@@ -66,6 +66,7 @@ func keyedRouter(t *testing.T) keyed {
 	chats.Register(r, chats.Deps{
 		Chats: svc, Live: th.Config.Live,
 		Keys: idempotency.New(th.Config.Store), Turns: turns, TurnChats: th.Config.Store,
+		ModelLabel: modelLabel,
 	})
 	return keyed{r, rec, turns, th.Config.Store, th.Root, providers}
 }

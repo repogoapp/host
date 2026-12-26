@@ -32,6 +32,8 @@ type Deps struct {
 	TurnChats interface {
 		TurnChat(turnID string) (store.ChatID, error)
 	}
+	// ModelLabel names the model a turn sent with a model id, or none, runs on.
+	ModelLabel func(kind agent.Kind, id string) string
 	// Live pushes a chat's new messages to a device that asked for them.
 	Live *chatlive.Manager
 	// Agents knows each CLI's resume command, for handoff.
@@ -199,7 +201,8 @@ func (d Deps) start(ctx context.Context, c rpc.Caller, a StartParams) (StartResu
 	}
 	run := func() (StartResult, error) {
 		status, err := d.Chats.Start(where, a.Turn)
-		return StartResult{TurnID: status.TurnID, State: status.State}, err
+		return StartResult{TurnID: status.TurnID, State: status.State,
+			Agent: status.Agent, ModelLabel: d.ModelLabel(status.Agent, status.Model)}, err
 	}
 	scope := keyScope(c)
 	out, replayed, err := idempotency.Do(ctx, d.Keys, scope, "chats.start", key, request, run)
@@ -318,7 +321,8 @@ func (d Deps) wait(ctx context.Context, _ rpc.Caller, a WaitParams) (WaitResult,
 	if err != nil {
 		return WaitResult{}, err
 	}
-	out := WaitResult{TurnID: w.Status.TurnID, State: w.Status.State, Reply: w.Reply, Error: w.Status.Error}
+	out := WaitResult{TurnID: w.Status.TurnID, State: w.Status.State, Reply: w.Reply, Error: w.Status.Error,
+		Agent: w.Status.Agent, ModelLabel: d.ModelLabel(w.Status.Agent, w.Status.Model)}
 	// Before the agent names its session the id is a placeholder no list knows.
 	if _, _, named := agent.SplitChatID(w.Status.ChatID); named {
 		out.ChatID = store.ChatID(w.Status.ChatID)

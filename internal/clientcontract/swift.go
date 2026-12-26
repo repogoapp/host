@@ -494,7 +494,7 @@ func (g *swiftGen) conformance(t reflect.Type) string {
 	if (t.PkgPath() == "github.com/repogoapp/host/internal/chatwire" && (t.Name() == "Message" || t.Name() == "ChatEvent" || t.Name() == "Tool" || t.Name() == "Todo")) ||
 		(t.PkgPath() == "github.com/repogoapp/host/internal/store" && t.Name() == "ForkEvent") ||
 		(t.PkgPath() == "github.com/repogoapp/host/internal/chatlive" && t.Name() == "Appended") ||
-		(t.PkgPath() == "github.com/repogoapp/host/internal/toollabel" && t.Name() == "Lines") {
+		(t.PkgPath() == "github.com/repogoapp/host/internal/toollabel" && (t.Name() == "Lines" || t.Name() == "Metadata")) {
 		return "Codable"
 	}
 	// The phone saves chat rows as sent, to paint the drawer and the widgets offline.

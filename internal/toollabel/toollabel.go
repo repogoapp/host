@@ -4,6 +4,7 @@
 package toollabel
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -16,8 +17,30 @@ import (
 
 // Label is one tool call as the chat draws it.
 type Label struct {
-	Kind   Kind
-	Labels Lines
+	Kind     Kind
+	Labels   Lines
+	Metadata Metadata
+}
+
+// Metadata is the few values of a call a phone draws or opens by, beyond its
+// label. Every row carries it, so ids and names only; the input and output
+// are the call's sheet's.
+type Metadata struct {
+	// Agent is the agent whose chat the call started or waited on, by kind;
+	// ModelLabel is the model it runs on, as a phone shows it.
+	Agent      string `json:"agent,omitempty"`
+	ModelLabel string `json:"model_label,omitempty"`
+	// TurnID is that chat's turn, and ChatID the chat once it has an id.
+	TurnID string `json:"turn_id,omitempty"`
+	ChatID string `json:"chat_id,omitempty"`
+}
+
+// With is m with each value o has.
+func (m Metadata) With(o Metadata) Metadata {
+	return Metadata{
+		Agent: cmp.Or(o.Agent, m.Agent), ModelLabel: cmp.Or(o.ModelLabel, m.ModelLabel),
+		TurnID: cmp.Or(o.TurnID, m.TurnID), ChatID: cmp.Or(o.ChatID, m.ChatID),
+	}
 }
 
 // Lines is what the row says while the call runs, after it completes, and
@@ -94,6 +117,9 @@ func Shared(name string, args map[string]any) Label {
 		return EnterPlanMode()
 	case "exitplanmode", "exitPlanMode":
 		return ExitPlanMode()
+	}
+	if label, ok := agentChat(name, args); ok {
+		return label
 	}
 	if label, ok := mcp(name); ok {
 		return label
@@ -328,6 +354,27 @@ func ExitPlanMode() Label {
 func fallback(name string) Label {
 	label := humanizeToolName(name)
 	return New(KindTool, "Running "+label, "Ran "+label, label+" attempted")
+}
+
+// agentChat labels RepoGo's own calls that start another agent's chat and
+// wait on it. The server's slug is the user's, so only the tool is matched;
+// a start that names no agent is an ordinary MCP call.
+func agentChat(name string, args map[string]any) (Label, bool) {
+	if !strings.HasPrefix(name, "mcp__") {
+		return Label{}, false
+	}
+	switch agent := String(args, "agent"); {
+	case strings.HasSuffix(name, "__chats_start") && agent != "":
+		title := capitalize(agent)
+		label := New(KindAgent, "Calling "+title, title, "Failed to call "+title)
+		label.Metadata.Agent = agent
+		return label, true
+	case strings.HasSuffix(name, "__chats_wait"):
+		label := New(KindWait, "Waiting for an agent", "Waited for an agent", "Waiting for an agent failed")
+		label.Metadata.TurnID = String(args, "turn_id")
+		return label, true
+	}
+	return Label{}, false
 }
 
 // mcp labels `mcp__<server>__<tool>`: the tool humanized, qualified by its

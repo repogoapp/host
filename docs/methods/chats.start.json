@@ -1,4 +1,6 @@
 {
   "turn_id": "turn_id",
-  "state": "state"
+  "state": "state",
+  "agent": "agent",
+  "model_label": "model_label"
 }

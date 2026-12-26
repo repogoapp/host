@@ -1,6 +1,7 @@
 package chats_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,9 @@ func newRouter(t *testing.T) (*rpc.Router, string) {
 	return r, string(th.Devices.Identity().ID)
 }
 
+// modelLabel stands in for the catalog: a turn that names no model runs on "Default".
+func modelLabel(_ agent.Kind, id string) string { return cmp.Or(id, "Default") }
+
 func newRouterHost(t *testing.T) (*rpc.Router, *testhost.Host) {
 	t.Helper()
 	th := testhost.New(t)
@@ -37,7 +41,7 @@ func newRouterHost(t *testing.T) (*rpc.Router, *testhost.Host) {
 		t.Fatal(err)
 	}
 	r := rpc.New(slog.New(slog.DiscardHandler))
-	chats.Register(r, chats.Deps{Chats: th.Config.Chats, Live: th.Config.Live})
+	chats.Register(r, chats.Deps{Chats: th.Config.Chats, Live: th.Config.Live, ModelLabel: modelLabel})
 	return r, th
 }
 
@@ -186,7 +190,7 @@ type sender struct {
 
 func (s *sender) Send(req agent.TurnRequest) (agent.TurnStatus, error) {
 	s.last = req
-	return agent.TurnStatus{TurnID: "turn-1", State: agent.StateRunning}, nil
+	return agent.TurnStatus{TurnID: "turn-1", State: agent.StateRunning, Agent: req.Agent, Model: req.Config.Model}, nil
 }
 
 func (s *sender) Fork(_ context.Context, _ agent.Kind, req agent.ForkRequest) (string, error) {
@@ -219,7 +223,7 @@ func recordingRouter(t *testing.T) (*rpc.Router, *sender, string) {
 		t.Fatal(err)
 	}
 	r := rpc.New(slog.New(slog.DiscardHandler))
-	chats.Register(r, chats.Deps{Chats: svc, Live: th.Config.Live})
+	chats.Register(r, chats.Deps{Chats: svc, Live: th.Config.Live, ModelLabel: modelLabel})
 	return r, rec, th.Root
 }
 
@@ -277,6 +281,27 @@ func TestAnAgentCantMessageOrStopItsOwnChat(t *testing.T) {
 	}
 }
 
+// A start answers with the agent and the model it runs on, the agent's default
+// when it named none.
+func TestStartNamesItsAgentAndModel(t *testing.T) {
+	r, _, root := recordingRouter(t)
+	for model, want := range map[string]string{"haiku": "haiku", "": "Default"} {
+		out, err := call(t, r, "chats.start", map[string]any{
+			"cwd": root, "agent": "claude", "turn": map[string]any{"prompt": "hi", "config": map[string]any{"model": model}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got chats.StartResult
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.TurnID != "turn-1" || got.Agent != agent.KindClaude || got.ModelLabel != want {
+			t.Errorf("model %q: %+v", model, got)
+		}
+	}
+}
+
 // chats.wait names the chat only once the agent has, and carries its answer.
 func TestWaitNamesTheChatOnceItHasAnID(t *testing.T) {
 	r, rec, _ := recordingRouter(t)
@@ -292,7 +317,7 @@ func TestWaitNamesTheChatOnceItHasAnID(t *testing.T) {
 	if got.ChatID != "" || got.Reply != "Looks good." {
 		t.Fatalf("before the id: %+v", got)
 	}
-	rec.wait = agent.TurnStatus{TurnID: "turn-1", ChatID: "codex:abc", State: agent.StateDone}
+	rec.wait = agent.TurnStatus{TurnID: "turn-1", ChatID: "codex:abc", State: agent.StateDone, Agent: agent.KindCodex, Model: "astra"}
 	out, err = call(t, r, "chats.wait", map[string]any{"turn_id": "turn-1"})
 	if err != nil {
 		t.Fatal(err)
@@ -300,7 +325,7 @@ func TestWaitNamesTheChatOnceItHasAnID(t *testing.T) {
 	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.ChatID != "codex:abc" || got.State != agent.StateDone {
+	if got.ChatID != "codex:abc" || got.State != agent.StateDone || got.Agent != agent.KindCodex || got.ModelLabel != "astra" {
 		t.Fatalf("after the id: %+v", got)
 	}
 }

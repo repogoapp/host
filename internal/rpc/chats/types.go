@@ -161,9 +161,13 @@ type StartParams struct {
 	IdempotencyKey string `json:"idempotency_key,omitempty" doc:"The sender's key for this start; a repeat with it within a day gets the first answer"`
 }
 
+// StartResult is the new chat's turn, with the agent and model it runs on; the
+// chat's row in the calling chat draws them (toollabel.Metadata).
 type StartResult struct {
-	TurnID string          `json:"turn_id"`
-	State  agent.TurnState `json:"state"`
+	TurnID     string          `json:"turn_id"`
+	State      agent.TurnState `json:"state"`
+	Agent      agent.Kind      `json:"agent,omitempty"`
+	ModelLabel string          `json:"model_label,omitempty"`
 }
 
 // ForkParams copies the chat ChatID as it stands into a new one, which Turn is
@@ -196,11 +200,13 @@ type WaitParams struct {
 // WaitResult is the turn when it ended or the wait ran out. ChatID is set once
 // the agent has named its chat; Reply is its last message.
 type WaitResult struct {
-	TurnID string          `json:"turn_id"`
-	ChatID store.ChatID    `json:"chat_id,omitempty"`
-	State  agent.TurnState `json:"state"`
-	Reply  string          `json:"reply,omitempty"`
-	Error  string          `json:"error,omitempty"`
+	TurnID     string          `json:"turn_id"`
+	ChatID     store.ChatID    `json:"chat_id,omitempty"`
+	State      agent.TurnState `json:"state"`
+	Agent      agent.Kind      `json:"agent,omitempty"`
+	ModelLabel string          `json:"model_label,omitempty"`
+	Reply      string          `json:"reply,omitempty"`
+	Error      string          `json:"error,omitempty"`
 }
 
 type ResolveParams struct {

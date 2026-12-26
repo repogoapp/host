@@ -34,7 +34,13 @@
         "recording_id": "recording_id",
         "subagent_type": "subagent_type",
         "background": true,
-        "file": "file"
+        "file": "file",
+        "metadata": {
+          "agent": "agent",
+          "model_label": "model_label",
+          "turn_id": "turn_id",
+          "chat_id": "chat_id"
+        }
       },
       "event": {
         "type": "type",

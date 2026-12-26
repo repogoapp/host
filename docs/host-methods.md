@@ -546,6 +546,8 @@ Result:
 
 - `turn_id` string
 - `state` string
+- `agent` string (omitted when empty)
+- `model_label` string (omitted when empty)
 
 ## `chats.fork`
 
@@ -578,6 +580,8 @@ Result:
 - `turn_id` string
 - `chat_id` string (omitted when empty)
 - `state` string
+- `agent` string (omitted when empty)
+- `model_label` string (omitted when empty)
 - `reply` string (omitted when empty)
 - `error` string (omitted when empty)
 

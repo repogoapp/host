@@ -133,6 +133,21 @@ type Tool struct {
 
 	// fileName is the name of the file the call worked on, for voice progress.
 	File string `json:"file,omitempty"`
+
+	// Metadata is split over a call's rows, as each value becomes known; a
+	// client merges it value by value.
+	Metadata *toollabel.Metadata `json:"metadata,omitempty"`
+}
+
+// addMetadata gives the row m's values, over any it has.
+func (t *Tool) addMetadata(m toollabel.Metadata) {
+	if m == (toollabel.Metadata{}) {
+		return
+	}
+	if t.Metadata != nil {
+		m = t.Metadata.With(m)
+	}
+	t.Metadata = &m
 }
 
 // State is where a tool call is: running until its output lands, then
@@ -240,7 +255,9 @@ func (b *Builder) Messages(kind agent.Kind, rows []store.Message) []Message {
 		tool := b.row(kind, call)
 		tool.CallID = call.CallID
 		tool.State = state(agent.EventKind(m.Kind), call)
-		tool.RecordingID = recordingID(call.Output)
+		a := answered(call.Output)
+		tool.RecordingID = a.RecordingID
+		tool.addMetadata(a.Metadata)
 		out[i].Tool = &tool
 	}
 	return out
@@ -343,7 +360,9 @@ func cut(s string) string {
 // worked on.
 func Labeled(name string, label toollabel.Label, args map[string]any) Tool {
 	lines := label.Labels
-	return Tool{Name: name, Kind: label.Kind, Icon: legacyIcon(label.Kind), Labels: &lines, File: fileName(args)}
+	row := Tool{Name: name, Kind: label.Kind, Icon: legacyIcon(label.Kind), Labels: &lines, File: fileName(args)}
+	row.addMetadata(label.Metadata)
+	return row
 }
 
 // state reads a call row as running until it carries output, and a result
@@ -358,34 +377,45 @@ func state(kind agent.EventKind, call agent.ToolCall) State {
 	return StateCompleted
 }
 
-// recordingID is the recording a browser call's output names; only RepoGo's
-// browser reports one. A Codex code cell prints the tool's MCP result after
-// its own lines, so the result is read from the first `{`, `content` and all.
-func recordingID(output string) string {
-	if !strings.Contains(output, "recordingId") {
-		return ""
+// answer is what a row takes from the output of RepoGo's own MCP tools: the
+// recording a browser call made, or the turn a chats tool answered with.
+type answer struct {
+	RecordingID string `json:"recordingId"`
+	toollabel.Metadata
+}
+
+// answered reads output's answer. A Codex code cell prints the tool's MCP
+// result after its own lines, so the result is read from the first `{`,
+// `content` and all.
+func answered(output string) answer {
+	if !strings.Contains(output, "recordingId") && !strings.Contains(output, "turn_id") {
+		return answer{}
 	}
 	if i := strings.Index(output, "{"); i > 0 {
 		output = output[i:]
 	}
 	var result struct {
-		RecordingID string `json:"recordingId"`
-		Content     []struct {
+		answer
+		Content []struct {
 			Text string `json:"text"`
 		} `json:"content"`
 	}
 	if json.Unmarshal([]byte(output), &result) != nil {
-		return ""
+		return answer{}
 	}
-	if result.RecordingID != "" {
-		return result.RecordingID
+	if result.TurnID == "" {
+		// Another tool's JSON may name an agent or a chat too.
+		result.Metadata = toollabel.Metadata{}
+	}
+	if result.answer != (answer{}) {
+		return result.answer
 	}
 	for _, part := range result.Content {
-		if id := recordingID(part.Text); id != "" {
-			return id
+		if a := answered(part.Text); a != (answer{}) {
+			return a
 		}
 	}
-	return ""
+	return answer{}
 }
 
 // fileName is the name of the file a call's input points at, under any of the

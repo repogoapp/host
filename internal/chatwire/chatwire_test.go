@@ -3,6 +3,7 @@ package chatwire
 import (
 	"encoding/json"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -131,6 +132,32 @@ func TestRecordingID(t *testing.T) {
 	for i, want := range []string{"rec-1", "", "", "rec-2"} {
 		if got := rows[i].Tool.RecordingID; got != want {
 			t.Errorf("row %d: recording %q, want %q", i, got, want)
+		}
+	}
+}
+
+// A started chat's agent comes from the call's input, and its model and turn
+// from the answer, on whichever row carries it.
+func TestMetadata(t *testing.T) {
+	start := json.RawMessage(`{"agent":"claude"}`)
+	answer := `{"turn_id":"t1","state":"running","agent":"claude","model_label":"Haiku 5.5"}`
+	whole := &toollabel.Metadata{Agent: "claude", ModelLabel: "Haiku 5.5", TurnID: "t1"}
+	for name, tc := range map[string]struct {
+		call agent.ToolCall
+		want *toollabel.Metadata
+	}{
+		"the call":           {agent.ToolCall{Name: "mcp__repogo__chats_start", Input: start}, &toollabel.Metadata{Agent: "claude"}},
+		"its result":         {agent.ToolCall{Output: answer}, whole},
+		"both on one row":    {agent.ToolCall{Name: "mcp__repogo__chats_start", Input: start, Output: `{"turn_id":"t1","model_label":"Haiku 5.5"}`}, whole},
+		"a Codex code cell":  {agent.ToolCall{Output: "Script completed\nOutput:\n" + `{"content":[{"type":"text","text":` + strconv.Quote(answer) + `}]}`}, whole},
+		"a wait's chat":      {agent.ToolCall{Output: `{"turn_id":"t1","chat_id":"codex:s1","reply":"Done"}`}, &toollabel.Metadata{TurnID: "t1", ChatID: "codex:s1"}},
+		"a chat's own row":   {agent.ToolCall{Output: `{"agent":"claude","model_label":"Haiku 5.5"}`}, nil},
+		"turn_id in prose":   {agent.ToolCall{Output: "the turn_id is t1"}, nil},
+		"a browser's answer": {agent.ToolCall{Output: `{"recordingId":"rec-1"}`}, nil},
+	} {
+		row := New(nil).Messages("claude", []store.Message{toolRow(t, "tool_result", tc.call)})[0]
+		if !reflect.DeepEqual(row.Tool.Metadata, tc.want) {
+			t.Errorf("%s: %+v, want %+v", name, row.Tool.Metadata, tc.want)
 		}
 	}
 }

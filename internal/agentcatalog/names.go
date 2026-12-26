@@ -30,6 +30,16 @@ func (s *Service) ModelLabel(kind agent.Kind, id string) string {
 	return modelname.Display(nameFromID(namer, id, id))
 }
 
+// TurnModelLabel names the model a turn sent with id runs on: the agent's
+// default when it named none.
+func (s *Service) TurnModelLabel(kind agent.Kind, id string) string {
+	if id == "" {
+		c, _ := s.Last(kind)
+		id = c.DefaultModel
+	}
+	return s.ModelLabel(kind, id)
+}
+
 // label is a catalog model's name: read off its id when the agent knows the
 // id's shape, so every model of one agent reads alike, else the CLI's name.
 func label(namer Namer, m Model) string {

@@ -84,6 +84,31 @@ func TestSharedVocabulary(t *testing.T) {
 	}
 }
 
+// A chat started or waited on reads as its agent, under any server slug; a
+// start without an agent stays an MCP call.
+func TestAgentChats(t *testing.T) {
+	start := New(KindAgent, "Calling Claude", "Claude", "Failed to call Claude")
+	start.Metadata.Agent = "claude"
+	wait := New(KindWait, "Waiting for an agent", "Waited for an agent", "Waiting for an agent failed")
+	wait.Metadata.TurnID = "t1"
+	for _, tc := range []struct {
+		name, input string
+		want        Label
+	}{
+		{"mcp__repogo__chats_start", `{"agent":"claude","turn":{"prompt":"hi"}}`, start},
+		{"mcp__claude_ai_RepoGo__chats_start", `{"agent":"claude"}`, start},
+		{"mcp__repogo__chats_wait", `{"turn_id":"t1"}`, wait},
+		{"mcp__repogo__chats_start", `{}`,
+			New(KindMCP, "Chats start · repogo", "Chats start · repogo", "Chats start attempted")},
+		{"mcp__repogo__chats_list", `{"agent":"claude"}`,
+			New(KindMCP, "Chats list · repogo", "Chats list · repogo", "Chats list attempted")},
+	} {
+		if got := Shared(tc.name, args(t, tc.input)); got != tc.want {
+			t.Errorf("%s %s:\n got %+v\nwant %+v", tc.name, tc.input, got, tc.want)
+		}
+	}
+}
+
 // A malformed MCP name is an ordinary tool, not an empty server or tool.
 func TestMCPNeedsServerAndTool(t *testing.T) {
 	for _, name := range []string{"mcp__", "mcp__server__", "mcp____tool"} {

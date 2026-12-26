@@ -2,6 +2,8 @@
   "turn_id": "turn_id",
   "chat_id": "chat_id",
   "state": "state",
+  "agent": "agent",
+  "model_label": "model_label",
   "reply": "reply",
   "error": "error"
 }
