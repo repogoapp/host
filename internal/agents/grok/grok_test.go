@@ -76,26 +76,97 @@ func TestToolsAreNamedFromTheirMeta(t *testing.T) {
 
 func TestToolCallsReadAsRepoGosLabels(t *testing.T) {
 	cases := []struct {
-		tool, input string
-		kind        toollabel.Kind
-		completed   string
+		tool, input, name string
+		kind              toollabel.Kind
+		completed         string
 	}{
-		{"read_file", `{"variant":"ReadFile","target_file":"/w/main.go"}`, toollabel.KindRead, "Read main.go"},
+		{"read_file", `{"variant":"ReadFile","target_file":"/w/main.go"}`, "Read", toollabel.KindRead, "Read main.go"},
 		// A toolset's own name for a tool is read by its variant.
-		{"run_terminal_cmd", `{"variant":"Bash","command":"go test ./...","description":"Run the tests"}`, toollabel.KindShell, "Run the tests"},
-		{"search_replace", `{"file_path":"/w/a.go","old_string":"a","new_string":"b"}`, toollabel.KindEdit, "Edited a.go"},
-		{"grep", `{"pattern":"TODO"}`, toollabel.KindSearch, "Searched TODO"},
-		{"web_search", `{"query":"grok build"}`, toollabel.KindWeb, "Searched grok build"},
-		{"web_fetch", `{"url":"https://x.ai"}`, toollabel.KindFetch, "Fetched https://x.ai"},
-		{"todo_write", `{"todos":[{},{}]}`, toollabel.KindTodo, "Updated 2 todos"},
-		{"ask_user_question", `{"questions":[{"header":"Which one?"}]}`, toollabel.KindQuestion, "Answered question"},
-		{"repogo__chats_list", `{"tool_name":"repogo__chats_list","arguments":{}}`, toollabel.KindMCP, ""},
+		{"terminal", `{"variant":"Bash","command":"go test ./...","description":"Run the tests"}`, "Bash", toollabel.KindShell, "Run the tests"},
+		{"hashline_grep", `{"pattern":"TODO"}`, "Grep", toollabel.KindSearch, "Searched TODO"},
+		{"StrReplace", `{"path":"/w/a.go","old_string":"a","new_string":"b"}`, "Edit", toollabel.KindEdit, "Edited a.go"},
+		{"search_replace", `{"file_path":"/w/a.go","old_string":"a","new_string":"b"}`, "Edit", toollabel.KindEdit, "Edited a.go"},
+		{"hashline_edit", `{"file_path":"/w/a.go","edits":[{}]}`, "MultiEdit", toollabel.KindEdit, "Edited a.go"},
+		{"write", `{"file_path":"/w/a.go","content":"b"}`, "Write", toollabel.KindEdit, "Edited a.go"},
+		{"list_dir", `{"target_directory":"/w/src"}`, "LS", toollabel.KindRead, "Listed w/src"},
+		{"web_search", `{"query":"grok build"}`, "WebSearch", toollabel.KindWeb, "Searched grok build"},
+		{"web_fetch", `{"url":"https://x.ai"}`, "WebFetch", toollabel.KindFetch, "Fetched https://x.ai"},
+		{"open_page_with_find", `{"url":"https://x.ai","pattern":"price"}`, "WebFetch", toollabel.KindFetch, "Found price in a page"},
+		{"x_keyword_search", `{"query":"swift"}`, "WebSearch", toollabel.KindWeb, "Searched X for swift"},
+		{"x_user_search", `{"query":"swift"}`, "WebSearch", toollabel.KindWeb, "Searched X users for swift"},
+		{"x_thread_fetch", `{"post_id":"1"}`, "WebFetch", toollabel.KindWeb, "Read an X post"},
+		{"todo_write", `{"todos":[{},{}]}`, "TodoWrite", toollabel.KindTodo, "Updated 2 todos"},
+		{"ask_user_question", `{"questions":[{"header":"Which one?"}]}`, "AskUserQuestion", toollabel.KindQuestion, "Answered question"},
+		{"spawn_subagent", `{"description":"Review the diff","prompt":"p"}`, "Task", toollabel.KindAgent, "Ran Review the diff"},
+		{"workflow", `{"source":{"type":"name","name":"audit"}}`, "Workflow", toollabel.KindAgents, "Ran audit"},
+		{"workflow", `{"source":{"type":"name","name":"audit"},"validate_only":true}`, "validate_workflow", toollabel.KindAgents, "Checked audit"},
+		{"get_command_or_subagent_output", `{"task_ids":["a"]}`, "wait", toollabel.KindRead, "Read background output"},
+		{"kill_command_or_subagent", `{"task_id":"a"}`, "TaskStop", toollabel.KindStop, "Stopped a background task"},
+		{"monitor", `{"command":"tail","description":"the build"}`, "Monitor", toollabel.KindWatch, "Watched the build"},
+		{"scheduler_create", `{"interval":"7d","prompt":"p"}`, "scheduler_create", toollabel.KindSchedule, "Scheduled a prompt every 7d"},
+		{"scheduler_list", `{}`, "scheduler_list", toollabel.KindSchedule, "Listed scheduled prompts"},
+		{"image_edit", `{"prompt":"p"}`, "imagegen", toollabel.KindImage, "Edited an image"},
+		{"image_to_video", `{"prompt":"p"}`, "video_gen", toollabel.KindImage, "Generated a video"},
+		{"search_tool", `{"query":"chats"}`, "ToolSearch", toollabel.KindSearch, "Found chats"},
+		{"repogo__chats_list", `{"tool_name":"repogo__chats_list","tool_input":{}}`, "mcp__repogo__chats_list", toollabel.KindMCP, "Chats list · repogo"},
+		{"new_tool", `{}`, "new_tool", toollabel.KindTool, "Ran New Tool"},
 	}
 	for _, c := range cases {
-		l, _, ok := label(c.tool, json.RawMessage(c.input))
-		if !ok || l.Kind != c.kind || (c.completed != "" && l.Labels.Completed != c.completed) {
-			t.Errorf("%s: %+v", c.tool, l)
+		got, ok := tool(agent.ToolCall{Name: c.tool, Input: json.RawMessage(c.input)})
+		if !ok || got.Name != c.name || got.Label.Kind != c.kind || got.Label.Labels.Completed != c.completed {
+			t.Errorf("%s: %+v", c.tool, got)
 		}
+	}
+}
+
+// A search grok's servers ran says what it did only in its result, which
+// names its row and is its page's links.
+func TestServerSearchesAreReadFromTheirResult(t *testing.T) {
+	p := New(agent.Dependencies{Root: t.TempDir()})
+	defer p.Close()
+	backend := json.RawMessage(`{"variant":"WebSearch","backend":true}`)
+	if row := p.ToolRow(agent.ToolCall{Name: webSearches, Input: backend}); row.Name != "WebSearch" || row.Labels.Active != "Searching the web" {
+		t.Errorf("call: %+v", row)
+	}
+	for _, c := range []struct{ title, output, name, completed string }{
+		{webSearches, `{"action":{"type":"search","query":"swift","sources":[]}}`, "WebSearch", "Searched swift"},
+		{webSearches, `{"action":{"type":"open_page","url":"https://x.ai"}}`, "WebFetch", "Fetched https://x.ai"},
+		{webSearches, `{"action":{"type":"find_in_page","url":"https://x.ai","pattern":"price"}}`, "WebFetch", "Found price in a page"},
+		{xSearches, `{"name":"x_user_search","input":"{\"query\":\"swift\"}"}`, "WebSearch", "Searched X users for swift"},
+	} {
+		row := p.ToolRow(agent.ToolCall{Name: c.title, Output: c.output})
+		if row.Name != c.name || row.Labels == nil || row.Labels.Completed != c.completed {
+			t.Errorf("%s: %+v", c.output, row)
+		}
+	}
+	if row := p.ToolRow(agent.ToolCall{Name: webSearches, Output: "timed out", IsError: true}); row.Name != "" {
+		t.Errorf("failed: %+v", row)
+	}
+	page := p.Resolve(agent.ToolCall{Name: webSearches, Input: backend, Output: `{"action":{"query":"swift","sources":[{"type":"url","url":"https://swift.org"}]}}`})
+	if string(page.Input) != `{"query":"swift"}` || page.Output != "" || page.Result == nil || page.Result.URLs[0].URL != "https://swift.org" {
+		t.Errorf("page: %+v", page)
+	}
+	for title, output := range map[string]string{
+		webSearches: `{"action":{"type":"open_page","url":"https://x.com/i/status/1"}}`,
+		xSearches:   `{"name":"x_thread_fetch","input":"{\"post_id\":\"1\"}"}`,
+	} {
+		if page := p.Resolve(agent.ToolCall{Name: title, Input: backend, Output: output}); page.Name != "WebFetch" || page.Output != "https://x.com/i/status/1" {
+			t.Errorf("%s: %+v", title, page)
+		}
+	}
+}
+
+// A todo_write that merges sends only what changed; its result has the list.
+func TestAMergedTodoListIsReadFromItsResult(t *testing.T) {
+	p := New(agent.Dependencies{Root: t.TempDir()})
+	defer p.Close()
+	call := p.ToolRow(agent.ToolCall{Name: "todo_write", Input: json.RawMessage(`{"merge":true,"todos":[{"id":"1","status":"completed"}]}`)})
+	if call.Name != "TodoWrite" || len(call.Todos) != 0 || call.Labels.Active != "Updating 1 todo" {
+		t.Errorf("call: %+v", call)
+	}
+	result := p.ToolRow(agent.ToolCall{Name: "todo_write", Output: `{"TodosUpdated":{"todos":[{"content":"A","status":"completed"},{"content":"B","status":"pending"}]}}`})
+	if len(result.Todos) != 2 || result.Todos[0].Content != "A" || result.Labels.Completed != "Updated 2 todos" {
+		t.Errorf("result: %+v", result)
 	}
 }
 

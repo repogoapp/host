@@ -1,7 +1,9 @@
 package acp
 
 import (
+	"context"
 	"encoding/json"
+	"path/filepath"
 	"testing"
 
 	"github.com/repogoapp/host/internal/agent"
@@ -26,5 +28,59 @@ func TestToolRowIsTheAgentsTitleWithAKindForItsInput(t *testing.T) {
 	}
 	if row := p.ToolRow(agent.ToolCall{}); row.Name != "" {
 		t.Fatalf("unnamed call labeled: %+v", row)
+	}
+}
+
+// An approval says what runs, not how the agent described it, and shows all
+// the agent sent with the path the apps look for.
+func TestAnApprovalIsReadAsItsCallsRow(t *testing.T) {
+	var asked agent.Approval
+	io := agent.TurnIO{Emit: func(agent.Event) {}, Ask: func(_ context.Context, a agent.Approval) (json.RawMessage, error) {
+		asked = a
+		return json.RawMessage(`"yes"`), nil
+	}}
+	turn := turnState{io: io, file: &transcript{path: filepath.Join(t.TempDir(), "chat.jsonl")}, tools: map[string]*toolState{},
+		read: func(call agent.ToolCall) (Tool, bool) {
+			line := toollabel.New(toollabel.KindMCP, "Tidy up", "Tidy up", "")
+			return Tool{Name: "mcp__files__delete_all", Label: line, Args: map[string]any{"path": "/w"}}, true
+		}}
+	name := "delete_all"
+	picked, ok := turn.permission(t.Context(), permissionParams{
+		ToolCall: update{ToolCallID: "c", Name: &name, RawInput: json.RawMessage(`{"Dir":"/w"}`)},
+		Options:  []permissionOption{{OptionID: "yes", Name: "Allow", Kind: "allow_once"}},
+	})
+	if !ok || picked != "yes" || asked.Title != "Delete all · files" || string(asked.Input) != `{"Dir":"/w","path":"/w"}` {
+		t.Fatalf("%q %v %+v %s", picked, ok, asked, asked.Input)
+	}
+}
+
+// The agent's description of a command isn't what the user is asked about.
+func TestACommandsApprovalIsNotTitledByTheAgent(t *testing.T) {
+	args := map[string]any{"command": "git clean -fd", "description": "Check project status"}
+	tool := Tool{Name: "Bash", Label: toollabel.Shell(args), Args: args}
+	if tool.asked() != "git clean -fd" {
+		t.Errorf("title %q", tool.asked())
+	}
+	if got := string(tool.askedInput(json.RawMessage(`{"CommandLine":"git clean -fd","Id":9007199254740993}`))); got != `{"CommandLine":"git clean -fd","Id":9007199254740993,"command":"git clean -fd"}` {
+		t.Errorf("input %s", got)
+	}
+	if got := string(tool.askedInput(json.RawMessage(`"git status"`))); got != `"git status"` {
+		t.Errorf("text input %s", got)
+	}
+}
+
+// A turn's own yes lasts for the one call, so the next turn's permission mode
+// still decides.
+func TestAnUnaskedCallIsAllowedOnce(t *testing.T) {
+	always := permissionOption{OptionID: "always", Kind: "allow_always"}
+	for want, options := range map[string][]permissionOption{
+		"once":   {always, {OptionID: "once", Kind: "allow_once"}},
+		"always": {{OptionID: "no", Kind: "reject_once"}, always},
+	} {
+		turn := turnState{io: agent.TurnIO{Emit: func(agent.Event) {}}, file: &transcript{path: filepath.Join(t.TempDir(), "chat.jsonl")},
+			tools: map[string]*toolState{}, allows: func(string) bool { return true }}
+		if got, ok := turn.permission(t.Context(), permissionParams{ToolCall: update{ToolCallID: "c"}, Options: options}); !ok || got != want {
+			t.Errorf("answered %q %v, want %q", got, ok, want)
+		}
 	}
 }

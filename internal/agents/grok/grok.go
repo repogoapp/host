@@ -123,7 +123,7 @@ func New(deps agent.Dependencies) *Provider {
 		SessionMeta: rules,
 		Steers:      true,
 		Adopt:       p.adoptable,
-		Label:       label,
+		Tool:        tool,
 		ToolName:    toolName,
 		Trust:       p.trust.check,
 		// Its sign-in saved by `grok login`.
@@ -169,7 +169,7 @@ func (p *Provider) Steer(ctx context.Context, turnID string, req agent.TurnReque
 func (p *Provider) Sessions() session.Provider { return &history{host: p.run.Chats(), p: p} }
 
 func (p *Provider) ToolRow(call agent.ToolCall) chatwire.Tool  { return p.run.ToolRow(call) }
-func (p *Provider) Resolve(call agent.ToolCall) agent.ToolCall { return p.run.Resolve(call) }
+func (p *Provider) Resolve(call agent.ToolCall) agent.ToolCall { return resolve(p.run, call) }
 func (p *Provider) Close()                                     { p.run.Close() }
 
 // launch runs `grok agent stdio` in the chat's folder, one process per

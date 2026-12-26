@@ -407,7 +407,7 @@ func (proc *agentProcess) prompt(ctx context.Context, cs *chatSession, req agent
 		return agent.Result{}, err
 	}
 	t := &turnState{ctx: ctx, io: io, file: cs.file, workdir: proc.workdir, allows: allows,
-		label: cfg.Label, toolName: cfg.ToolName, tools: map[string]*toolState{}}
+		read: cfg.Tool, toolName: cfg.ToolName, tools: map[string]*toolState{}}
 	if output := cfg.Output; output != nil {
 		session := cs.id
 		t.output = func(tool string, input json.RawMessage, sent string) (string, bool) {

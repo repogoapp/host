@@ -154,11 +154,13 @@ func label(name string, args map[string]any, text string) toollabel.Label {
 }
 
 // codeCell labels an `exec` script: as the one tool it calls, else by the
-// work its calls do; a script that can't be followed reads "Ran code".
+// work its calls do, else by the saved helper it runs ("Ran click"); a script
+// that can't be followed reads "Ran code".
 func codeCell(script string) toollabel.Label {
-	calls := codeCellCalls(script)
+	calls, helper := readCodeCell(script)
 	if len(calls) == 0 {
-		return toollabel.New(toollabel.KindCode, "Running code", "Ran code", "Code failed")
+		what := toollabel.Preview(helper, 40, "code")
+		return toollabel.New(toollabel.KindCode, "Running "+what, "Ran "+what, "Code failed")
 	}
 	work := cellWork(calls)
 	if len(work) == 1 {

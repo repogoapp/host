@@ -1,116 +1,274 @@
 package antigravity
 
 import (
-	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 
 	"github.com/repogoapp/host/internal/agent"
+	"github.com/repogoapp/host/internal/agents/acp"
 	"github.com/repogoapp/host/internal/toollabel"
 )
 
-// label names one of agy's tool calls the way RepoGo names Claude's and
-// Codex's, from agy's tool name and its input. agy capitalises most argument
-// names (Path, CommandLine), so they are read into the shared labels' words
-// (path, command, url) first, which also gives a file row its file.
-func label(tool string, input json.RawMessage) (toollabel.Label, map[string]any, bool) {
-	raw, _ := toollabel.Input(input)
-	args := map[string]any{}
-	for k, v := range raw {
-		args[k] = v
-	}
-	text := func(key string) string { return toollabel.String(raw, key) }
-	if p := text("Path"); p != "" {
-		args["path"] = p
-	}
-	if name, ok := mcpName(strings.TrimPrefix(tool, "Run ")); ok && !known[tool] {
-		return toollabel.Shared(name, args), args, true
-	}
-	switch toolOf(tool, raw) {
-	case "read_file":
-		return toollabel.Read(args), args, true
-	case "write_file", "edit_file":
-		return toollabel.Edit(args), args, true
-	case "run_command":
-		// agy's own summary of the command, as Claude's Bash description is.
-		args["command"], args["description"] = text("CommandLine"), text("toolSummary")
-		return toollabel.Shell(args), args, true
-	case "search_web":
-		return toollabel.WebSearch(text("query")), args, true
-	case "read_url_content":
-		args["url"] = firstOf(text("Url"), text("url"))
-		return toollabel.WebFetch(args), args, true
-	case "ask_question":
-		return toollabel.Question(args), args, true
-	case "invoke_subagent":
-		args["description"], args["prompt"] = text("Role"), text("Prompt")
-		return toollabel.Subagent(args), args, true
-	case "run_workflow":
-		args["name"], args["script"] = text("Description"), text("Script")
-		return toollabel.Workflow(args), args, true
-	case "manage_task":
-		return task(text("Action")), args, true
-	case "schedule":
-		return toollabel.New(toollabel.KindSchedule, "Scheduling", "Scheduled", "Scheduling attempted"), args, true
-	case "send_message":
-		return toollabel.New(toollabel.KindMessage, "Messaging "+toollabel.Preview(text("Recipient"), 30, "an agent"),
-			"Messaged "+toollabel.Preview(text("Recipient"), 30, "an agent"), "Message attempted"), args, true
-	case "define_subagent", "manage_subagents", "swarm":
-		return toollabel.New(toollabel.KindAgents, "Managing agents", "Managed agents", "Managing agents attempted"), args, true
-	}
-	return toollabel.Shared(tool, args), args, true
+// tools is what each of agy's tools is called in a chat: Claude's or Codex's
+// name for the same work, or agy's own where neither has it. Its earlier
+// releases' names (view_file, write_to_file) are in their saved chats.
+var tools = map[string]string{
+	"read_file": "Read", "view_file": "Read", "view_file_outline": "Read", "view_code_item": "Read",
+	"write_file": "Write", "write_to_file": "Write",
+	"edit_file": "Edit", "replace_file_content": "Edit", "multi_replace_file_content": "Edit",
+	"run_command": "Bash", "send_command_input": "write_stdin", "command_status": "wait",
+	"grep_search": "Grep", "find_by_name": "Glob", "list_dir": "LS",
+	"search_web": "WebSearch", "read_url_content": "WebFetch",
+	"update_steps": "TodoWrite", "update_focus": "update_focus", "ask_question": "AskUserQuestion",
+	"ask_permission": "ask_permission", "ask_custom_permission": "ask_permission",
+	"invoke_subagent": "Task", "define_subagent": "define_subagent", "manage_subagents": "manage_subagents",
+	"send_message": "send_message", "swarm": "swarm", "run_workflow": "Workflow",
+	"manage_task": "manage_task", "schedule": "ScheduleWakeup",
+	"call_mcp_tool": "call_mcp_tool", "list_resources": "list_mcp_resources", "read_resource": "read_mcp_resource",
+	"generate_image": "imagegen", "generate_video": "video_gen", "generate_audio": "audio_gen",
 }
 
-// known is agy's own tools, as its ACP calls and its logs name them.
-var known = map[string]bool{
-	"read_file": true, "write_file": true, "edit_file": true, "run_command": true, "search_web": true,
-	"read_url_content": true, "ask_question": true, "invoke_subagent": true, "run_workflow": true,
-	"manage_task": true, "schedule": true, "send_message": true, "define_subagent": true,
-	"manage_subagents": true, "swarm": true,
+// keys is the shared word for each argument agy names its own way.
+var keys = map[string]string{
+	"Path": "file_path", "AbsolutePath": "file_path", "TargetFile": "file_path",
+	"DirectoryPath": "path", "SearchPath": "path", "SearchDirectory": "path",
+	"Content": "content", "CodeContent": "content",
+	"Target": "old_string", "TargetContent": "old_string",
+	"Replacement": "new_string", "ReplacementContent": "new_string",
+	"CommandLine": "command", "Query": "query", "Pattern": "pattern", "Url": "url",
+	"Role": "description", "Prompt": "prompt", "TypeName": "subagent_type",
+	"Script": "script", "steps": "todos",
 }
 
-// toolOf is the agy tool a call ran. Chats RepoGo ran before calls were kept
-// by their tool's name recorded agy's title instead ("File main.go", "ls -1"),
-// so for a name agy doesn't use, the tool is told by its arguments.
-func toolOf(name string, args map[string]any) string {
-	if known[name] {
-		return name
+// tool reads one of agy's calls (acp.Config.Tool). Its result adds nothing to
+// what the call's input names.
+func tool(call agent.ToolCall) (acp.Tool, bool) {
+	raw, _ := toollabel.Input(call.Input)
+	if len(call.Input) == 0 {
+		return acp.Tool{}, false
 	}
 	// agy titles a tool it has no words for "Run <tool>".
-	if tool := strings.TrimPrefix(name, "Run "); known[tool] {
-		return tool
+	name, summary := strings.TrimPrefix(call.Name, "Run "), toollabel.String(raw, "toolSummary")
+	if mcp, ok := mcpName(name); ok {
+		delete(raw, "toolSummary")
+		return mcpTool(mcp, raw, summary), true
+	}
+	args := toollabel.Rename(raw, keys)
+	delete(args, "toolSummary")
+	text := func(key string) string { return toollabel.String(args, key) }
+	t := acp.Tool{Name: toolOf(name, raw), Args: args}
+	switch t.Name {
+	case "call_mcp_tool":
+		if server, name := text("ServerName"), text("ToolName"); server != "" && name != "" {
+			if m := repogoServer.FindStringSubmatch(server + "_" + name); m != nil {
+				server, name = agent.ToolsServer, m[2]
+			}
+			inner, _ := raw["Arguments"].(map[string]any)
+			return mcpTool("mcp__"+server+"__"+name, inner, summary), true
+		}
+	case "Read":
+		start, end := toollabel.Int(raw, "StartLine"), toollabel.Int(raw, "EndLine")
+		if start > 0 || end > 0 {
+			start = max(start, 1)
+			args["offset"] = start
+			if end >= start {
+				args["limit"] = end - start + 1
+			}
+			delete(args, "StartLine")
+			delete(args, "EndLine")
+		}
+	case "Edit":
+		joinEdits(args)
+	case "Bash":
+		// agy's own summary of the command, as Claude's Bash description is.
+		if summary != "" {
+			args["description"] = summary
+		}
+	case "Grep":
+		args["pattern"] = text("query")
+		delete(args, "query")
+	case "TodoWrite":
+		for _, step := range toollabel.Dicts(args, "todos") {
+			if step["status"] == "done" {
+				step["status"] = "completed"
+			}
+		}
+	case "Workflow":
+		args["name"] = text("Description")
+	case "manage_task":
+		switch strings.ToLower(text("Action")) {
+		case "kill", "stop", "cancel", "terminate":
+			t.Name = "TaskStop"
+		case "input", "send_input", "write":
+			t.Name = "write_stdin"
+		case "list":
+			t.Name = "list_tasks"
+		default:
+			t.Name = "wait"
+		}
+	case "manage_subagents":
+		switch strings.ToLower(text("Action")) {
+		case "kill", "kill_all":
+			t.Name = "close_agent"
+		default:
+			t.Name = "list_agents"
+		}
+	}
+	t.Label = label(t.Name, args)
+	return t, true
+}
+
+// joinEdits is a call's several edits as the one its page draws, a line of
+// dots, the same on both sides, between the places it changes.
+func joinEdits(args map[string]any) {
+	for _, key := range []string{"Edits", "ReplacementChunks"} {
+		var from, to []string
+		for _, edit := range toollabel.Dicts(args, key) {
+			from = append(from, toollabel.String(edit, "Target")+toollabel.String(edit, "TargetContent"))
+			to = append(to, toollabel.String(edit, "Replacement")+toollabel.String(edit, "ReplacementContent"))
+		}
+		if len(from) > 0 {
+			args["old_string"], args["new_string"] = strings.Join(from, "\n⋯\n"), strings.Join(to, "\n⋯\n")
+			delete(args, key)
+		}
+	}
+}
+
+// mcpTool is an MCP server's tool, read as agy says what the call is for
+// ("Tap the Browser tab") when it does.
+func mcpTool(name string, args map[string]any, summary string) acp.Tool {
+	l := toollabel.Shared(name, args)
+	if summary != "" {
+		line := toollabel.Preview(summary, 40, "")
+		l.Labels.Active, l.Labels.Completed = line, line
+	}
+	return acp.Tool{Name: name, Label: l, Args: args}
+}
+
+// label names a tool in the words Claude's and Codex's labels use.
+func label(name string, args map[string]any) toollabel.Label {
+	text := func(key string) string { return toollabel.String(args, key) }
+	switch name {
+	case "Read":
+		return toollabel.Read(args)
+	case "Write", "Edit":
+		return toollabel.Edit(args)
+	case "Bash":
+		return toollabel.Shell(args)
+	case "write_stdin":
+		return toollabel.New(toollabel.KindShell, "Sending input to a command", "Sent input to a command", "Sending input failed")
+	case "wait":
+		return toollabel.TaskOutput()
+	case "TaskStop":
+		return toollabel.TaskStop()
+	case "list_tasks":
+		return toollabel.New(toollabel.KindWatch, "Listing background tasks", "Listed background tasks", "Listing background tasks failed")
+	case "Grep":
+		return toollabel.Grep(args)
+	case "Glob":
+		return toollabel.Glob(args)
+	case "LS":
+		return toollabel.List(args)
+	case "WebSearch":
+		return toollabel.WebSearch(text("query"))
+	case "WebFetch":
+		return toollabel.WebFetch(args)
+	case "TodoWrite":
+		return toollabel.Todos(args)
+	case "update_focus":
+		focus := toollabel.Preview(text("focus"), 40, "the task")
+		return toollabel.New(toollabel.KindGoal, "Focusing on "+focus, "Focused on "+focus, "Changing focus failed")
+	case "AskUserQuestion":
+		return toollabel.Question(args)
+	case "ask_permission":
+		return toollabel.New(toollabel.KindQuestion, "Asking for permission", "Asked for permission", "Permission request failed")
+	case "Task":
+		return toollabel.Subagent(args)
+	case "define_subagent":
+		who := toollabel.Preview(text("Name"), 30, "new")
+		return toollabel.New(toollabel.KindAgents, "Setting up the "+who+" subagent", "Set up the "+who+" subagent", "Setting up a subagent failed")
+	case "list_agents":
+		return toollabel.New(toollabel.KindAgents, "Listing subagents", "Listed subagents", "Listing subagents failed")
+	case "close_agent":
+		who := "a subagent"
+		if ids, _ := args["ConversationIds"].([]any); len(ids) > 1 {
+			who = fmt.Sprintf("%d subagents", len(ids))
+		} else if strings.EqualFold(text("Action"), "kill_all") {
+			who = "all subagents"
+		}
+		return toollabel.New(toollabel.KindStop, "Stopping "+who, "Stopped "+who, "Stopping "+who+" failed")
+	case "swarm":
+		return toollabel.New(toollabel.KindAgents, "Managing subagents", "Managed subagents", "Managing subagents failed")
+	case "send_message":
+		// agy addresses a subagent by its conversation's id.
+		who := "a subagent"
+		if text("Recipient") == "@children" {
+			who = "all subagents"
+		}
+		return toollabel.New(toollabel.KindMessage, "Messaging "+who, "Messaged "+who, "Messaging "+who+" failed")
+	case "Workflow":
+		return toollabel.Workflow(args)
+	case "ScheduleWakeup":
+		what := "a wake-up"
+		if text("CronExpression") != "" {
+			what = "a repeating prompt"
+		} else if s := toollabel.Int(args, "DurationSeconds"); s > 0 {
+			what += " in " + span(s)
+		}
+		return toollabel.New(toollabel.KindSchedule, "Scheduling "+what, "Scheduled "+what, "Scheduling failed")
+	case "list_mcp_resources":
+		return toollabel.New(toollabel.KindMCP, "Listing MCP resources", "Listed MCP resources", "Listing MCP resources failed")
+	case "read_mcp_resource":
+		return toollabel.New(toollabel.KindMCP, "Reading an MCP resource", "Read an MCP resource", "Reading an MCP resource failed")
+	case "imagegen":
+		return toollabel.Generate("an image")
+	case "video_gen":
+		return toollabel.Generate("a video")
+	case "audio_gen":
+		return toollabel.Generate("audio")
+	}
+	return toollabel.Shared(name, args)
+}
+
+// span is a wait in its largest whole unit: 45s, 2m, 1h.
+func span(seconds int) string {
+	switch {
+	case seconds%3600 == 0:
+		return fmt.Sprintf("%dh", seconds/3600)
+	case seconds%60 == 0:
+		return fmt.Sprintf("%dm", seconds/60)
+	}
+	return fmt.Sprintf("%ds", seconds)
+}
+
+// toolOf is the tool a call ran. A saved call may carry agy's title ("File
+// main.go", "ls -1") instead of a tool's name, so for a name agy doesn't use,
+// the tool is told by its arguments.
+func toolOf(name string, args map[string]any) string {
+	if t, ok := tools[name]; ok {
+		return t
 	}
 	has := func(key string) bool { _, ok := args[key]; return ok }
 	switch {
 	case has("CommandLine"):
-		return "run_command"
+		return "Bash"
 	case has("Path") && has("Content"):
-		return "write_file"
-	case has("Path") && (has("Target") || has("Replacement")):
-		return "edit_file"
+		return "Write"
+	case has("Path") && (has("Target") || has("Replacement") || has("Edits")):
+		return "Edit"
 	case has("Path"):
-		return "read_file"
+		return "Read"
 	case has("questions"):
-		return "ask_question"
+		return "AskUserQuestion"
 	case has("Prompt") && has("Role"):
-		return "invoke_subagent"
+		return "Task"
 	case has("Action") && has("TaskId"):
 		return "manage_task"
 	case has("query"):
-		return "search_web"
+		return "WebSearch"
 	}
 	return name
-}
-
-// task is a background task (a long command) agy checks on or stops.
-func task(action string) toollabel.Label {
-	switch strings.ToLower(action) {
-	case "kill", "stop", "cancel", "terminate":
-		return toollabel.New(toollabel.KindStop, "Stopping task", "Stopped task", "Stopping task attempted")
-	case "input", "send_input", "write":
-		return toollabel.New(toollabel.KindShell, "Sending input", "Sent input", "Sending input attempted")
-	}
-	return toollabel.New(toollabel.KindWatch, "Checking task", "Checked task", "Checking task attempted")
 }
 
 // repogoServer is RepoGo's MCP server as agy names its tools: repogo, or
@@ -134,11 +292,4 @@ func mcpName(tool string) (string, bool) {
 		return "mcp__" + agent.ToolsServer + "__" + rest, true
 	}
 	return "mcp__" + server + "__" + name, true
-}
-
-func firstOf(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }

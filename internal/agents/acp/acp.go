@@ -19,7 +19,6 @@ import (
 	"github.com/repogoapp/host/internal/apphome"
 	"github.com/repogoapp/host/internal/session"
 	"github.com/repogoapp/host/internal/syscmd"
-	"github.com/repogoapp/host/internal/toollabel"
 )
 
 // Config is one kind of agent this runner serves: what differs between the
@@ -56,11 +55,11 @@ type Config struct {
 	// MCPOverHTTP is set for an agent that takes HTTP MCP servers though its
 	// initialize doesn't say so.
 	MCPOverHTTP bool
-	// Label names a tool call by the agent's own name for the tool and its
-	// input: the row's kind and lines, and the input as the shared labels read
-	// it (path, command, url). Set, calls are recorded under the tool's name
-	// and labelled by it; unset, by the title the agent gave each call.
-	Label func(tool string, input json.RawMessage) (toollabel.Label, map[string]any, bool)
+	// Tool reads a call recorded under the agent's own name for its tool. A
+	// result row holds no input; false is a row that says nothing its call's
+	// row didn't. Set, calls are recorded under the tool's name; unset, under
+	// the title the agent gave each call.
+	Tool func(call agent.ToolCall) (Tool, bool)
 	// ToolName reads the agent's name for a call's tool from an update's
 	// _meta and the call's input, for an agent that names it there rather
 	// than in a name field; "" leaves the name as it was.

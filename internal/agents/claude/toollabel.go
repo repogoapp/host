@@ -159,9 +159,9 @@ func label(name string, args map[string]any) toollabel.Label {
 		what := toollabel.Preview(toollabel.String(args, "description"), 40, "a background task")
 		return toollabel.New(toollabel.KindWatch, "Watching "+what, "Watched "+what, "Watching failed")
 	case "TaskOutput":
-		return toollabel.New(toollabel.KindRead, "Reading background output", "Read background output", "Reading output failed")
+		return toollabel.TaskOutput()
 	case "TaskStop":
-		return toollabel.New(toollabel.KindStop, "Stopping a background task", "Stopped a background task", "Stopping failed")
+		return toollabel.TaskStop()
 	case "SendMessage":
 		target := "another agent"
 		if to := toollabel.String(args, "to"); to != "" {

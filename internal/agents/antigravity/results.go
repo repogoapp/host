@@ -14,6 +14,8 @@ import (
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/agents/acp"
+	"github.com/repogoapp/host/internal/session"
+	"github.com/repogoapp/host/internal/toollabel"
 )
 
 // agy's ACP results leave out what several of its tools answered (a web
@@ -193,6 +195,47 @@ func (p *Provider) resultText(text string) string {
 		return text
 	}
 	return toolText(string(full))
+}
+
+// startedSubagent is agy's answer to starting a subagent, naming the
+// conversation it runs in.
+var startedSubagent = regexp.MustCompile(`^Created the following subagent:\s*\{\s*"conversationId":\s*"([^"]+)"`)
+
+// report is the last message a subagent sent, or else the last thing it said,
+// which is what agy passes on to the agent that started it. Before it says
+// anything, it is the line the apps read as a subagent still working; with
+// its log gone, nothing.
+func (p *Provider) report(id string) string {
+	log := p.sessionLog(id)
+	if !fileExists(log) {
+		// agy keeps some logs only in numbered pieces; the last has the end.
+		pieces, _ := filepath.Glob(filepath.Join(filepath.Dir(log), "chunks", "transcript_full", "*.jsonl"))
+		if len(pieces) == 0 {
+			return ""
+		}
+		log = pieces[len(pieces)-1]
+	}
+	events, err := session.ReadAll(session.Meta{ID: id, Path: log}, p.Sessions())
+	if err != nil {
+		return ""
+	}
+	said, sent := "", ""
+	for _, e := range events {
+		switch {
+		case e.Kind == agent.EventText:
+			said = e.Text
+		case e.Kind == agent.EventToolCall && e.Tool.Name == "send_message":
+			args, _ := toollabel.Input(e.Tool.Input)
+			sent = toollabel.String(args, "Message")
+		}
+	}
+	if sent != "" {
+		return sent
+	}
+	if said != "" {
+		return said
+	}
+	return "Async agent launched."
 }
 
 // outputLimit is as much of a saved result as is read; the transcript keeps

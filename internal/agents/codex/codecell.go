@@ -17,9 +17,17 @@ type cellCall struct {
 // codeCellCalls reads the calls an `exec` cell's JavaScript makes, in order.
 // It skips strings and comments, notes `const x = <literal>` so
 // `tools.apply_patch(patch)` finds its patch, and reads literal arguments.
+// A call through a saved helper counts too (see helperCall).
 func codeCellCalls(script string) []cellCall {
+	calls, _ := readCodeCell(script)
+	return calls
+}
+
+// readCodeCell is a cell's calls, and the name of the first saved helper it
+// runs whose work its arguments don't tell.
+func readCodeCell(script string) ([]cellCall, string) {
 	p := &cellParser{src: script, bindings: map[string]any{}}
-	return p.run()
+	return p.run(), p.helper
 }
 
 // maxCellDepth bounds nested literals. A transcript line can be megabytes of
@@ -32,6 +40,7 @@ type cellParser struct {
 	depth    int
 	bindings map[string]any
 	calls    []cellCall
+	helper   string
 }
 
 func (p *cellParser) run() []cellCall {
@@ -45,6 +54,8 @@ func (p *cellParser) run() []cellCall {
 			switch p.identifier() {
 			case "tools":
 				p.toolCall()
+			case "eval":
+				p.helperCall()
 			case "const", "let", "var":
 				p.binding()
 			}
@@ -77,6 +88,71 @@ func (p *cellParser) toolCall() {
 		p.i = start
 	}
 	p.calls = append(p.calls, cellCall{Name: name, Input: input})
+}
+
+// helperCall reads `eval(load("sh"))("git status")`: Codex saves a function
+// once with `store("sh", "async cmd => …exec_command…")` and runs it by name
+// from later cells. The function's text is in an earlier cell, so the call is
+// told by its first argument: a patch, or text with a space in it, which is a
+// shell command. Any other keeps the helper's name.
+func (p *cellParser) helperCall() {
+	if !p.skip('(') {
+		return
+	}
+	name, ok := p.load()
+	if !ok || !p.skip(')') || !p.skip('(') {
+		return
+	}
+	start := p.i
+	// `load("env") + "git status"` puts a saved prefix before the command.
+	for {
+		before := p.i
+		if _, ok := p.load(); !ok || !p.skip('+') {
+			p.i = before
+			break
+		}
+	}
+	text := ""
+	p.skipSpace()
+	if c := p.peek(); c == '"' || c == '\'' || c == '`' {
+		// Text joined to something more isn't the whole command.
+		if v, ok := p.string(); ok && (p.skip(')') || p.skip(',')) {
+			text = strings.TrimSpace(v.(string))
+		}
+	}
+	switch {
+	case strings.HasPrefix(text, "*** "):
+		p.calls = append(p.calls, cellCall{Name: "apply_patch", Input: text})
+	case strings.ContainsAny(text, " \t\n"):
+		p.calls = append(p.calls, cellCall{Name: "exec_command", Input: map[string]any{"cmd": text}})
+	default:
+		// Its arguments may make calls of their own.
+		p.i = start
+		if p.helper == "" {
+			p.helper = name
+		}
+	}
+}
+
+// load reads `load("name")`.
+func (p *cellParser) load() (string, bool) {
+	p.skipSpace()
+	if !isIdentStart(p.peek()) || p.identifier() != "load" || !p.skip('(') {
+		return "", false
+	}
+	v, _ := p.value()
+	name, ok := v.(string)
+	return name, ok && p.skip(')')
+}
+
+// skip moves past c, and any space before it; false when c isn't next.
+func (p *cellParser) skip(c byte) bool {
+	p.skipSpace()
+	if p.peek() != c {
+		return false
+	}
+	p.i++
+	return true
 }
 
 func (p *cellParser) binding() {

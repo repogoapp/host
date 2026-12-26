@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/repogoapp/host/internal/agent"
-	"github.com/repogoapp/host/internal/toollabel"
 )
 
 // turnState is one prompt's updates on their way to the phone and the
@@ -26,9 +25,9 @@ type turnState struct {
 	workdir string
 	// allows reports a tool the turn runs without asking.
 	allows func(tool string) bool
-	// label is the Config's, when the agent's tools are named by their own
+	// read is the Config's Tool, when the agent's tools are named by their own
 	// names rather than each call's title.
-	label func(tool string, input json.RawMessage) (toollabel.Label, map[string]any, bool)
+	read func(call agent.ToolCall) (Tool, bool)
 	// toolName is the Config's, reading a call's tool from its _meta.
 	toolName func(meta, input json.RawMessage) string
 	// output is the Config's for this chat's session; fills is the results
@@ -142,7 +141,7 @@ func (t *turnState) tool(u update) {
 		}
 	}
 	st.call.Name = st.label(t.workdir)
-	if t.label != nil && st.name != "" {
+	if t.read != nil && st.name != "" {
 		st.call.Name = st.name
 	}
 	finished := st.status == statusCompleted || st.status == statusFailed
@@ -150,7 +149,12 @@ func (t *turnState) tool(u update) {
 		t.flushText()
 		t.flushReasoning()
 		st.announced = true
-		t.record(agent.Event{Kind: agent.EventToolCall, Tool: &agent.ToolCall{CallID: st.call.CallID, Name: st.call.Name, Input: st.call.Input}})
+		// Only a result row has no input.
+		input := st.call.Input
+		if len(input) == 0 {
+			input = json.RawMessage(`{}`)
+		}
+		t.record(agent.Event{Kind: agent.EventToolCall, Tool: &agent.ToolCall{CallID: st.call.CallID, Name: st.call.Name, Input: input}})
 	}
 	if finished && !st.done {
 		st.done = true
@@ -228,17 +232,21 @@ func (t *turnState) permission(ctx context.Context, p permissionParams) (string,
 	t.tool(p.ToolCall)
 	st := t.tools[p.ToolCall.ToolCallID]
 	approval := agent.Approval{CallID: p.ToolCall.ToolCallID, Title: st.label(t.workdir), Kind: st.kind, Input: st.call.Input}
-	if t.label != nil {
-		if l, _, ok := t.label(st.name, st.call.Input); ok {
-			approval.Title = l.Labels.Active
+	if t.read != nil {
+		if tool, ok := t.read(st.call); ok {
+			approval.Title, approval.Input = tool.asked(), tool.askedInput(st.call.Input)
 		}
 	}
 	name := st.name
 	t.mu.Unlock()
 	if t.allows != nil && t.allows(name) {
-		for _, o := range p.Options {
-			if strings.HasPrefix(o.Kind, "allow") {
-				return o.OptionID, true
+		// Once where the agent offers it: grok lists "don't ask again" first and
+		// keeps that for the project, past the turn's permission mode.
+		for _, kind := range []string{"allow_once", "allow"} {
+			for _, o := range p.Options {
+				if strings.HasPrefix(o.Kind, kind) {
+					return o.OptionID, true
+				}
 			}
 		}
 	}

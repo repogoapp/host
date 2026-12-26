@@ -7,9 +7,11 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -73,6 +75,24 @@ func Input(raw json.RawMessage) (args map[string]any, text string) {
 		return args, ""
 	}
 	return nil, text
+}
+
+// Rename is args with each key named in names under its shared name, which
+// wins over an argument already called that. args is left as it was.
+func Rename(args map[string]any, names map[string]string) map[string]any {
+	out := make(map[string]any, len(args))
+	for k, v := range args {
+		if _, renamed := names[k]; !renamed {
+			out[k] = v
+		}
+	}
+	// In order, so two keys with one shared name always read the same.
+	for _, k := range slices.Sorted(maps.Keys(args)) {
+		if name, renamed := names[k]; renamed {
+			out[name] = args[k]
+		}
+	}
+	return out
 }
 
 // Shared labels the names no single provider owns: generic tool names, MCP
@@ -248,8 +268,9 @@ func Workflow(args map[string]any) Label {
 	return New(KindAgents, "Running "+title, "Ran "+title, "Workflow failed: "+title)
 }
 
-// workflowName is the `name` in a workflow script's `meta` literal.
-var workflowName = regexp.MustCompile(`meta\s*=\s*\{[^}]*?\bname\s*:\s*['"\x60]([^'"\x60]+)['"\x60]`)
+// workflowName is the `name` in a workflow script's `meta` literal: `{` in
+// Claude's scripts, `#{` in Grok's.
+var workflowName = regexp.MustCompile(`meta\s*=\s*#?\{[^}]*?\bname\s*:\s*['"\x60]([^'"\x60]+)['"\x60]`)
 
 // subagentTitle is what a subagent was asked to do, in a few words: Claude's
 // `description`, Codex's task name, else the prompt's first line.
@@ -338,6 +359,21 @@ func toolName(name string) string {
 		return label.Labels.Completed
 	}
 	return humanizeToolName(name)
+}
+
+// TaskOutput reads what a command or subagent in the background has said.
+func TaskOutput() Label {
+	return New(KindRead, "Reading background output", "Read background output", "Reading output failed")
+}
+
+// TaskStop ends a command or subagent in the background.
+func TaskStop() Label {
+	return New(KindStop, "Stopping a background task", "Stopped a background task", "Stopping failed")
+}
+
+// Generate makes an image, a video or a sound.
+func Generate(what string) Label {
+	return New(KindImage, "Generating "+what, "Generated "+what, "Generating "+what+" failed")
 }
 
 // EnterPlanMode starts planning before any edits.

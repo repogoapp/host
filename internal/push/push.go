@@ -549,6 +549,10 @@ func AskOf(a *agent.Approval) (ask string, question bool) {
 	_ = json.Unmarshal(a.Input, &input)
 	for _, key := range []string{"command", "file_path", "path", "url", "pattern", "description"} {
 		if v, ok := input[key].(string); ok && strings.TrimSpace(v) != "" {
+			// A title that is the command already says it.
+			if line := strings.Join(strings.Fields(v), " "); strings.HasPrefix(line, strings.TrimSuffix(a.Title, "...")) {
+				return line, false
+			}
 			return a.Title + ": " + v, false
 		}
 	}

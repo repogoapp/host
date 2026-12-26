@@ -97,7 +97,7 @@ func New(deps agent.Dependencies) *Provider {
 		Adopt:       p.adoptable,
 		Past:        p.past,
 		Process:     p.process,
-		Label:       label,
+		Tool:        tool,
 		Output:      p.output,
 		Trust:       p.trust.check,
 	})
@@ -173,10 +173,19 @@ func (p *Provider) past(id string) ([]agent.Event, error) {
 	return session.ReadAll(session.Meta{ID: id, Path: p.sessionLog(id)}, p.Sessions())
 }
 
-func (p *Provider) ToolRow(call agent.ToolCall) chatwire.Tool  { return p.run.ToolRow(call) }
-func (p *Provider) Resolve(call agent.ToolCall) agent.ToolCall { return p.run.Resolve(call) }
-func (p *Provider) Close()                                     { p.run.Close() }
-func (p *Provider) launch(cwd string) (acp.Launch, error)      { return launch(cwd), nil }
+func (p *Provider) ToolRow(call agent.ToolCall) chatwire.Tool { return p.run.ToolRow(call) }
+func (p *Provider) Close()                                    { p.run.Close() }
+func (p *Provider) launch(cwd string) (acp.Launch, error)     { return launch(cwd), nil }
+
+// Resolve is a call as its page shows it: a subagent's with its report, as
+// agy only answers that it started one.
+func (p *Provider) Resolve(call agent.ToolCall) agent.ToolCall {
+	call = p.run.Resolve(call)
+	if m := startedSubagent.FindStringSubmatch(call.Output); m != nil && call.Name == "Task" {
+		call.Output = p.report(m[1])
+	}
+	return call
+}
 
 // launch runs `agy acp` in the chat's folder, one process per folder: a
 // session's tools work where the process runs.

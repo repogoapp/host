@@ -128,3 +128,46 @@ func TestSavedEmptyResultsAreFilledWhenRead(t *testing.T) {
 		t.Fatalf("results %q", got)
 	}
 }
+
+// agy answers a subagent's call with where it runs, so its page reads the
+// report from the subagent's own log.
+func TestASubagentsPageShowsItsReport(t *testing.T) {
+	said := func(text string) map[string]any {
+		return map[string]any{"type": "PLANNER_RESPONSE", "content": text}
+	}
+	for name, c := range map[string]struct {
+		log  []map[string]any
+		want string
+	}{
+		"said":    {[]map[string]any{said("Looking."), said("Two bugs.")}, "Two bugs."},
+		"sent":    {[]map[string]any{calls("send_message", `{"Message":"Two bugs.","Recipient":"r"}`), said("Sent.")}, "Two bugs."},
+		"working": {[]map[string]any{calls("read_file", `{"Path":"a.go"}`)}, "Async agent launched."},
+		"gone":    {nil, ""},
+	} {
+		p := New(agent.Dependencies{Root: t.TempDir()})
+		if c.log != nil {
+			writeLog(t, p, "c1", c.log...)
+		}
+		got := p.Resolve(agent.ToolCall{
+			Name: "invoke_subagent", Input: json.RawMessage(`{"Role":"Reviewer","Prompt":"Review"}`),
+			Output: "Created the following subagent:\n{\n  \"conversationId\":  \"c1\",\n  \"logAbsoluteUri\":  \"file:///x\"\n}\nThe subagent will send you a message.",
+		})
+		if got.Output != c.want {
+			t.Errorf("%s: %q, want %q", name, got.Output, c.want)
+		}
+		if c.log == nil {
+			continue
+		}
+		log := logPath(p.home, "c1")
+		pieces := filepath.Join(filepath.Dir(log), "chunks", "transcript_full")
+		if err := os.MkdirAll(pieces, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(log, filepath.Join(pieces, "00000000.jsonl")); err != nil {
+			t.Fatal(err)
+		}
+		if got := p.report("c1"); got != c.want {
+			t.Errorf("%s in pieces: %q, want %q", name, got, c.want)
+		}
+	}
+}
