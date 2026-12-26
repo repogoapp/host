@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/repogoapp/host/internal/jsonrpc"
@@ -87,5 +88,29 @@ func TestDecodeRejects(t *testing.T) {
 		if _, err := Decode(tc.body); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v, want %v", tc.name, err, tc.want)
 		}
+	}
+}
+
+// Writers are shared, so one message must never carry another's bytes.
+func TestEncodeFromManySocketsAtOnce(t *testing.T) {
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Go(func() {
+			for n := range 50 {
+				plain := []byte(strings.Repeat(fmt.Sprintf(`{"socket":%d,"message":%d}`, i, n), 60+n))
+				if got, err := Decode(Encode(plain)); err != nil || !bytes.Equal(got, plain) {
+					t.Errorf("socket %d message %d: round trip failed: %v", i, n, err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func BenchmarkEncode(b *testing.B) {
+	plain := vectorJSON()
+	b.ReportAllocs()
+	for b.Loop() {
+		Encode(plain)
 	}
 }

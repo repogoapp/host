@@ -48,6 +48,12 @@ type Roots interface {
 	Roots() ([]string, error)
 }
 
+// Finder is Roots that can answer for one path without listing them all.
+type Finder interface {
+	// Find returns the first of dirs that is a root, "" when none is.
+	Find(dirs []string) (string, error)
+}
+
 // StaticRoots is a fixed set of roots.
 type StaticRoots []string
 
@@ -95,6 +101,19 @@ func (u union) Roots() ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// Find asks each source that can be asked. One that can't, or that fails, only
+// costs the caller the full list.
+func (u union) Find(dirs []string) (string, error) {
+	for _, source := range u {
+		if finder, ok := source.(Finder); ok {
+			if root, err := finder.Find(dirs); err == nil && root != "" {
+				return root, nil
+			}
+		}
+	}
+	return "", nil
 }
 
 type Entry struct {
@@ -420,11 +439,39 @@ func (s *Service) write(path string, content []byte, opts WriteOptions) (File, e
 // `~/.ssh` fails. With `allowMissing` the deepest existing ancestor is
 // resolved instead.
 func (s *Service) contain(path string, allowMissing bool) (string, error) {
+	full, _, err := s.locate(path, allowMissing)
+	return full, err
+}
+
+// locate resolves path and the root holding it. Most paths are under a root
+// spelled as it resolves, which a Finder answers at once; a symlinked root, or
+// a path outside them all, takes the whole list.
+func (s *Service) locate(path string, allowMissing bool) (string, string, error) {
+	if finder, ok := s.cfg.Roots.(Finder); ok && filepath.IsAbs(path) {
+		if full, err := resolveExisting(filepath.Clean(path), allowMissing); err == nil {
+			if root, err := finder.Find(ancestors(full)); err == nil && root != "" {
+				// Resolved again: a missing folder, or one now a symlink, is no root.
+				if real, err := filepath.EvalSymlinks(root); err == nil && real == root {
+					return full, root, nil
+				}
+			}
+		}
+	}
 	roots, err := s.resolvedRoots()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return containIn(roots, path, allowMissing)
+	return resolveIn(roots, path, allowMissing)
+}
+
+// ancestors is path and every folder above it.
+func ancestors(path string) []string {
+	out := []string{path}
+	for parent := filepath.Dir(path); parent != path; parent = filepath.Dir(path) {
+		out = append(out, parent)
+		path = parent
+	}
+	return out
 }
 
 // containIn is contain against roots already resolved, for a call that
@@ -486,11 +533,7 @@ func (s *Service) containList(path string) (string, string, error) {
 			return resolved, base, nil
 		}
 	}
-	roots, err := s.resolvedRoots()
-	if err != nil {
-		return "", "", err
-	}
-	return resolveIn(roots, path, true)
+	return s.locate(path, true)
 }
 
 // containRead is contain widened by the ReadOnly directories, checked first so
@@ -509,13 +552,9 @@ func (s *Service) containRead(path string) (string, string, int64, error) {
 			return resolved, base, dir.MaxBytes, nil
 		}
 	}
-	roots, err := s.resolvedRoots()
+	full, base, err := s.locate(path, false)
 	if err == nil {
-		var full, base string
-		full, base, err = resolveIn(roots, path, false)
-		if err == nil {
-			return full, base, MaxFileBytes, nil
-		}
+		return full, base, MaxFileBytes, nil
 	}
 	if !errors.Is(err, ErrOutsideRoots) && !errors.Is(err, ErrNoRoots) {
 		return "", "", 0, err

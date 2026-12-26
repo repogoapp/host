@@ -113,8 +113,10 @@ var (
 func (c *simCache) list(ctx context.Context) ([]Screen, error) {
 	home, _ := os.UserHomeDir()
 	stamp := ""
+	devices := filepath.Join(home, "Library/Developer/CoreSimulator/Devices")
 	for _, path := range []string{
-		filepath.Join(home, "Library/Developer/CoreSimulator/Devices/device_set.plist"),
+		// The folder changes with a simulator made or deleted; the plist follows later.
+		devices, filepath.Join(devices, "device_set.plist"),
 		"/Library/Developer/CoreSimulator/Images/images.plist",
 	} {
 		if info, err := os.Stat(path); err == nil {
@@ -150,6 +152,7 @@ func refreshed(sims []Screen) ([]Screen, bool) {
 		}
 		out[i].Name, out[i].State = string(name[1]), simPhases[string(phase[1])]
 	}
+	sortDevices(out)
 	return out, true
 }
 

@@ -320,3 +320,20 @@ func TestChatEvent(t *testing.T) {
 		t.Errorf("malformed event sent as %+v", m)
 	}
 }
+
+func BenchmarkMessages(b *testing.B) {
+	call, err := json.Marshal(agent.ToolCall{CallID: "c", Name: "Read", Input: json.RawMessage(`{"file_path":"/a/b.go"}`),
+		Output: strings.Repeat("\tif x := \"y\"; ok {\n", 1000)})
+	if err != nil {
+		b.Fatal(err)
+	}
+	rows := make([]store.Message, 50)
+	for i := range rows {
+		rows[i] = store.Message{Index: i, Kind: string(agent.EventToolResult), Tool: string(call)}
+	}
+	builder := New(nil)
+	b.ReportAllocs()
+	for b.Loop() {
+		builder.Messages("claude", rows)
+	}
+}

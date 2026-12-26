@@ -93,6 +93,9 @@ const (
 	// device: chats.subscribe takes multi and chats.unsubscribe a chat_id. An
 	// older one ignores both, so its windows would take the chat from each other.
 	CapabilityMultiSubscribe = "multi_subscribe"
+	// CapabilityScreensChanged is a host that sends screens.changed. An older
+	// one's screens move unsaid, so the phone asks for the list on a timer.
+	CapabilityScreensChanged = "screens_changed"
 	// CapabilityStreamAudioOnly is a host whose /stream takes audio_only: a
 	// call to the Mac, its sound out and the phone's mic in, with no picture,
 	// no Screen Sharing sign-in and no password. An older one ignores the
@@ -324,7 +327,7 @@ func (s *Service) Status() Status {
 		out.Capabilities = append(out.Capabilities, CapabilityTrash)
 	}
 	if s.d.Screens != nil && s.d.Screens() {
-		out.Capabilities = append(out.Capabilities, CapabilityScreens)
+		out.Capabilities = append(out.Capabilities, CapabilityScreens, CapabilityScreensChanged)
 	}
 	out.Capabilities = append(out.Capabilities, CapabilitySchedules)
 	return out

@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -143,64 +142,74 @@ func (s *Service) status(ctx context.Context, path string) Status {
 		return st
 	}
 
-	root, err := toplevel(ctx, dir)
-	if err != nil {
+	// On an unborn branch this fails after printing the root.
+	out, _ := Run(ctx, dir, "rev-parse", "--show-toplevel", "--short", "HEAD")
+	root, head, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	if root == "" {
 		// Not a repo is the ordinary case for a plain folder, not a failure.
 		return st
 	}
-	st.Repo, st.Root = true, root
-
-	// Two invocations: `--abbrev-ref` is a mode that applies to every revision
-	// after it, so asking for both in one call returns the branch name twice.
-	if branch, err := run(ctx, dir, "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
-		st.Branch = strings.TrimSpace(branch)
-	}
-	if sha, err := run(ctx, dir, "rev-parse", "--short", "HEAD"); err == nil {
-		st.Head = strings.TrimSpace(sha)
-	}
-	// Mid-rebase, mid-bisect, or on a tag. The short SHA is more useful than the
-	// literal string "HEAD".
-	if st.Branch == "HEAD" {
-		st.Detached = true
-		st.Branch = st.Head
-	}
+	st.Repo, st.Root, st.Head = true, root, head
 
 	// The origin is deliberately not read here: a status batch runs for fifty
 	// projects every sweep.
-
-	// Fails when the branch has no upstream, which is normal and not worth
-	// reporting: zero ahead and zero behind is the honest answer.
-	if counts, err := run(ctx, dir, "rev-list", "--left-right", "--count", "@{upstream}...HEAD"); err == nil {
-		fields := strings.Fields(counts)
-		if len(fields) == 2 {
-			st.Behind, _ = strconv.Atoi(fields[0])
-			st.Ahead, _ = strconv.Atoi(fields[1])
-		}
-	}
-
-	porcelain, err := run(ctx, dir, "status", "--porcelain=v1", "-z", "--untracked-files=normal")
+	porcelain, err := run(ctx, dir, "status", "--porcelain=v2", "--branch", "--ahead-behind", "-z", "--untracked-files=normal")
 	if err != nil {
 		st.Error = err.Error()
+		// A tree too large to scan in time still has a branch to show.
+		if branch, err := run(ctx, dir, "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
+			st.setBranch(strings.TrimSpace(branch), "HEAD")
+		}
 		return st
 	}
-	for _, record := range porcelainRecords(porcelain) {
-		index, worktree := record.code[0], record.code[1]
-		switch {
-		case index == '?' && worktree == '?':
+	st.count(porcelain)
+	return st
+}
+
+// setBranch names the branch, or the commit when git answers with its word for
+// a detached HEAD. An unborn branch, with no commit, stays unnamed.
+func (st *Status) setBranch(name, detached string) {
+	switch {
+	case st.Head == "":
+	case name == detached:
+		st.Detached, st.Branch = true, st.Head
+	default:
+		st.Branch = name
+	}
+}
+
+// count reads `status --porcelain=v2 --branch -z`.
+func (st *Status) count(porcelain string) {
+	fields := strings.Split(porcelain, "\x00")
+	for i := 0; i < len(fields); i++ {
+		kind, rest, _ := strings.Cut(fields[i], " ")
+		switch kind {
+		case "#":
+			name, value, _ := strings.Cut(rest, " ")
+			switch name {
+			case "branch.head":
+				st.setBranch(value, "(detached)")
+			case "branch.ab":
+				// Left out without an upstream: zero and zero is the honest answer.
+				fmt.Sscanf(value, "+%d -%d", &st.Ahead, &st.Behind)
+			}
+		case "?":
 			st.Untracked++
-		default:
-			// A file can be both staged and modified again since; git shows that
-			// as two non-space columns, and it genuinely counts once on each
-			// side. Counting it once would under-report what is uncommitted.
-			if index != ' ' {
+		case "1", "2", "u":
+			// A file can be both staged and modified again since; it counts once
+			// on each side, or what is uncommitted is under-reported.
+			if rest[0] != '.' {
 				st.Staged++
 			}
-			if worktree != ' ' {
+			if rest[1] != '.' {
 				st.Unstaged++
+			}
+			// A rename's old path follows it.
+			if kind == "2" {
+				i++
 			}
 		}
 	}
-	return st
 }
 
 // Changes lists the files that differ from HEAD, working tree and index

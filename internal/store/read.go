@@ -3,6 +3,7 @@ package store
 import (
 	"cmp"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -487,6 +488,22 @@ func (s *Store) Roots() ([]string, error) {
 		out = append(out, cwd)
 	}
 	return out, rows.Err()
+}
+
+// Find is the first of dirs that Roots would list, "" when none is. Asked by
+// folder, so a project's thousands of chats are not read.
+func (s *Store) Find(dirs []string) (string, error) {
+	values := strings.TrimSuffix(strings.Repeat("(?),", len(dirs)), ",")
+	var root string
+	err := s.db.QueryRow(
+		`SELECT column1 FROM (VALUES `+values+`)
+		 WHERE EXISTS (SELECT 1 FROM sessions WHERE cwd = column1)
+		    OR EXISTS (SELECT 1 FROM state.project_marks WHERE path = column1 AND picked_at IS NOT NULL)
+		 LIMIT 1`, anys(dirs)...).Scan(&root)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("store: find root: %w", err)
+	}
+	return root, nil
 }
 
 // Active is every chat working or waiting on the user, as the Live Activity

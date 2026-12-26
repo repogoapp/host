@@ -142,6 +142,7 @@ type Config struct {
 
 	AgentUsage   *agentusage.Service
 	AgentCatalog *agentcatalog.Service
+	Setup        *hostsetup.Keeper
 
 	// Usage is the token totals the phone uploads to the leaderboard.
 	Usage *shipping.Ledger
@@ -214,9 +215,7 @@ func New(cfg Config) (*rpc.Router, error) {
 	}
 
 	r := rpc.New(cfg.Log)
-	setup := hostsetup.Sources{Host: cfg.Host, GitHub: cfg.GitHub, Tools: cfg.Tools, Catalog: cfg.AgentCatalog,
-		Options: cfg.Options}
-	host.Register(r, host.Deps{Service: cfg.Host, Updates: cfg.Updates, Setup: setup, TLSRotate: cfg.TLSRotate,
+	host.Register(r, host.Deps{Service: cfg.Host, Updates: cfg.Updates, Setup: cfg.Setup, TLSRotate: cfg.TLSRotate,
 		Permissions: cfg.Permissions, Options: cfg.Options})
 	turns.Register(r, turns.Deps{
 		Runner: cfg.Runner, Usage: cfg.AgentUsage, TurnChats: cfg.Store,
@@ -250,7 +249,7 @@ func New(cfg Config) (*rpc.Router, error) {
 		Environment: cfg.Agents, Catalog: cfg.AgentCatalog,
 	})
 	catalogrpc.Register(r, catalogrpc.Deps{
-		Files: cfg.Files, Home: cfg.Home, Setup: setup,
+		Files: cfg.Files, Home: cfg.Home, Setup: cfg.Setup.Sources,
 		Plugins: cfg.Plugins, MCP: cfg.MCP, Wait: catalogrpc.Wait,
 	})
 	forwardrpc.Register(r, forwardrpc.Deps{Fetcher: cfg.Fetcher, Pipes: cfg.Pipes})

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/bytedance/sonic"
+
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/store"
 	"github.com/repogoapp/host/internal/toollabel"
@@ -249,7 +251,8 @@ func (b *Builder) Messages(kind agent.Kind, rows []store.Message) []Message {
 			continue
 		}
 		var call agent.ToolCall
-		if json.Unmarshal([]byte(m.Tool), &call) != nil {
+		// sonic, since a call's whole output is decoded to send a few of its fields.
+		if sonic.UnmarshalString(m.Tool, &call) != nil {
 			continue
 		}
 		tool := b.row(kind, call)

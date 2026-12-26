@@ -224,3 +224,26 @@ func TestForgetMarksDropsThePick(t *testing.T) {
 		t.Fatalf("roots after ForgetMarks = %v, want none", roots)
 	}
 }
+
+// Find must agree with Roots the moment a chat or a pick changes.
+func TestFindIsTheFirstRootAsOfNow(t *testing.T) {
+	db := newStore(t)
+	find := func(want string, dirs ...string) {
+		t.Helper()
+		if got, err := db.Find(dirs); err != nil || got != want {
+			t.Errorf("Find(%v) = %q, %v, want %q", dirs, got, err, want)
+		}
+	}
+	find("", "/tmp/old/src", "/tmp/old", "/tmp", "/")
+	write(t, db, "old", 1, 1)
+	find("/tmp/old", "/tmp/old/src", "/tmp/old", "/tmp", "/")
+	if err := db.Pick("/tmp/old/src", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	find("/tmp/old/src", "/tmp/old/src", "/tmp/old", "/tmp", "/")
+	find("", "/tmp/older", "/tmp", "/")
+	if _, err := db.updateProjectMarks("/tmp/old/src", func(m *ProjectMarks) bool { *m = ProjectMarks{}; return true }); err != nil {
+		t.Fatal(err)
+	}
+	find("/tmp/old", "/tmp/old/src", "/tmp/old", "/tmp", "/")
+}

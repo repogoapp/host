@@ -192,6 +192,10 @@ func (s *statusCache) probe(ctx context.Context, path string) (bool, string, *Ac
 		s.authed, s.account = s.read(ctx, path)
 	} else {
 		out, err := exec.CommandContext(ctx, path, s.args...).Output()
+		if ctx.Err() != nil {
+			// A check that didn't finish says nothing; keep the last answer.
+			return s.authed, "status", s.account
+		}
 		who := s.who(string(out))
 		s.authed, s.account = err == nil && who != "", nil
 		if s.authed {

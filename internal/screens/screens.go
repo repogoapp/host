@@ -56,10 +56,13 @@ func List(ctx context.Context) ([]Screen, error) {
 	var androidErr error
 	var listing sync.WaitGroup
 	listing.Go(func() { android, androidErr = ListAndroid(ctx) })
-	ios, iosErr := ListIOS(ctx)
+	var mac Screen
+	var hasDisplay bool
+	listing.Go(func() { mac, hasDisplay = ThisDisplay(ctx) })
+	ios, iosErr := simulators.list(ctx)
 	listing.Wait()
 	screens := append(ios, android...)
-	if mac, ok := ThisDisplay(ctx); ok {
+	if hasDisplay {
 		screens = append(screens, mac)
 	}
 	transitions.overlay(screens)

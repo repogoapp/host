@@ -42,6 +42,8 @@ esac
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	// Another home, so the list isn't this machine's own, kept by an earlier test.
+	t.Setenv("HOME", dir)
 	if ios, _ := Available(); !ios {
 		t.Skip("no simulators on this machine")
 	}

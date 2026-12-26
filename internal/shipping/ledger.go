@@ -107,6 +107,10 @@ func create(db *sql.DB) error {
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS requests_cwd_at ON requests(cwd, at)`); err != nil {
 		return err
 	}
+	// A range's agents and sessions, read from the index alone.
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS requests_at_agent_session ON requests(at, agent, session)`); err != nil {
+		return err
+	}
 	var version int
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err

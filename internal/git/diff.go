@@ -25,12 +25,14 @@ func (s *Service) Diff(ctx context.Context, path string) (*ChangeSet, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !isRepo(ctx, dir) {
+	// Says whether dir is in a repository even when HEAD has no commit yet.
+	base := "HEAD"
+	if out, err := Run(ctx, dir, "rev-parse", "--is-inside-work-tree", "HEAD", "--"); out == "" {
 		return nil, nil
-	}
-	base, err := diffBase(ctx, dir)
-	if err != nil {
-		return nil, err
+	} else if err != nil {
+		if base, err = emptyTree(ctx, dir); err != nil {
+			return nil, err
+		}
 	}
 	stats, err := numstat(ctx, dir, base)
 	if err != nil {
@@ -97,6 +99,10 @@ func diffBase(ctx context.Context, dir string) (string, error) {
 	if _, err := resolve(ctx, dir, "HEAD"); err == nil {
 		return "HEAD", nil
 	}
+	return emptyTree(ctx, dir)
+}
+
+func emptyTree(ctx context.Context, dir string) (string, error) {
 	empty, err := run(ctx, dir, "hash-object", "-w", "-t", "tree", "--stdin")
 	return strings.TrimSpace(empty), err
 }

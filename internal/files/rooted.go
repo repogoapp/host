@@ -46,11 +46,7 @@ func (s *Service) filePath(path string, scope Scope, mode access) (rootedPath, e
 	case accessList:
 		full, base, err = s.containList(path)
 	default:
-		roots, rootsErr := s.resolvedRoots()
-		if rootsErr != nil {
-			return rootedPath{}, rootsErr
-		}
-		full, base, err = resolveIn(roots, path, true)
+		full, base, err = s.locate(path, true)
 	}
 	if err != nil {
 		return rootedPath{}, err

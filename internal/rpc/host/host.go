@@ -23,7 +23,7 @@ type Deps struct {
 	Updates *hostupdate.Updater
 
 	// Setup is this host's release, GitHub, the agent CLIs and what each offers.
-	Setup hostsetup.Sources
+	Setup *hostsetup.Keeper
 
 	// TLSRotate replaces the TLS key phones pin; nil when there is none.
 	TLSRotate func() (device.SignedPin, error)
@@ -137,7 +137,7 @@ func (d Deps) status(context.Context, rpc.Caller, rpc.None) (hostinfo.Status, er
 }
 
 func (d Deps) setup(ctx context.Context, _ rpc.Caller, a SetupParams) (hostsetup.Setup, error) {
-	return hostsetup.Snapshot(ctx, d.Setup, a.Refresh), nil
+	return d.Setup.Get(ctx, a.Refresh), nil
 }
 
 func (d Deps) update(ctx context.Context, _ rpc.Caller, a UpdateParams) (hostupdate.Result, error) {

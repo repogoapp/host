@@ -70,11 +70,8 @@ type Sources struct {
 // subprocesses or a network round trip. refresh re-reads the catalogs, for
 // after a sign-in, install or update changed what a CLI offers.
 func Snapshot(ctx context.Context, src Sources, refresh bool) Setup {
-	// A source with no options, such as a test's, answers every default.
-	out := Setup{GitHub: src.GitHub.CloneFolder(), Options: &hostoptions.Options{}}
-	if src.Options != nil {
-		*out.Options = src.Options.Get()
-	}
+	var out Setup
+	src.settings(&out)
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() { defer wg.Done(); out.Host = src.Host.Release(ctx) }()
@@ -88,6 +85,16 @@ func Snapshot(ctx context.Context, src Sources, refresh bool) Setup {
 	}()
 	wg.Wait()
 	return out
+}
+
+// settings fills in what the host keeps itself, which costs nothing to read.
+func (src Sources) settings(out *Setup) {
+	out.GitHub = src.GitHub.CloneFolder()
+	// A source with no options, such as a test's, answers every default.
+	out.Options = &hostoptions.Options{}
+	if src.Options != nil {
+		*out.Options = src.Options.Get()
+	}
 }
 
 // Agent is one agent CLI: whether it is installed and signed in, and what it

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/repogoapp/host/internal/files"
@@ -448,5 +449,64 @@ func TestListableReadOnlyDirectoryListsButNeverWrites(t *testing.T) {
 	}
 	if _, err := svc.List(filepath.Join(dir, "out")); err == nil {
 		t.Error("listed a folder through a symlink out of the read-only directory")
+	}
+}
+
+// finder answers Find as the store does, and counts the full lists asked for.
+type finder struct {
+	roots []string
+	lists int
+}
+
+func (f *finder) Roots() ([]string, error) { f.lists++; return f.roots, nil }
+
+func (f *finder) Find(dirs []string) (string, error) {
+	for _, dir := range dirs {
+		if slices.Contains(f.roots, dir) {
+			return dir, nil
+		}
+	}
+	return "", nil
+}
+
+func TestAFinderSparesTheListAndAllowsNothingMore(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := func(name string) string { return filepath.Join(base, name) }
+	for _, name := range []string{"project/src", "real/src", "outside"} {
+		if err := os.MkdirAll(dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{"linked": "real", "project/out": "outside", "dangling": "nowhere"} {
+		if err := os.Symlink(dir(target), dir(link)); err != nil {
+			t.Skipf("no symlinks here: %v", err)
+		}
+	}
+	source := &finder{roots: []string{dir("project"), dir("linked"), dir("gone"), dir("dangling")}}
+	svc := files.New(files.Config{Roots: files.Union(source)})
+
+	if _, err := svc.List(dir("project/src")); err != nil || source.lists != 0 {
+		t.Errorf("a project's folder: %v after %d full lists, want none", err, source.lists)
+	}
+	for _, path := range []string{"linked/src", "real/src"} {
+		if _, err := svc.List(dir(path)); err != nil {
+			t.Errorf("%s, in a symlinked root: %v", path, err)
+		}
+	}
+	for _, path := range []string{"outside", "project/out", "project/../outside", "gone", "dangling"} {
+		if _, err := svc.List(dir(path)); !errors.Is(err, files.ErrOutsideRoots) {
+			t.Errorf("%s: %v, want it refused", path, err)
+		}
+	}
+	source.roots = nil
+	if _, err := svc.List(dir("project/src")); err == nil {
+		t.Error("a removed project still lists")
+	}
+	source.roots = []string{dir("outside")}
+	if _, err := svc.List(dir("outside")); err != nil {
+		t.Errorf("a project added since: %v", err)
 	}
 }

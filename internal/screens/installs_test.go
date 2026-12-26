@@ -24,6 +24,15 @@ func TestRefreshedReadsNameAndStateOrGivesUp(t *testing.T) {
 	if got, ok := refreshed(sims); !ok || got[0].Name != "iPhone" || !got[0].Booted() || sims[0].Name != "Old" {
 		t.Fatalf("refreshed = %+v, %v (kept %+v)", got, ok, sims)
 	}
+	first := Screen{ID: "b", Name: "Zed", State: StateShutdown, data: sims[0].data}
+	other := filepath.Join(t.TempDir(), "device.plist")
+	if err := os.WriteFile(other, []byte("<dict><key>name</key>\n<string>Air</string><key>state</key>\n<integer>1</integer></dict>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	renamed := Screen{ID: "c", Name: "Zoe", State: StateShutdown, data: filepath.Join(filepath.Dir(other), "data")}
+	if got, ok := refreshed([]Screen{first, renamed}); !ok || got[0].ID != "c" {
+		t.Fatalf("a rename must move it to its place by name: %+v", got)
+	}
 	put("<dict><key>name</key>\n<string>iPhone</string><key>state</key>\n<integer>9</integer></dict>")
 	if _, ok := refreshed(sims); ok {
 		t.Fatal("an unknown state must ask simctl")

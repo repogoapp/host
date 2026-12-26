@@ -8,6 +8,7 @@ import (
 	"compress/flate"
 	"errors"
 	"io"
+	"sync"
 
 	"github.com/repogoapp/host/internal/jsonrpc"
 )
@@ -35,14 +36,22 @@ var (
 	ErrOversized = errors.New("wirecodec: decompressed message exceeds the message limit")
 )
 
+// writers are kept because each one allocates most of a megabyte.
+var writers = sync.Pool{New: func() any {
+	w, _ := flate.NewWriter(nil, flate.BestSpeed)
+	return w
+}}
+
 // Encode prefixes plain with its codec, deflating it when that pays.
 func Encode(plain []byte) []byte {
 	if len(plain) >= compressMin {
 		var buf bytes.Buffer
 		buf.WriteByte(Deflate)
-		w, _ := flate.NewWriter(&buf, flate.BestSpeed)
+		w := writers.Get().(*flate.Writer)
+		w.Reset(&buf)
 		w.Write(plain)
 		w.Close()
+		writers.Put(w)
 		if (buf.Len()-1)*100 <= len(plain)*compressKeepPercent {
 			return buf.Bytes()
 		}

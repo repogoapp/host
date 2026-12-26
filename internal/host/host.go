@@ -40,6 +40,7 @@ import (
 	"github.com/repogoapp/host/internal/mcp"
 	"github.com/repogoapp/host/internal/notify"
 	"github.com/repogoapp/host/internal/passthrough"
+	pluginscore "github.com/repogoapp/host/internal/plugins"
 	"github.com/repogoapp/host/internal/power"
 	"github.com/repogoapp/host/internal/projectsync"
 	"github.com/repogoapp/host/internal/projectwatch"
@@ -161,6 +162,9 @@ type Host struct {
 	emitter *emit.Emitter
 	tunnels *tunnel.Service
 
+	// The host's own Bun, which plugins run on and the kit installs with.
+	bun *pluginscore.Bun
+
 	db        *store.Store
 	announcer *chatlive.Announcer
 	live      *chatlive.Manager
@@ -201,7 +205,7 @@ func New(parent context.Context, cfg Config) (*Host, error) {
 	// on loopback or through the relay.
 	h.Pushes = emit.NewMux()
 	h.emitter = emit.New(h.Pushes, h.everyDevice, h.log)
-	for _, open := range []func() error{h.openAgents, h.openDevices, h.openChats, h.openProjects, h.openTransports} {
+	for _, open := range []func() error{h.openStore, h.openAgents, h.openDevices, h.openChats, h.openProjects, h.openTransports} {
 		if err := open(); err != nil {
 			h.Close()
 			return nil, err
@@ -273,6 +277,7 @@ func (h *Host) Start() {
 	h.spawn(func(ctx context.Context) {
 		everyMinute(ctx, h.Services.Schedules.Tick, h.Services.Reminders.Tick, h.Services.Uploads.Sweep, h.Services.Connect.Tick)
 	})
+	h.spawn(h.installKit)
 	h.spawn(h.Services.Plugins.RunCrons)
 	h.spawn(h.Services.Plugins.RunWorkflows)
 	h.spawn(h.bridge.Run)

@@ -84,6 +84,21 @@ func (h *Host) state(name ...string) string {
 	return filepath.Join(append([]string{h.cfg.State}, name...)...)
 }
 
+// openStore opens the chat cache and state.db before every service that
+// keeps rows there, so it closes after them.
+func (h *Host) openStore() error {
+	var err error
+	h.db, err = store.Open(h.state())
+	if err != nil {
+		return fmt.Errorf("open chat cache: %w", err)
+	}
+	h.onClose(func() { h.db.Close() })
+	for _, name := range h.db.Kept() {
+		h.log.Warn("store: keeping a state.db table or column state.sql doesn't name", "name", name)
+	}
+	return nil
+}
+
 // openAgents builds the providers and what reads them: MCP servers and transcripts.
 func (h *Host) openAgents() error {
 	if err := h.openTools(); err != nil {
@@ -183,15 +198,9 @@ func (h *Host) openTools() error {
 		},
 	})
 	// Plugins run on the host's own Bun, apart from the user's.
-	bun := &pluginscore.Bun{Dir: h.state("bun"), Log: h.log}
-	// Tests and editors read the kit from node_modules; give them this host's.
-	go func() {
-		if err := pluginscore.InstallKit(h.ctx, bun, h.state("plugins"), h.cfg.PluginsSDK); err != nil {
-			h.log.Warn("plugins: could not install the kit", "err", err)
-		}
-	}()
+	h.bun = &pluginscore.Bun{Dir: h.state("bun"), Log: h.log}
 	h.Services.Plugins = pluginscore.New(h.ctx, pluginscore.Config{
-		Runtime: h.pluginsRuntime(), Bun: bun, Socket: h.state("plugins.sock"), DataDir: h.state("plugin-data"),
+		Runtime: h.pluginsRuntime(), Bun: h.bun, Socket: h.state("plugins.sock"), DataDir: h.state("plugin-data"),
 		Global: h.state("plugins"), Crons: h.state("crons.json"), LogsPath: h.state("plugin-logs.db"), Redact: h.redact,
 		Notify: func(n pluginscore.Notice) {
 			// A host with no relay has no notifier, and nowhere to push.
@@ -200,7 +209,7 @@ func (h *Host) openTools() error {
 			}
 		},
 		Events: h.emitter,
-		Keys:   pluginKeys{h},
+		Keys:   h.db,
 		// A host with no relay has no notifier, and nowhere to push.
 		KeyChanged: func(c pluginscore.KeyChange) {
 			if h.alerts != nil {
@@ -216,19 +225,21 @@ func (h *Host) openTools() error {
 	h.onClose(h.Services.Plugins.Close)
 	// Outside apps reach the server only while the user has Connected Apps
 	// on (external_mcp). A change tells every phone and re-checks whether the
-	// gateway is needed; the tunnels open after this. They load once state.db
-	// opens (openChats); until then every option is off.
-	options := hostoptions.New(hostOptions{h}, func(o hostoptions.Options) {
+	// gateway is needed; the tunnels open after this.
+	options := hostoptions.New(h.db, func(o hostoptions.Options) {
 		h.emitter.All(hostoptions.Changed(o))
 		if h.tunnels != nil {
 			h.tunnels.Wake()
 		}
 	})
+	if err := options.Load(); err != nil {
+		return fmt.Errorf("read host options: %w", err)
+	}
 	h.Services.Options = options
 	// The identity opens after this; both are read only once requests arrive.
 	hostID := func() string { return string(h.devices.Identity().ID) }
 	h.Services.MCPTokens = repogomcp.NewTokens(repogomcp.TokensConfig{
-		Store: mcpTokens{h}, On: options.ExternalMCP, Events: h.emitter, HostID: hostID,
+		Store: h.db, On: options.ExternalMCP, Events: h.emitter, HostID: hostID,
 		Alerts: appAlerts{h},
 		URL: func() string {
 			return "https://" + tunnelwire.EnvLabel(hostID()) + "." + tunnel.Domain + repogomcp.Path
@@ -268,16 +279,6 @@ func (h *Host) openTools() error {
 	h.Services.Browser = browser
 	return nil
 }
-
-// pluginKeys is state.db's plugin_keys for the plugins service, which is
-// built before the store opens; it's read only once requests arrive.
-type pluginKeys struct{ h *Host }
-
-func (k pluginKeys) PluginKey(plugin string) (string, int64, error) { return k.h.db.PluginKey(plugin) }
-func (k pluginKeys) SetPluginKey(plugin, key string, at int64) error {
-	return k.h.db.SetPluginKey(plugin, key, at)
-}
-func (k pluginKeys) DeletePluginKey(plugin string) error { return k.h.db.DeletePluginKey(plugin) }
 
 // appAlerts pushes the phones about apps outside RepoGo, in the background,
 // since its callers hold locks or a page's reply; a host with no relay has no
@@ -326,37 +327,6 @@ func (h *Host) servesPluginMCP(plugin string) bool {
 	d, err := h.Services.Plugins.Detail(h.ctx, "", plugin)
 	return err == nil && d.MCP
 }
-
-// mcpTokens is state.db's mcp_tokens, read only once requests arrive.
-// hostOptions reads state.db, which opens after the options are made.
-type hostOptions struct{ h *Host }
-
-func (o hostOptions) Options() ([]store.Option, error) { return o.h.db.Options() }
-func (o hostOptions) SetOption(opt store.Option) error { return o.h.db.SetOption(opt) }
-
-type mcpTokens struct{ h *Host }
-
-func (k mcpTokens) MCPTokens() ([]store.MCPToken, error) { return k.h.db.MCPTokens() }
-func (k mcpTokens) MCPTokenByHash(hash []byte) (store.MCPToken, bool, error) {
-	return k.h.db.MCPTokenByHash(hash)
-}
-func (k mcpTokens) MCPTokenByRefresh(hash []byte) (store.MCPRefresh, bool, error) {
-	return k.h.db.MCPTokenByRefresh(hash)
-}
-func (k mcpTokens) AddMCPToken(t store.MCPToken, secrets store.MCPSecrets) error {
-	return k.h.db.AddMCPToken(t, secrets)
-}
-func (k mcpTokens) RotateMCPToken(id string, secrets store.MCPSecrets, retired []byte, at int64) error {
-	return k.h.db.RotateMCPToken(id, secrets, retired, at)
-}
-func (k mcpTokens) TouchMCPToken(id string, at int64) error { return k.h.db.TouchMCPToken(id, at) }
-func (k mcpTokens) SetMCPTokenTools(id string, tools []string) error {
-	return k.h.db.SetMCPTokenTools(id, tools)
-}
-func (k mcpTokens) SetMCPTokenMode(id, mode string) error {
-	return k.h.db.SetMCPTokenMode(id, mode)
-}
-func (k mcpTokens) DeleteMCPToken(id string) error { return k.h.db.DeleteMCPToken(id) }
 
 // isMCPPath is RepoGo's MCP server, a plugin's own, or their sign-in.
 func isMCPPath(path string) bool {
@@ -573,21 +543,9 @@ func (h *Host) sessionOpened(st agent.TurnStatus) {
 	h.live.StreamTurn(store.ChatID(st.ChatID), st.TurnID, st.Prompt)
 }
 
-// openChats opens the chat cache and wires the turn manager and hook bridge
-// into it and the live streams.
+// openChats wires the turn manager and hook bridge into the chat cache and
+// the live streams.
 func (h *Host) openChats() error {
-	var err error
-	h.db, err = store.Open(h.state())
-	if err != nil {
-		return fmt.Errorf("open chat cache: %w", err)
-	}
-	h.onClose(func() { h.db.Close() })
-	if err := h.Services.Options.Load(); err != nil {
-		return fmt.Errorf("read host options: %w", err)
-	}
-	for _, name := range h.db.Kept() {
-		h.log.Warn("store: keeping a state.db table or column state.sql doesn't name", "name", name)
-	}
 	h.trackAgentTime()
 	if n, err := h.db.InterruptOrphans(time.Now()); err != nil {
 		h.log.Error("settling orphaned turns failed", "err", err)
@@ -754,7 +712,10 @@ func (h *Host) openProjects() error {
 	// Every CLI in one inventory, in the order the Environment screen shows
 	// them: source control, then agents. Phones hear when a sign-in ends or
 	// an install outlives its call.
-	s.Tools = clitool.NewInventory(h.setupChanged, h.log)
+	s.Tools = clitool.NewInventory(func() { s.Setup.Changed() }, h.log)
+	s.Setup = hostsetup.NewKeeper(h.ctx, hostsetup.Sources{
+		Host: h.info, GitHub: s.GitHub, Tools: s.Tools, Catalog: s.AgentCatalog, Options: s.Options,
+	}, func(setup hostsetup.Setup) { h.emitter.All(setup) })
 	s.Tools.KeyDir = h.state("agent-keys")
 	h.onClose(s.Tools.Close)
 	if err := s.Tools.OpenAccounts(h.state("cli-accounts.json")); err != nil {
@@ -960,15 +921,6 @@ func (h *Host) online(d device.ID) bool { return h.srv.Online(d) }
 
 func (h *Host) relayLinked() bool { return h.relay != nil && h.relay.Linked() }
 
-// setupChanged tells every phone the setup state: a sign-in or an install
-// outlives its caller, and changes what the CLI offers, so catalogs are re-read.
-func (h *Host) setupChanged() {
-	h.emitter.All(hostsetup.Snapshot(h.ctx, hostsetup.Sources{
-		Host: h.info, GitHub: h.Services.GitHub, Tools: h.Services.Tools, Catalog: h.Services.AgentCatalog,
-		Options: h.Services.Options,
-	}, true))
-}
-
 // batteryChanged tells every paired phone the battery moved; a low one wakes
 // them. The keeper waits on it to let the lid go, so a stuck relay can't hold it.
 func (h *Host) batteryChanged(b power.Battery) {
@@ -999,6 +951,14 @@ func (h *Host) plugins() clientprompt.Plugins {
 		return clientprompt.CanAddPlugins
 	}
 	return clientprompt.NoPlugins
+}
+
+// installKit gives the plugins folder this host's kit, which plugins' tests
+// and editors read from node_modules.
+func (h *Host) installKit(ctx context.Context) {
+	if err := pluginscore.InstallKit(ctx, h.bun, h.state("plugins"), h.cfg.PluginsSDK); err != nil {
+		h.log.Warn("plugins: could not install the kit", "err", err)
+	}
 }
 
 // pluginsRuntime is the SDK's source on a dev host (PluginsSDK), else the
@@ -1036,9 +996,6 @@ func (h *Host) phoneName(id device.ID) string {
 // savedHostName is the name a device gave this host; "" for none, or when the
 // store can't say, so a status still answers with the machine's own.
 func (h *Host) savedHostName() string {
-	if h.db == nil {
-		return ""
-	}
 	name, err := h.db.HostName()
 	if err != nil {
 		h.log.Warn("host name", "err", err)

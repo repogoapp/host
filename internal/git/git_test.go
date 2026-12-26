@@ -492,3 +492,73 @@ func TestFilesListsTrackedNewAndSubmoduleFilesButNotIgnored(t *testing.T) {
 		t.Errorf("outside a root: %v", err)
 	}
 }
+
+func TestStatusReadsEveryKindOfHead(t *testing.T) {
+	svc, dir := repo(t)
+	ctx := context.Background()
+	status := func() git.Status {
+		t.Helper()
+		got, err := svc.Status(ctx, []string{dir})
+		if err != nil || got[0].Error != "" || got[0].Root != filepath.ToSlash(dir) {
+			t.Fatalf("status = %+v, %v", got, err)
+		}
+		return got[0]
+	}
+
+	origin := filepath.Join(t.TempDir(), "origin.git")
+	run(t, dir, "clone", "--bare", dir, origin)
+	run(t, dir, "remote", "add", "origin", origin)
+	run(t, dir, "push", "-u", "origin", "main")
+	write(t, dir, "pushed.txt", "a\n")
+	commit(t, dir, "pushed")
+	run(t, dir, "push")
+	run(t, dir, "reset", "--hard", "HEAD~1")
+	for _, name := range []string{"one", "two"} {
+		write(t, dir, name, name)
+		commit(t, dir, name)
+	}
+	// The user's setting must not hide the counts.
+	run(t, dir, "config", "status.aheadBehind", "false")
+	if st := status(); st.Branch != "main" || st.Ahead != 2 || st.Behind != 1 || st.Detached {
+		t.Errorf("diverged: %+v, want main, 2 ahead and 1 behind", st)
+	}
+
+	run(t, dir, "checkout", "--detach")
+	if st := status(); !st.Detached || st.Head == "" || st.Branch != st.Head {
+		t.Errorf("detached: %+v, want the short commit as the branch", st)
+	}
+
+	run(t, dir, "checkout", "--orphan", "fresh")
+	if st := status(); !st.Repo || st.Branch != "" || st.Head != "" || st.Detached || st.Staged != 3 {
+		t.Errorf("no commit yet: %+v, want an unnamed branch and 3 staged", st)
+	}
+	if set, err := svc.Diff(ctx, dir); err != nil || set == nil || set.FilesChanged != 3 {
+		t.Errorf("diff with no commit yet = %+v, %v, want 3 files", set, err)
+	}
+}
+
+func TestStatusCountsAConflictOnBothSides(t *testing.T) {
+	svc, dir := repo(t)
+	run(t, dir, "checkout", "-b", "side")
+	write(t, dir, "README.md", "side\n")
+	commit(t, dir, "side")
+	run(t, dir, "checkout", "main")
+	write(t, dir, "README.md", "main\n")
+	commit(t, dir, "main")
+	if err := exec.Command("git", "-C", dir, "merge", "side").Run(); err == nil {
+		t.Fatal("the merge did not conflict")
+	}
+	write(t, dir, "# branch.head x", "a name that reads like a header\n")
+	got, _ := svc.Status(context.Background(), []string{dir})
+	if st := got[0]; st.Branch != "main" || st.Staged != 1 || st.Unstaged != 1 || st.Untracked != 1 {
+		t.Errorf("status = %+v, want main, the conflict on both sides and one untracked", st)
+	}
+}
+
+func TestDiffOfAPlainFolderIsNil(t *testing.T) {
+	base := t.TempDir()
+	svc := git.New(files.New(files.Config{Roots: files.StaticRoots{base}}))
+	if set, err := svc.Diff(context.Background(), base); set != nil || err != nil {
+		t.Errorf("diff = %+v, %v, want neither", set, err)
+	}
+}

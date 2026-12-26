@@ -136,7 +136,7 @@ func TestScreensCapabilityFollowsWhatTheMachineCanShow(t *testing.T) {
 	}
 	s := New(Deps{SavedName: noName, Power: reading{}, Relay: func() bool { return false }, ReadDevice: func() Device { return studio },
 		Screens: func() bool { return true }})
-	if caps := s.Status().Capabilities; !has(caps, CapabilityScreens) {
+	if caps := s.Status().Capabilities; !has(caps, CapabilityScreens) || !has(caps, CapabilityScreensChanged) {
 		t.Fatalf("capabilities %v, want screens", caps)
 	}
 	if caps := newService(reading{}).Status().Capabilities; has(caps, CapabilityScreens) {
