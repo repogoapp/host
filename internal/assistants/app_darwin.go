@@ -80,11 +80,18 @@ static NSString *flat(AXUIElementRef el, CFStringRef attribute) {
 	return [[text componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\n\t"]] componentsJoinedByString:@" "];
 }
 
-// collectIn walks an element, in order, adding each one with a description
-// to out as "button\tdescription\tvalue", button being 1 or 0.
+// name is what an element is called: its description, else its title, which
+// is all a button drawn as text has.
+static NSString *name(AXUIElementRef el) {
+	NSString *desc = flat(el, kAXDescriptionAttribute);
+	return desc.length > 0 ? desc : flat(el, kAXTitleAttribute);
+}
+
+// collectIn walks an element, in order, adding each one with a name to out
+// as "button\tname\tvalue", button being 1 or 0.
 static void collectIn(AXUIElementRef el, NSMutableString *out, int depth) {
 	if (depth > 60) return;
-	NSString *desc = flat(el, kAXDescriptionAttribute);
+	NSString *desc = name(el);
 	if (desc.length > 0)
 		[out appendFormat:@"%d\t%@\t%@\n", [flat(el, kAXRoleAttribute) isEqual:(__bridge id)kAXButtonRole], desc, flat(el, kAXValueAttribute)];
 	CFTypeRef children = NULL;
@@ -115,15 +122,13 @@ static char *readWindow(pid_t pid, const char *windowTitle, int *axerr) {
 	}
 }
 
-// buttonIn is the first button with that description under el, or NULL.
+// buttonIn is the first button with that name under el, or NULL.
 static AXUIElementRef buttonIn(AXUIElementRef el, NSString *description, int depth) {
 	if (depth > 60) return NULL;
-	CFTypeRef role = NULL, desc = NULL;
+	CFTypeRef role = NULL;
 	AXUIElementCopyAttributeValue(el, kAXRoleAttribute, &role);
-	AXUIElementCopyAttributeValue(el, kAXDescriptionAttribute, &desc);
-	BOOL match = role && desc && [(__bridge id)role isEqual:(__bridge id)kAXButtonRole] && [(__bridge id)desc isEqual:description];
+	BOOL match = role && [(__bridge id)role isEqual:(__bridge id)kAXButtonRole] && [name(el) isEqual:description];
 	if (role) CFRelease(role);
-	if (desc) CFRelease(desc);
 	if (match) return (AXUIElementRef)CFRetain(el);
 	CFTypeRef children = NULL;
 	AXUIElementRef found = NULL;

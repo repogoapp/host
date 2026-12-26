@@ -842,8 +842,31 @@ func (h *Host) openTransports() error {
 	h.Services.Assistants.OnOwnerLeft(func(l assistants.Left) {
 		h.alerts.AssistantStopped(h.ctx, device.ID(l.Device), l.Assistant, l.Session)
 	})
+	// The device that started one held at a usage limit says whether it goes on.
+	h.Services.Assistants.OnUsagePause(h.askUsagePause)
 	h.activities = liveactivity.New(h.db, h.devices, pushes, h.log)
 	return nil
+}
+
+// usagePauseWait is how long a held assistant waits for its device's answer.
+const usagePauseWait = 10 * time.Minute
+
+// askUsagePause asks the one device whether its assistant goes on past a
+// usage limit; anything but its Continue leaves the assistant held.
+func (h *Host) askUsagePause(ctx context.Context, p assistants.UsagePause) bool {
+	input, _ := json.Marshal(map[string]string{"status": p.Message})
+	answer, err := h.Services.Approvals.Ask(ctx, approvals.Approval{
+		Title: p.Assistant + " is paused. Continue?", Asker: p.Assistant, Input: input,
+		Options: []approvals.Option{
+			{ID: "continue", Label: "Continue"},
+			{ID: "not_now", Label: "Not Now", Role: approvals.RoleCancel},
+		},
+		From: "assistant:" + p.Assistant, To: p.Device,
+	}, usagePauseWait)
+	if err != nil {
+		h.log.Warn("assistants: couldn't ask about a usage pause", "err", err)
+	}
+	return answer.Decision == approvals.Allowed
 }
 
 // attention tells the phones' open apps, and alerts the phones when a chat

@@ -90,6 +90,8 @@ type Permissions interface {
 var (
 	ErrUnknown   = errkind.New(errkind.NotFound, "no such assistant")
 	errNoSession = errkind.New(errkind.Unavailable, "the assistant has no session running")
+	// errNotPaused is a Continue asked for when no usage pause shows.
+	errNotPaused = errkind.New(errkind.Unavailable, "the assistant isn't paused")
 	errTimedOut  = errkind.New(errkind.Unavailable, "the assistant didn't respond in time")
 )
 
@@ -130,6 +132,8 @@ type Service struct {
 
 	// owned is which device started each session (owner.go).
 	owned ownership
+	// usage is the sessions held at a usage limit (usage.go).
+	usage usagePauses
 
 	// Permissions asks for what the assistants need; nil asks nothing.
 	Permissions Permissions
@@ -248,6 +252,9 @@ func (s *Service) stop(ctx context.Context, id string) (Assistant, error) {
 // Run sends assistants.changed for changes made outside RepoGo until ctx ends.
 func (s *Service) Run(ctx context.Context) {
 	s.leavesWith(ctx)
+	s.usage.mu.Lock()
+	s.usage.ctx = ctx
+	s.usage.mu.Unlock()
 	for {
 		wait := watchEvery
 		if slices.ContainsFunc(s.publish(ctx), func(a Assistant) bool { return a.State.Active() }) {
@@ -315,10 +322,11 @@ func (s *Service) publish(ctx context.Context) []Assistant {
 	s.publishing.Lock()
 	defer s.publishing.Unlock()
 	list := s.List(ctx)
+	held := s.usagePaused(ctx)
 	// A session that ended, by voice, on the Mac or as its device's mic went,
-	// is over (owner.go).
+	// is over (owner.go); one held at a usage limit waits on its device.
 	for _, a := range list {
-		if !a.State.Active() && a.State != Unavailable {
+		if !a.State.Active() && a.State != Unavailable && !held[a.ID] {
 			s.finish(a.ID)
 		}
 	}

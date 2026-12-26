@@ -180,12 +180,53 @@ const (
 	skydiveSpeak = "Speak to Skydive"
 	// The pill's text while muted.
 	skydiveMutedText = "Microphone muted"
+	// The line under the launcher while Skydive holds its voice at a usage
+	// limit, and the button beside it that goes on.
+	skydiveUsage    = "Usage"
+	skydiveContinue = "Continue"
 )
 
 // readLauncher is what the launcher shows; nothing when it can't be read.
 func readLauncher(pid int) window {
 	w, _ := readAppWindow(pid, skydiveLauncher)
 	return w
+}
+
+// launcherPause is the usage line Skydive shows while it waits for Continue
+// ("Paused · 24% of weekly limit left"), and whether it is waiting. Both the
+// line and the button must show: another message may have a Continue too.
+func launcherPause(w window) (message string, paused bool) {
+	usage := w.values(skydiveUsage)
+	if len(usage) == 0 || !w.button(skydiveContinue) {
+		return "", false
+	}
+	return usage[0], true
+}
+
+// usagePaused reads whether Skydive holds its voice at a usage limit, and what
+// it says about it. A launcher that can't be read is not paused.
+func (skydive) usagePaused(context.Context) (message string, paused bool) {
+	pid, err := skydivePID()
+	if err != nil || pid == 0 {
+		return "", false
+	}
+	return launcherPause(readLauncher(pid))
+}
+
+// continueUsage presses Continue on Skydive's usage line, which turns its voice
+// back on. It presses only while the line still shows, so a stale yes does nothing.
+func (skydive) continueUsage(context.Context) error {
+	pid, err := skydivePID()
+	if err != nil {
+		return err
+	}
+	if pid == 0 {
+		return errNoSession
+	}
+	if _, paused := launcherPause(readLauncher(pid)); !paused {
+		return errNotPaused
+	}
+	return pressAppButton(pid, skydiveContinue)
 }
 
 // launcherMuted is whether the session is muted, by the mic button or, shrunk

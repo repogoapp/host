@@ -102,3 +102,22 @@ func TestLauncher(t *testing.T) {
 		t.Error("text with a button's label read as the button")
 	}
 }
+
+// The usage line and its Continue, as the launcher listed them on 12-25.
+func TestLauncherPause(t *testing.T) {
+	paused := "0\tControl computer\t\n0\tInstructions\t\n1\tStop Skydive\t\n1\tSpeak to Skydive\t\n" +
+		"0\tUsage\tPaused · 24% of weekly limit left\n1\tContinue\t\n"
+	if message, ok := launcherPause(parseWindow(paused)); !ok || message != "Paused · 24% of weekly limit left" {
+		t.Fatalf("paused launcher read %q, %v", message, ok)
+	}
+	for name, shows := range map[string]string{
+		"running":           "1\tStop Skydive\t\n1\tMute microphone\tListening\n",
+		"a usage line only": "0\tUsage\t62% of weekly limit left\n",
+		"a Continue only":   "1\tContinue\t\n",
+		"blank":             "",
+	} {
+		if message, ok := launcherPause(parseWindow(shows)); ok {
+			t.Errorf("%s reads as paused: %q", name, message)
+		}
+	}
+}
