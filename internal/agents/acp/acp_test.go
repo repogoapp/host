@@ -47,7 +47,8 @@ func fakeAgent() {
 	}
 	// session is the one the prompt being answered names. With
 	// REPOGO_FAKE_ACP_MODELS=1 each session offers a model option.
-	// With REPOGO_FAKE_ACP_MODES=1 each offers a mode option too.
+	// With REPOGO_FAKE_ACP_MODES=1 each offers a mode option too, and with
+	// REPOGO_FAKE_ACP_SESSION_MODES=1 the same modes as ACP session modes.
 	session, sessions := "", 0
 	models, modes := map[string]string{}, map[string]string{}
 	options := func(id string) []any {
@@ -106,7 +107,19 @@ func fakeAgent() {
 			sessions++
 			id := fmt.Sprintf("s%d", sessions)
 			models[id], modes[id] = "fast", "default"
-			reply(f.ID, map[string]any{"sessionId": id, "configOptions": options(id)})
+			result := map[string]any{"sessionId": id, "configOptions": options(id)}
+			// "unlisted" takes session/set_mode without listing its modes, as grok does.
+			if os.Getenv("REPOGO_FAKE_ACP_SESSION_MODES") == "1" {
+				result["modes"] = map[string]any{"currentModeId": "default", "availableModes": []any{
+					map[string]string{"id": "default", "name": "Default"}, map[string]string{"id": "plan", "name": "Plan"},
+				}}
+			}
+			reply(f.ID, result)
+		case "session/set_mode":
+			var p setModeParams
+			_ = json.Unmarshal(f.Params, &p)
+			modes[p.SessionID] = p.ModeID
+			reply(f.ID, map[string]any{})
 		case "session/set_config_option":
 			var p setConfigParams
 			_ = json.Unmarshal(f.Params, &p)
@@ -168,6 +181,25 @@ func fakeAgent() {
 				var r elicitResult
 				_ = json.Unmarshal(next("901", "").Result, &r)
 				chunk(fmt.Sprintf("%s %v", r.Action, r.Content["answer"]))
+			case text == "grok question":
+				update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "ask2", "title": "Ask", "status": "pending"})
+				send(map[string]any{"jsonrpc": "2.0", "id": 902, "method": "_x.ai/ask_user_question", "params": map[string]any{
+					"sessionId": session, "toolCallId": "ask2", "mode": "default", "questions": []any{
+						map[string]any{"question": "Which fruit?", "options": []any{
+							map[string]string{"label": "Apple"}, map[string]string{"label": "Banana", "description": "Yellow"}}, "multiSelect": nil},
+						map[string]any{"question": "Which colours?", "options": []any{
+							map[string]string{"label": "Red"}, map[string]string{"label": "Blue"}}, "multiSelect": true},
+					}}})
+				var r grokAskResult
+				_ = json.Unmarshal(next("902", "").Result, &r)
+				chunk(fmt.Sprintf("%s %s / %s", r.Outcome, r.Answers["Which fruit?"], r.Answers["Which colours?"]))
+			case text == "grok plan":
+				update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "plan1", "title": "Exit plan mode", "status": "pending"})
+				send(map[string]any{"jsonrpc": "2.0", "id": 903, "method": "_x.ai/exit_plan_mode", "params": map[string]any{
+					"sessionId": session, "toolCallId": "plan1", "planContent": "- Write hello.txt"}})
+				var r grokExitPlanResult
+				_ = json.Unmarshal(next("903", "").Result, &r)
+				chunk(r.Outcome)
 			case text == "session":
 				chunk(session)
 			case text == "pid":
@@ -480,6 +512,50 @@ func TestQuestionsAreAskedAndAnsweredWithTheAgentsValues(t *testing.T) {
 		if res.err != nil || res.text != want {
 			t.Fatalf("%s: %v %q, want %q", prompt, res.err, res.text, want)
 		}
+	}
+}
+
+// Grok asks with its own request; the phone's answers go back by question
+// text, several picks comma separated, and a dismissed card cancels.
+func TestGrokQuestionsAreAskedAndAnsweredByQuestion(t *testing.T) {
+	dir, root := project(t)
+	p := provider(t, root)
+	var asked agent.Approval
+	got := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "grok question"}, func(a agent.Approval) string {
+		asked = a
+		return ""
+	})
+	if asked.Kind != agent.ApprovalQuestion || asked.CallID != "ask2" || len(asked.Questions) != 2 ||
+		asked.Questions[0].Text != "Which fruit?" || asked.Questions[0].MultiSelect || !asked.Questions[1].MultiSelect ||
+		asked.Questions[0].Options[1].Description != "Yellow" {
+		t.Fatalf("asked %+v", asked)
+	}
+	res := sendRaw(t, p, agent.TurnRequest{Cwd: dir, SessionID: got.chat, Prompt: "grok question"},
+		json.RawMessage(`{"0":"Banana","1":["Red","Blue"]}`))
+	if want := "accepted Banana / Red, Blue"; res.err != nil || res.text != want {
+		t.Fatalf("%v %q, want %q", res.err, res.text, want)
+	}
+}
+
+// Grok's plan is approved on the card Claude's is, the plan in its input;
+// anything but a yes keeps it planning.
+func TestGrokPlanIsApprovedOnThePlanCard(t *testing.T) {
+	dir, root := project(t)
+	p := provider(t, root)
+	var asked agent.Approval
+	got := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "grok plan"}, func(a agent.Approval) string {
+		asked = a
+		return "approve"
+	})
+	if asked.Kind != "switch_mode" || asked.CallID != "plan1" || string(asked.Input) != `{"plan":"- Write hello.txt"}` || len(asked.Options) != 2 {
+		t.Fatalf("asked %+v", asked)
+	}
+	if got.err != nil || got.text != "approved" {
+		t.Fatalf("%v %q, want approved", got.err, got.text)
+	}
+	res := send(t, p, agent.TurnRequest{Cwd: dir, SessionID: got.chat, Prompt: "grok plan"}, func(agent.Approval) string { return "reject" })
+	if res.err != nil || res.text != "request_changes" {
+		t.Fatalf("%v %q, want request_changes", res.err, res.text)
 	}
 }
 

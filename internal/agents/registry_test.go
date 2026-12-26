@@ -17,6 +17,7 @@ import (
 	"github.com/repogoapp/host/internal/agentusage"
 	"github.com/repogoapp/host/internal/clitool"
 	"github.com/repogoapp/host/internal/notify"
+	"github.com/repogoapp/host/internal/release"
 	"github.com/repogoapp/host/internal/testwait"
 )
 
@@ -31,9 +32,10 @@ func TestRegistryConstructsIsolatedProviders(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close()
-	// Claude, Codex and Antigravity each run turns, keep history and have a
-	// CLI to install, sign in, and read models, token history and hooks from.
-	if len(a.Agents) != 3 || len(a.Adapters) != 3 || len(a.Sessions) != 3 || len(a.Providers) != 3 || len(a.Hooks) != 3 || len(a.Catalogs) != 3 || len(a.Usage) != 3 || len(a.Shipping) != 3 {
+	// Claude, Codex, Antigravity and, on a host built from a working tree as
+	// this test is, Grok each run turns, keep history and have a CLI to
+	// install, sign in, and read models, token history and hooks from.
+	if len(a.Agents) != 4 || len(a.Adapters) != 4 || len(a.Sessions) != 4 || len(a.Providers) != 4 || len(a.Hooks) != 4 || len(a.Catalogs) != 4 || len(a.Usage) != 4 || len(a.Shipping) != 4 {
 		t.Fatalf("incomplete registry: %+v", a)
 	}
 	for i, p := range a.Tools() {
@@ -227,5 +229,26 @@ func TestCatalogReadsAgainForAnotherInstall(t *testing.T) {
 	s.One(t.Context(), "fixture", agentcatalog.Install{Version: "1.1.0", Account: "b"}, false)
 	if p.calls != 3 {
 		t.Fatal("the same install read again")
+	}
+}
+
+// A released host offers no Grok: it is added only to a host built from a
+// working tree.
+func TestAReleaseOffersNoGrok(t *testing.T) {
+	was := release.Version
+	release.Version = "1.2.3"
+	t.Cleanup(func() { release.Version = was })
+	r, err := agents.New(agent.Dependencies{Root: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	for _, a := range r.Agents {
+		if a.Kind() == agent.KindGrok {
+			t.Fatal("a release lists Grok")
+		}
+	}
+	if len(r.Agents) != 3 {
+		t.Fatalf("a release has %d agents, want 3", len(r.Agents))
 	}
 }

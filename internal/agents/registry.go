@@ -10,10 +10,12 @@ import (
 	"github.com/repogoapp/host/internal/agents/antigravity"
 	"github.com/repogoapp/host/internal/agents/claude"
 	"github.com/repogoapp/host/internal/agents/codex"
+	"github.com/repogoapp/host/internal/agents/grok"
 	"github.com/repogoapp/host/internal/agentusage"
 	"github.com/repogoapp/host/internal/chatwire"
 	"github.com/repogoapp/host/internal/clitool"
 	"github.com/repogoapp/host/internal/notify"
+	"github.com/repogoapp/host/internal/release"
 	"github.com/repogoapp/host/internal/session"
 	"github.com/repogoapp/host/internal/shipping"
 )
@@ -24,11 +26,17 @@ type Factory func(agent.Dependencies) agent.Identity
 
 // Factories is every provider a host builds, in report order.
 func Factories() []Factory {
-	return []Factory{
+	all := []Factory{
 		func(d agent.Dependencies) agent.Identity { return claude.New(d) },
 		func(d agent.Dependencies) agent.Identity { return codex.New(d) },
 		func(d agent.Dependencies) agent.Identity { return antigravity.New(d) },
 	}
+	// Grok is still being tried: only a host built from a working tree
+	// offers it, so a release has no trace of it.
+	if release.IsDev() {
+		all = append(all, func(d agent.Dependencies) agent.Identity { return grok.New(d) })
+	}
+	return all
 }
 
 // Registry is one host's providers, sorted by what each can do. Every slice is

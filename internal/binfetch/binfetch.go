@@ -21,6 +21,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/andybalholm/brotli"
 )
 
 // Base is GitHub; tests point it at a local server.
@@ -412,4 +414,38 @@ func fromZip(archive []byte, member string) ([]byte, error) {
 // matches is the whole name or a path ending in "/"+member.
 func matches(name, member string) bool {
 	return name == member || strings.HasSuffix(name, "/"+member)
+}
+
+// Unbrotli writes path from path.br, its brotli-compressed copy in an
+// unpacked package, as an executable, and removes the compressed copy. It
+// reads at most maxArchive, so a corrupt stream can't fill the disk.
+func Unbrotli(path string) error {
+	in, err := os.Open(path + ".br")
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(out.Name())
+	n, err := io.Copy(out, io.LimitReader(brotli.NewReader(in), maxArchive+1))
+	if err == nil && n > maxArchive {
+		err = fmt.Errorf("binfetch: %s unpacks to more than %d bytes", filepath.Base(path), maxArchive)
+	}
+	if err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(out.Name(), 0o755); err != nil {
+		return err
+	}
+	if err := os.Rename(out.Name(), path); err != nil {
+		return err
+	}
+	return os.Remove(path + ".br")
 }

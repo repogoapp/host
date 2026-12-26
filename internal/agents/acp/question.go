@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/repogoapp/host/internal/agent"
@@ -138,4 +139,105 @@ func (t *turnState) ask(ctx context.Context, requestID string, p elicitParams) e
 		return cancelled
 	}
 	return elicitResult{Action: "accept", Content: values}
+}
+
+// methodGrokAsk is grok's own question request, sent in place of a form:
+// its ask_user_question tool's questions, answered by question text.
+const methodGrokAsk = "_x.ai/ask_user_question"
+
+type grokAskParams struct {
+	SessionID  string `json:"sessionId"`
+	ToolCallID string `json:"toolCallId"`
+	Questions  []struct {
+		Question string `json:"question"`
+		Header   string `json:"header"`
+		Options  []struct {
+			Label       string `json:"label"`
+			Description string `json:"description"`
+		} `json:"options"`
+		MultiSelect *bool `json:"multiSelect"`
+	} `json:"questions"`
+}
+
+// grokAskResult is "accepted" with each question's answer by its text (the
+// picked labels, comma separated, or the typed text), or "cancelled".
+type grokAskResult struct {
+	Outcome string            `json:"outcome"`
+	Answers map[string]string `json:"answers,omitempty"`
+}
+
+// askGrok puts grok's questions to the phone as a question card and reads
+// the answers back; a turn that ended first cancels.
+func (t *turnState) askGrok(ctx context.Context, requestID string, p grokAskParams) grokAskResult {
+	cancelled := grokAskResult{Outcome: "cancelled"}
+	if t.io.Ask == nil || len(p.Questions) == 0 {
+		return cancelled
+	}
+	asked := make([]agent.Question, len(p.Questions))
+	for i, q := range p.Questions {
+		asked[i] = agent.Question{
+			ID: strconv.Itoa(i), Header: q.Header, Text: q.Question,
+			MultiSelect: q.MultiSelect != nil && *q.MultiSelect, Options: []agent.QuestionOption{},
+		}
+		for _, o := range q.Options {
+			asked[i].Options = append(asked[i].Options, agent.QuestionOption{Label: o.Label, Description: o.Description})
+		}
+	}
+	callID := cmp.Or(p.ToolCallID, t.waitingTool(), "question-"+t.io.TurnID+"-"+requestID)
+	answer, err := t.io.Ask(ctx, agent.Approval{CallID: callID, Title: p.Questions[0].Question, Kind: agent.ApprovalQuestion, Questions: asked})
+	if err != nil {
+		return cancelled
+	}
+	var answers map[string]json.RawMessage
+	if json.Unmarshal(answer, &answers) != nil {
+		return cancelled
+	}
+	out := map[string]string{}
+	for i, q := range p.Questions {
+		if picks := answerValues(answers[strconv.Itoa(i)]); len(picks) > 0 {
+			out[q.Question] = strings.Join(picks, ", ")
+		}
+	}
+	return grokAskResult{Outcome: "accepted", Answers: out}
+}
+
+// methodGrokExitPlan is grok leaving plan mode: its plan, waiting on the
+// user's approval before it starts on the code.
+const methodGrokExitPlan = "_x.ai/exit_plan_mode"
+
+type grokExitPlanParams struct {
+	SessionID   string  `json:"sessionId"`
+	ToolCallID  string  `json:"toolCallId"`
+	PlanContent *string `json:"planContent"`
+}
+
+// grokExitPlanResult is "approved", or "request_changes" with what to change.
+type grokExitPlanResult struct {
+	Outcome  string `json:"outcome"`
+	Feedback string `json:"feedback,omitempty"`
+}
+
+// approvePlan puts grok's plan to the phone as Claude's plan approval is put,
+// the plan in the input; anything but a yes keeps grok planning.
+func (t *turnState) approvePlan(ctx context.Context, requestID string, p grokExitPlanParams) grokExitPlanResult {
+	keep := grokExitPlanResult{Outcome: "request_changes", Feedback: "The user wants to keep planning."}
+	if t.io.Ask == nil {
+		return keep
+	}
+	plan := ""
+	if p.PlanContent != nil {
+		plan = *p.PlanContent
+	}
+	input, _ := json.Marshal(map[string]string{"plan": plan})
+	callID := cmp.Or(p.ToolCallID, t.waitingTool(), "plan-"+t.io.TurnID+"-"+requestID)
+	answer, err := t.io.Ask(ctx, agent.Approval{CallID: callID, Title: "ExitPlanMode", Kind: "switch_mode", Input: input,
+		Options: []agent.ApprovalOption{
+			{OptionID: "approve", Name: "Yes, start implementing", Kind: "allow_once"},
+			{OptionID: "reject", Name: "No, keep planning", Kind: "reject_once"},
+		}})
+	var picked string
+	if err != nil || json.Unmarshal(answer, &picked) != nil || picked != "approve" {
+		return keep
+	}
+	return grokExitPlanResult{Outcome: "approved"}
 }

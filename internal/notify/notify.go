@@ -318,6 +318,8 @@ func parseDrop(d drop, providers []Provider) (Notice, bool) {
 			Name string          `json:"name"`
 			Args json.RawMessage `json:"args"`
 		} `json:"toolCall"`
+		// Grok's Notification names its type in camelCase only.
+		NotificationType2 string `json:"notificationType"`
 	}
 	_ = json.Unmarshal(d.Payload, &p)
 	if c := p.ToolCall; c != nil {
@@ -328,7 +330,7 @@ func parseDrop(d drop, providers []Provider) (Notice, bool) {
 	}
 	p.Model = cmp.Or(p.Model, p.ModelName)
 	// A Stop's reason is what says how Antigravity's turn ended.
-	p.NotificationType = cmp.Or(p.NotificationType, p.TerminationReason)
+	p.NotificationType = cmp.Or(p.NotificationType, p.NotificationType2, p.TerminationReason)
 
 	n.SessionID = cmp.Or(p.SessionID, p.SessionID2, p.ThreadID, p.ThreadID2, p.ConversationID)
 	n.Cwd = cmp.Or(p.Cwd, p.Workspace)

@@ -37,6 +37,11 @@ type Config struct {
 	// most wanted first. The first value the option offers is set; none
 	// leaves it alone.
 	Settings func(agent.TurnConfig) map[string][]string
+	// Mode is the session mode a turn runs in, by the agent's id for it, for
+	// an agent that switches modes with session/set_mode rather than an
+	// option. "" leaves it alone, and so does a mode the session's list
+	// leaves out; a session that lists none takes any (grok lists none).
+	Mode func(agent.TurnConfig) string
 	// Allows reports a tool call a turn runs without asking, by the agent's
 	// name for the tool.
 	Allows func(cfg agent.TurnConfig, tool string) bool
@@ -56,6 +61,10 @@ type Config struct {
 	// it (path, command, url). Set, calls are recorded under the tool's name
 	// and labelled by it; unset, by the title the agent gave each call.
 	Label func(tool string, input json.RawMessage) (toollabel.Label, map[string]any, bool)
+	// ToolName reads the agent's name for a call's tool from an update's
+	// _meta and the call's input, for an agent that names it there rather
+	// than in a name field; "" leaves the name as it was.
+	ToolName func(meta, input json.RawMessage) string
 	// Output completes a finished call's result from the agent's own record
 	// of the session, for an agent whose ACP results leave some out: given
 	// the call by its tool's name and input and the text ACP sent, it answers
@@ -76,6 +85,11 @@ type Config struct {
 	// Trust runs before each turn, once the chat has its id: an error stops
 	// the turn before the agent starts in the folder. Nil runs every turn.
 	Trust func(ctx context.Context, cwd, chatID string, io agent.TurnIO) error
+	// CallAuth is the auth method Call signs in with before an agent's own
+	// method, for an agent that answers some only once signed in (grok's
+	// billing, right after it starts), when initialize offers it (grok's
+	// unified build doesn't); "" calls straight away.
+	CallAuth string
 }
 
 // Provider is this host's ACP runner and the transcripts it writes.
@@ -132,6 +146,8 @@ type chat struct {
 	// session is the agent's own id from an earlier process, if any.
 	session string
 	kind    agent.Kind
+	// cwd is the folder Find took for the launch.
+	cwd string
 }
 
 func (c chat) key() string { return agent.ChatID(c.kind, c.id) }
@@ -153,6 +169,10 @@ func (p *Provider) Send(ctx context.Context, req agent.TurnRequest, io agent.Tur
 	var result agent.Result
 	if p.cfg.Trust != nil {
 		err = p.cfg.Trust(ctx, c.launch.Project, c.id, io)
+		if err == nil {
+			// Trust given just now may change the process the chat runs on.
+			c.launch, err = p.launch(c.cwd, c.session)
+		}
 	}
 	if err == nil {
 		result, err = p.run(ctx, c, req, io)
@@ -204,6 +224,11 @@ func (p *Provider) turn(ctx context.Context, proc *agentProcess, c chat, req age
 			return agent.Result{}, err
 		}
 	}
+	if p.cfg.Mode != nil {
+		if err := proc.useMode(ctx, cs, p.cfg.Mode(req.Config)); err != nil {
+			return agent.Result{}, err
+		}
+	}
 	if id, name := proc.modelInUse(cs); id != "" {
 		_ = c.file.append(line{Type: lineModel, Model: id, ModelName: name})
 		if io.Session != nil {
@@ -212,7 +237,7 @@ func (p *Provider) turn(ctx context.Context, proc *agentProcess, c chat, req age
 	}
 	return proc.prompt(ctx, cs, req, io, func(tool string) bool {
 		return p.cfg.Allows != nil && p.cfg.Allows(req.Config, tool)
-	}, p.cfg.Label, p.cfg.Output)
+	}, p.cfg)
 }
 
 // Steer sends req into its chat's running turn, for an agent that takes one.
@@ -241,20 +266,17 @@ func (p *Provider) open(req agent.TurnRequest, io agent.TurnIO) (chat, error) {
 		if err != nil {
 			return chat{}, fmt.Errorf("open chat: %w", err)
 		}
-		m, err := p.cfg.Find(info.Cwd)
+		m, err := p.launch(info.Cwd, info.Session)
 		if err != nil {
 			return chat{}, err
-		}
-		if p.cfg.Process != nil && info.Session != "" {
-			m = p.cfg.Process(m, info.Session)
 		}
 		// Every turn names its chat: the phone's live view of a turn starts here.
 		if io.Session != nil {
 			io.Session(req.SessionID, "")
 		}
-		return chat{id: req.SessionID, launch: m, file: &transcript{path: path}, session: info.Session, kind: p.cfg.Kind}, nil
+		return chat{id: req.SessionID, launch: m, file: &transcript{path: path}, session: info.Session, kind: p.cfg.Kind, cwd: info.Cwd}, nil
 	}
-	m, err := p.cfg.Find(req.Cwd)
+	m, err := p.launch(req.Cwd, "")
 	if err != nil {
 		return chat{}, err
 	}
@@ -266,7 +288,19 @@ func (p *Provider) open(req agent.TurnRequest, io agent.TurnIO) (chat, error) {
 	if io.Session != nil {
 		io.Session(id, "")
 	}
-	return chat{id: id, launch: m, file: file, kind: p.cfg.Kind}, nil
+	return chat{id: id, launch: m, file: file, kind: p.cfg.Kind, cwd: req.Cwd}, nil
+}
+
+// launch is the agent a chat in cwd runs, on the process its session needs.
+func (p *Provider) launch(cwd, session string) (Launch, error) {
+	m, err := p.cfg.Find(cwd)
+	if err != nil {
+		return m, err
+	}
+	if p.cfg.Process != nil && session != "" {
+		m = p.cfg.Process(m, session)
+	}
+	return m, nil
 }
 
 // adopt starts the host's file for a chat the agent began on its own, under

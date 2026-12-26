@@ -15,8 +15,15 @@ const (
 	methodUpdate     = "session/update"
 	methodPermission = "session/request_permission"
 	methodSetConfig  = "session/set_config_option"
+	methodSetMode    = "session/set_mode"
 	methodElicit     = "elicitation/create"
+	// methodAuthenticate signs in with one of initialize's authMethods.
+	methodAuthenticate = "authenticate"
 )
+
+type authenticateParams struct {
+	MethodID string `json:"methodId"`
+}
 
 type initializeParams struct {
 	ProtocolVersion    int                `json:"protocolVersion"`
@@ -42,6 +49,8 @@ type fsCapabilities struct {
 	WriteTextFile bool `json:"writeTextFile"`
 }
 
+// implementation names a client or an agent. Version is required of a
+// client (grok refuses an initialize without it).
 type implementation struct {
 	Name    string `json:"name"`
 	Version string `json:"version,omitempty"`
@@ -51,6 +60,9 @@ type initializeResult struct {
 	ProtocolVersion   int               `json:"protocolVersion"`
 	AgentCapabilities agentCapabilities `json:"agentCapabilities"`
 	AgentInfo         *implementation   `json:"agentInfo"`
+	AuthMethods       []struct {
+		ID string `json:"id"`
+	} `json:"authMethods"`
 }
 
 type agentCapabilities struct {
@@ -96,12 +108,30 @@ type header struct {
 type newSessionResult struct {
 	SessionID     string          `json:"sessionId"`
 	ConfigOptions []configOption  `json:"configOptions"`
+	Modes         *sessionModes   `json:"modes"`
 	Meta          json.RawMessage `json:"_meta"`
 }
 
 // sessionResult is what session/load answers: the reopened session's options.
 type sessionResult struct {
 	ConfigOptions []configOption `json:"configOptions"`
+	Modes         *sessionModes  `json:"modes"`
+}
+
+// sessionModes is the modes a session offers and the one it is in, for an
+// agent that switches them with session/set_mode rather than an option.
+type sessionModes struct {
+	CurrentModeID  string        `json:"currentModeId"`
+	AvailableModes []sessionMode `json:"availableModes"`
+}
+
+type sessionMode struct {
+	ID string `json:"id"`
+}
+
+type setModeParams struct {
+	SessionID string `json:"sessionId"`
+	ModeID    string `json:"modeId"`
 }
 
 // configOption is one of a session's settings. A select's Options is a flat
@@ -183,6 +213,7 @@ const (
 	updateTool     = "tool_call_update"
 	updateUsage    = "usage_update"
 	updateConfig   = "config_option_update"
+	updateMode     = "current_mode_update"
 	updateInfo     = "session_info_update"
 )
 
@@ -202,12 +233,15 @@ type update struct {
 	RawInput   json.RawMessage `json:"rawInput"`
 	RawOutput  json.RawMessage `json:"rawOutput"`
 	Locations  []location      `json:"locations"`
+	Meta       json.RawMessage `json:"_meta"`
 
 	Used int64 `json:"used"`
 	Size int64 `json:"size"`
 	Cost *cost `json:"cost"`
 
 	ConfigOptions []configOption `json:"configOptions"`
+	// CurrentModeID is the mode a current_mode_update moved the session to.
+	CurrentModeID string `json:"currentModeId"`
 }
 
 // location is a file a tool call works on.

@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/andybalholm/brotli"
 )
 
 const script = "#!/bin/sh\necho fetched\n"
@@ -318,5 +320,35 @@ func TestDigestReadsTheAssetsSHA256(t *testing.T) {
 	}
 	if _, err := Digest(ctx, "openai/codex", "rust-v2", "pkg.tar.gz"); err == nil {
 		t.Fatal("a missing release was accepted")
+	}
+}
+
+func TestUnbrotliUnpacksAnExecutableInPlace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "grok")
+	var packed bytes.Buffer
+	w := brotli.NewWriter(&packed)
+	w.Write([]byte("#!/bin/sh\necho hi\n"))
+	w.Close()
+	if err := os.WriteFile(path+".br", packed.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Unbrotli(path); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != "#!/bin/sh\necho hi\n" {
+		t.Fatalf("%q %v", got, err)
+	}
+	if info, _ := os.Stat(path); info.Mode()&0o111 == 0 {
+		t.Error("not executable")
+	}
+	if _, err := os.Stat(path + ".br"); !os.IsNotExist(err) {
+		t.Error("compressed copy left behind")
+	}
+	if err := os.WriteFile(path+".br", []byte("not brotli"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if Unbrotli(path) == nil {
+		t.Error("a corrupt stream unpacked")
 	}
 }

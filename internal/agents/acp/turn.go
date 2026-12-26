@@ -29,6 +29,8 @@ type turnState struct {
 	// label is the Config's, when the agent's tools are named by their own
 	// names rather than each call's title.
 	label func(tool string, input json.RawMessage) (toollabel.Label, map[string]any, bool)
+	// toolName is the Config's, reading a call's tool from its _meta.
+	toolName func(meta, input json.RawMessage) string
 	// output is the Config's for this chat's session; fills is the results
 	// still waiting on it, which the turn lets finish before it ends.
 	output func(tool string, input json.RawMessage, sent string) (string, bool)
@@ -133,6 +135,11 @@ func (t *turnState) tool(u update) {
 	}
 	if present(u.RawInput) {
 		st.call.Input = u.RawInput
+	}
+	if t.toolName != nil && present(u.Meta) {
+		if name := t.toolName(u.Meta, st.call.Input); name != "" {
+			st.name = name
+		}
 	}
 	st.call.Name = st.label(t.workdir)
 	if t.label != nil && st.name != "" {

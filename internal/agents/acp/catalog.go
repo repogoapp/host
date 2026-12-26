@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"errors"
+	"slices"
 )
 
 // ModelChoice is one model a shipped agent's sessions offer: its id as the
@@ -58,4 +59,27 @@ func (p *Provider) Models(ctx context.Context, cwd, effort string) ([]ModelChoic
 		out = append(out, choice)
 	}
 	return out, nil
+}
+
+// Call asks the agent one of its own methods that needs no session (grok's
+// billing), in a process of its own in cwd that ends with the answer.
+func (p *Provider) Call(ctx context.Context, cwd, method string, params, result any) error {
+	m, err := p.cfg.Find(cwd)
+	if err != nil {
+		return err
+	}
+	proc, err := p.start(ctx, m)
+	if err != nil {
+		return err
+	}
+	defer proc.close()
+	if p.cfg.CallAuth != "" && slices.Contains(proc.auth, p.cfg.CallAuth) {
+		if err := proc.client.Call(ctx, methodAuthenticate, authenticateParams{MethodID: p.cfg.CallAuth}, nil); err != nil {
+			return failure{name: proc.name, step: "couldn't sign in", err: err}
+		}
+	}
+	if err := proc.client.Call(ctx, method, params, result); err != nil {
+		return failure{name: proc.name, step: "couldn't answer " + method, err: err}
+	}
+	return nil
 }

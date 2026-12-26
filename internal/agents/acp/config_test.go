@@ -52,6 +52,29 @@ func TestSettingsSetTheSessionsOptions(t *testing.T) {
 	}
 }
 
+// A turn's config reaches an agent that offers session modes as its Mode.
+func TestModeSetsTheSessionsMode(t *testing.T) {
+	p, dir := shipped(t, Config{Mode: func(c agent.TurnConfig) string { return c.Mode }}, "REPOGO_FAKE_ACP_SESSION_MODES=1")
+	first := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "mode", Config: agent.TurnConfig{Mode: "plan"}}, allowAll)
+	if first.err != nil || first.text != "plan" {
+		t.Fatalf("plan: %v %q", first.err, first.text)
+	}
+	// A mode the session doesn't offer leaves it where it was.
+	odd := send(t, p, agent.TurnRequest{Cwd: dir, SessionID: first.chat, Prompt: "mode", Config: agent.TurnConfig{Mode: "yolo"}}, allowAll)
+	if odd.err != nil || odd.text != "plan" {
+		t.Fatalf("unoffered: %v %q", odd.err, odd.text)
+	}
+	back := send(t, p, agent.TurnRequest{Cwd: dir, SessionID: first.chat, Prompt: "mode", Config: agent.TurnConfig{Mode: "default"}}, allowAll)
+	if back.err != nil || back.text != "default" {
+		t.Fatalf("default: %v %q", back.err, back.text)
+	}
+	// A session that lists no modes is still switched.
+	p, dir = shipped(t, Config{Mode: func(c agent.TurnConfig) string { return c.Mode }}, "REPOGO_FAKE_ACP_SESSION_MODES=unlisted")
+	if got := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "mode", Config: agent.TurnConfig{Mode: "plan"}}, allowAll); got.err != nil || got.text != "plan" {
+		t.Fatalf("unlisted: %v %q", got.err, got.text)
+	}
+}
+
 // A tool the Config allows runs without asking the phone.
 func TestAllowedToolsRunUnasked(t *testing.T) {
 	p, dir := shipped(t, Config{Allows: func(agent.TurnConfig, string) bool { return true }})

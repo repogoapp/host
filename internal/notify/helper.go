@@ -11,7 +11,7 @@ import (
 
 // helperVersion is bumped whenever helperSource changes so an install refreshes
 // a stale script rather than leaving an old one wired up.
-const helperVersion = 7
+const helperVersion = 9
 
 // helperSource is POSIX sh so it runs without this binary or Node. Claude
 // passes the payload on stdin, Codex as the last argv; the drop directory is
@@ -26,6 +26,13 @@ EVENT="$2"
 DIR=%s
 # Set on agents the host spawns for a device; a terminal never has it.
 ORIGIN="${REPOGO_ORIGIN:-cli}"
+
+# Grok and Cursor (the Grok Build app) run Claude's hooks too; theirs aren't
+# Claude's sessions. Grok's CLI marks its hooks GROK_HOOK_EVENT, Cursor's
+# engine CURSOR_VERSION.
+if [ "$AGENT" = claude ] && [ -n "${GROK_HOOK_EVENT:-}${CURSOR_VERSION:-}" ]; then
+  exit 0
+fi
 
 if [ -n "$3" ]; then
   PAYLOAD="$3"

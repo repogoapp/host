@@ -67,6 +67,35 @@ func TestHelperWritesMilliseconds(t *testing.T) {
 	}
 }
 
+// Grok runs Claude's hooks as well as its own: a Claude hook run by grok
+// writes nothing, so a grok session never shows as a Claude chat.
+func TestHelperSkipsClaudeHooksGrokRuns(t *testing.T) {
+	dir := t.TempDir()
+	drops := filepath.Join(dir, "notify")
+	script := filepath.Join(dir, "repogo-notify")
+	if err := os.WriteFile(script, []byte(helperScript(drops)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run := func(agent, marker string) {
+		cmd := exec.Command("sh", script, agent, "SessionStart", `{"session_id":"s1"}`)
+		cmd.Env = append(os.Environ(), marker)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("helper failed: %v\n%s", err, out)
+		}
+	}
+	// Grok's CLI marks its hooks one way, Cursor's engine (the Grok Build app)
+	// another.
+	run("claude", "GROK_HOOK_EVENT=session_start")
+	run("claude", "CURSOR_VERSION=3.35.11")
+	if entries, _ := os.ReadDir(drops); len(entries) != 0 {
+		t.Fatalf("grok's run of a Claude hook dropped %v", entries)
+	}
+	run("grok", "GROK_HOOK_EVENT=session_start")
+	if entries, _ := os.ReadDir(drops); len(entries) != 1 {
+		t.Fatalf("grok's own hook dropped %v, want one", entries)
+	}
+}
+
 // A host under REPOGO_HOME reads drops from there, so the installed helper
 // must write them there too, even for an agent that never saw the variable.
 func TestHelperWritesIntoTheHostsHome(t *testing.T) {

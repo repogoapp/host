@@ -66,6 +66,9 @@ type Package struct {
 	Dir string
 	// Entry is the binary within it that ~/.local/bin/Command links: bin/codex.
 	Entry string
+	// Brotli is set for an archive holding Entry brotli-compressed, as
+	// Entry.br (npm's platform packages of grok); it is unpacked in place.
+	Brotli bool
 }
 
 // Spec is everything tool-specific about finding and maintaining one CLI.

@@ -40,6 +40,11 @@ func fetchBuild(ctx context.Context, s Spec) (string, error) {
 	if err := binfetch.InstallPackage(ctx, p.URL, p.SHA256, p.Dir); err != nil {
 		return p.URL, err
 	}
+	if p.Brotli {
+		if err := binfetch.Unbrotli(filepath.Join(p.Dir, p.Entry)); err != nil {
+			return p.URL, err
+		}
+	}
 	if err := linkPackage(link, p); err != nil {
 		return p.URL, err
 	}

@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/repogoapp/host/internal/agent"
+	"github.com/repogoapp/host/internal/release"
 	"github.com/repogoapp/host/internal/stdiorpc"
-	"github.com/repogoapp/host/internal/toollabel"
 )
 
 // Starting an agent can install it first (npx) or boot a dev server (eve).
@@ -42,6 +42,8 @@ type agentProcess struct {
 	workdir     string
 	client      *stdiorpc.Client
 	caps        agentCapabilities
+	// auth is the sign-in methods initialize offered.
+	auth []string
 
 	mu sync.Mutex
 	// chats is each chat's session by chat key; bySession the same sessions
@@ -73,6 +75,8 @@ type chatSession struct {
 	// started is the model the session ran before RepoGo first switched it,
 	// the agent's default: a turn that names no model goes back to it.
 	started string
+	// modes is the session's modes as the agent last reported them.
+	modes sessionModes
 }
 
 // start runs the agent and agrees on the protocol; sessions open per chat.
@@ -94,7 +98,7 @@ func (p *Provider) start(ctx context.Context, m Launch) (*agentProcess, error) {
 	defer cancel()
 	var init initializeResult
 	err = client.Call(open, methodInitialize, initializeParams{
-		ProtocolVersion: protocolVersion, ClientInfo: implementation{Name: "repogo"},
+		ProtocolVersion: protocolVersion, ClientInfo: implementation{Name: "repogo", Version: release.Version},
 	}, &init)
 	if err != nil {
 		p.deps.Log.Info("ACP agent failed", "agent", m.ID, "step", "initialize", "error", detail(err, client))
@@ -102,6 +106,9 @@ func (p *Provider) start(ctx context.Context, m Launch) (*agentProcess, error) {
 		return nil, failure{name: m.Name, step: "couldn't start", err: err}
 	}
 	proc.caps = init.AgentCapabilities
+	for _, m := range init.AuthMethods {
+		proc.auth = append(proc.auth, m.ID)
+	}
 	return proc, nil
 }
 
@@ -131,6 +138,7 @@ func (proc *agentProcess) session(ctx context.Context, c chat, servers func(*cha
 		proc.mu.Unlock()
 		if err == nil {
 			proc.setOptions(cs, loaded.ConfigOptions)
+			proc.setModes(cs, loaded.Modes)
 			return cs, nil
 		}
 		proc.unregister(c, cs)
@@ -148,7 +156,38 @@ func (proc *agentProcess) session(ctx context.Context, c chat, servers func(*cha
 	}
 	proc.register(c, cs)
 	proc.setOptions(cs, opened.ConfigOptions)
+	proc.setModes(cs, opened.Modes)
 	return cs, nil
+}
+
+// setModes takes the modes a session reported; nil keeps what it had.
+func (proc *agentProcess) setModes(cs *chatSession, modes *sessionModes) {
+	if modes == nil {
+		return
+	}
+	proc.mu.Lock()
+	cs.modes = *modes
+	proc.mu.Unlock()
+}
+
+// useMode moves the session to the mode a turn asks for, when it offers that
+// mode and isn't in it.
+func (proc *agentProcess) useMode(ctx context.Context, cs *chatSession, mode string) error {
+	proc.mu.Lock()
+	modes := cs.modes
+	proc.mu.Unlock()
+	offered := len(modes.AvailableModes) == 0 ||
+		slices.ContainsFunc(modes.AvailableModes, func(m sessionMode) bool { return m.ID == mode })
+	if mode == "" || !offered || modes.CurrentModeID == mode {
+		return nil
+	}
+	if err := proc.client.Call(ctx, methodSetMode, setModeParams{SessionID: cs.id, ModeID: mode}, nil); err != nil {
+		return failure{name: proc.name, step: "couldn't switch to " + mode + " mode", err: err}
+	}
+	proc.mu.Lock()
+	cs.modes.CurrentModeID = mode
+	proc.mu.Unlock()
+	return nil
 }
 
 // end releases what the session holds outside the agent: RepoGo's tools.
@@ -359,8 +398,7 @@ func (c chat) hasHistory() bool {
 // waits for the agent to confirm; one that doesn't is ended. A prompt steered
 // into the turn takes it over: the turn ends when the newest one answers.
 func (proc *agentProcess) prompt(ctx context.Context, cs *chatSession, req agent.TurnRequest, io agent.TurnIO, allows func(string) bool,
-	label func(string, json.RawMessage) (toollabel.Label, map[string]any, bool),
-	output func(session, tool string, input json.RawMessage, sent string) (string, bool)) (agent.Result, error) {
+	cfg Config) (agent.Result, error) {
 	proc.mu.Lock()
 	replay := cs.replay
 	proc.mu.Unlock()
@@ -368,8 +406,9 @@ func (proc *agentProcess) prompt(ctx context.Context, cs *chatSession, req agent
 	if err != nil {
 		return agent.Result{}, err
 	}
-	t := &turnState{ctx: ctx, io: io, file: cs.file, workdir: proc.workdir, allows: allows, label: label, tools: map[string]*toolState{}}
-	if output != nil {
+	t := &turnState{ctx: ctx, io: io, file: cs.file, workdir: proc.workdir, allows: allows,
+		label: cfg.Label, toolName: cfg.ToolName, tools: map[string]*toolState{}}
+	if output := cfg.Output; output != nil {
 		session := cs.id
 		t.output = func(tool string, input json.RawMessage, sent string) (string, bool) {
 			return output(session, tool, input, sent)
@@ -550,6 +589,14 @@ func (proc *agentProcess) notify(n stdiorpc.Notification) error {
 		}
 		return nil
 	}
+	if p.Update.SessionUpdate == updateMode {
+		proc.mu.Lock()
+		if cs := proc.bySession[p.SessionID]; cs != nil && p.Update.CurrentModeID != "" {
+			cs.modes.CurrentModeID = p.Update.CurrentModeID
+		}
+		proc.mu.Unlock()
+		return nil
+	}
 	if p.Update.SessionUpdate == updateInfo {
 		if t := proc.running(p.SessionID); t != nil && p.Update.Title != nil {
 			t.name(*p.Update.Title)
@@ -575,6 +622,28 @@ func (proc *agentProcess) request(ctx context.Context, r stdiorpc.Request) (any,
 			return elicitResult{Action: "cancel"}, nil
 		}
 		return t.ask(ctx, strings.Trim(string(r.ID), `"`), p), nil
+	}
+	if r.Method == methodGrokAsk {
+		var p grokAskParams
+		if err := json.Unmarshal(r.Params, &p); err != nil {
+			return nil, err
+		}
+		t := proc.running(p.SessionID)
+		if t == nil {
+			return grokAskResult{Outcome: "cancelled"}, nil
+		}
+		return t.askGrok(ctx, strings.Trim(string(r.ID), `"`), p), nil
+	}
+	if r.Method == methodGrokExitPlan {
+		var p grokExitPlanParams
+		if err := json.Unmarshal(r.Params, &p); err != nil {
+			return nil, err
+		}
+		t := proc.running(p.SessionID)
+		if t == nil {
+			return grokExitPlanResult{Outcome: "request_changes", Feedback: "The turn ended before the user answered."}, nil
+		}
+		return t.approvePlan(ctx, strings.Trim(string(r.ID), `"`), p), nil
 	}
 	if r.Method != methodPermission {
 		return nil, &stdiorpc.Error{Code: -32601, Message: "RepoGo does not answer " + r.Method}
