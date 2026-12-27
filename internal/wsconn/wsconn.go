@@ -141,9 +141,8 @@ func (c *Conn) CloseNow()    { c.ws.CloseNow() }
 type Check func(h handshake.Hello, signed []byte) (unpaired bool, err error)
 
 // Accept runs the server side of the handshake; any failure is sent to the
-// peer as a refusal. name is the host's name and the machine's own, sent on
-// acceptance.
-func (c *Conn) Accept(ctx context.Context, serverID, version string, name func() (string, string),
+// peer as a refusal.
+func (c *Conn) Accept(ctx context.Context, serverID, version string, info func() handshake.HostInfo,
 	check Check) (handshake.Hello, error) {
 	var helloID json.RawMessage
 	h, err := func() (handshake.Hello, error) {
@@ -182,7 +181,7 @@ func (c *Conn) Accept(ctx context.Context, serverID, version string, name func()
 		if err != nil {
 			return h, err
 		}
-		return h, c.answer(ctx, msg.ID, h, signed, version, name, check)
+		return h, c.answer(ctx, msg.ID, h, signed, version, info, check)
 	}()
 	if err != nil {
 		c.refuse(ctx, helloID, err)
@@ -199,12 +198,12 @@ var upgradeHelloID = json.RawMessage(`"hello"`)
 // the hello's signature covers, before check binds it to the TLS session.
 // Every refusal sends one fixed message per code; the cause stays in err.
 func (c *Conn) AcceptUpgraded(ctx context.Context, h handshake.Hello, signed []byte, version string,
-	name func() (string, string), check Check) error {
+	info func() handshake.HostInfo, check Check) error {
 	ctx, cancel := context.WithTimeout(ctx, HandshakeTimeout)
 	defer cancel()
 	err := errors.New("missing device id or role")
 	if h.DeviceID != "" && h.Role != "" {
-		err = c.answer(ctx, upgradeHelloID, h, signed, version, name, check)
+		err = c.answer(ctx, upgradeHelloID, h, signed, version, info, check)
 	}
 	if err != nil {
 		coded := &jsonrpc.Error{Code: jsonrpc.CodeDenied, Message: "the hello was refused"}
@@ -217,20 +216,19 @@ func (c *Conn) AcceptUpgraded(ctx context.Context, h handshake.Hello, signed []b
 
 // answer checks a hello and sends its acceptance under id.
 func (c *Conn) answer(ctx context.Context, id json.RawMessage, h handshake.Hello, signed []byte, version string,
-	name func() (string, string), check Check) error {
+	info func() handshake.HostInfo, check Check) error {
 	unpaired, err := check(h, signed)
 	if err != nil {
 		return err
 	}
-	// A device let in only to pair hasn't proven the code yet: it learns
-	// the name from pair.complete, once it has.
-	var hostName, defaultName string
+	// A device admitted only to pair learns the name from pair.complete, after proving the code.
+	var host handshake.HostInfo
 	if !unpaired {
-		hostName, defaultName = name()
+		host = info()
 	}
 	accepted, err := jsonrpc.Result(id, handshake.Accepted{
 		DeviceID: h.DeviceID, ServerVersion: version, Deflate: h.Deflate, Unpaired: unpaired,
-		HostName: hostName, DefaultName: defaultName,
+		HostInfo: host,
 	})
 	if err != nil {
 		return err

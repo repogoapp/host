@@ -41,9 +41,8 @@ type Config struct {
 	// Identifies this runtime in the challenge a client signs. Stable across restarts.
 	ServerID string
 
-	// Name is this host's name and the machine's own, told to a device as it
-	// connects: hostinfo.Service.Name and its default.
-	Name func() (name, defaultName string)
+	// HostInfo must not wait for capability discovery during the handshake.
+	HostInfo func() handshake.HostInfo
 
 	// Paired devices, verified against a Hello's challenge signature.
 	Devices *device.Store
@@ -107,8 +106,8 @@ func New(cfg Config) (*Server, error) {
 	if cfg.ServerID == "" {
 		return nil, errors.New("wsserver: server id is required")
 	}
-	if cfg.Router == nil || cfg.Devices == nil || cfg.Pushes == nil || cfg.OnDisconnect == nil || cfg.Name == nil {
-		return nil, errors.New("wsserver: router, devices, pushes, on-disconnect and name are required")
+	if cfg.Router == nil || cfg.Devices == nil || cfg.Pushes == nil || cfg.OnDisconnect == nil || cfg.HostInfo == nil {
+		return nil, errors.New("wsserver: router, devices, pushes, on-disconnect and host info are required")
 	}
 	s := &Server{cfg: cfg, log: cfg.Log, conns: map[device.ID]*conn{}, open: map[*conn]struct{}{}, remote: map[*http.Server]struct{}{},
 		failures: failures{now: time.Now}}

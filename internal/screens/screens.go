@@ -173,20 +173,32 @@ func (t *transitionSet) overlay(screens []Screen) {
 // Mac or Windows PC shows its own display, and any machine with Xcode's or
 // the Android SDK's tools has simulators or emulators. screens.list says
 // which are there.
-func Supported() bool {
-	ios, android := Available()
-	return hasOwnDisplay || ios || android
+func Supported(ctx context.Context) bool {
+	if hasOwnDisplay {
+		// Warm the first screen list without making hello wait for simulator tools.
+		go available(ctx)
+		return true
+	}
+	ios, android := available(ctx)
+	return ios || android
 }
 
-// Available reports which platforms' tools this machine has, read once: a
-// tool installed later shows after the host restarts.
-var Available = sync.OnceValues(func() (ios, android bool) {
-	if runtime.GOOS == "darwin" {
-		// xcrun is on every Mac; simctl only where Xcode is installed.
-		ios = exec.Command("xcrun", "--find", "simctl").Run() == nil
-	}
-	return ios, androidTool("emulator", "emulator") != ""
-})
+var platformTools struct {
+	sync.Once
+	ios, android bool
+}
+
+// A cancelled first request must not hide simulators until the host restarts.
+func available(ctx context.Context) (ios, android bool) {
+	platformTools.Do(func() {
+		if runtime.GOOS == "darwin" {
+			_, err := runFor(context.WithoutCancel(ctx), 3*time.Second, "", "xcrun", "--find", "simctl")
+			platformTools.ios = err == nil
+		}
+		platformTools.android = androidTool("emulator", "emulator") != ""
+	})
+	return platformTools.ios, platformTools.android
+}
 
 // DeveloperDir is the Xcode whose SimulatorKit simcap loads: DEVELOPER_DIR
 // when set, as xcrun takes it, else the one `xcode-select` points at.

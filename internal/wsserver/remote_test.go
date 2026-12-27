@@ -27,6 +27,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/emit"
+	"github.com/repogoapp/host/internal/handshake"
 	"github.com/repogoapp/host/internal/hostclient"
 	"github.com/repogoapp/host/internal/hosttls"
 	"github.com/repogoapp/host/internal/passthrough"
@@ -70,7 +71,7 @@ func newRemoteOn(t *testing.T, through func(host *device.Identity) net.Listener)
 		Token: testhost.Token, ServerID: "testhost", Devices: th.Devices, Router: router,
 		Pushes: emit.NewMux(), OnDisconnect: func(device.ID) {}, Log: slog.New(slog.DiscardHandler),
 		Pairing: th.Config.Pairer.Accepting, Stream: echoStream,
-		Name: func() (string, string) { return "testhost", "testhost" },
+		HostInfo: func() handshake.HostInfo { return handshake.HostInfo{HostName: "testhost", DefaultName: "testhost"} },
 	})
 	if err != nil {
 		t.Fatal(err)

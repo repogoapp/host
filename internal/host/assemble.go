@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	pluginscore "github.com/repogoapp/host/internal/plugins"
@@ -41,6 +40,7 @@ import (
 	"github.com/repogoapp/host/internal/forward"
 	gitcore "github.com/repogoapp/host/internal/git"
 	ghcore "github.com/repogoapp/host/internal/github"
+	"github.com/repogoapp/host/internal/handshake"
 	"github.com/repogoapp/host/internal/hints"
 	"github.com/repogoapp/host/internal/hostinfo"
 	"github.com/repogoapp/host/internal/hostoptions"
@@ -421,8 +421,8 @@ func (h *Host) openDevices() error {
 		NameChanged: func(ev hostinfo.NameChanged) { h.emitter.All(ev) },
 		Power:       h.keeper, Relay: h.relayLinked, UpdateFailed: h.cfg.UpdateFailed,
 		Trash: files.TrashDir(runtime.GOOS, h.cfg.Home) != "", TLSKey: h.tlsKey,
-		Screens:      screens.Supported,
-		SwiftPreview: sync.OnceValue(func() bool { return swiftpreview.Supported(h.ctx) }),
+		Screens:      func() bool { return screens.Supported(h.ctx) },
+		SwiftPreview: func() bool { return swiftpreview.Supported(h.ctx) },
 		// Assembled after this; read only once requests arrive.
 		UpdateWaiting: func() *hostupdate.Waiting { return h.Services.Updates.Waiting() },
 	})
@@ -782,7 +782,9 @@ func (h *Host) openTransports() error {
 	h.srv, err = wsserver.New(wsserver.Config{
 		Port: h.cfg.Port, Token: h.cfg.Token, ServerID: h.cfg.ServerID, Mux: mux,
 		Devices: h.devices, Router: h.Router, Pushes: h.Pushes, OnDisconnect: h.disconnected, Log: h.log,
-		Name:       func() (string, string) { return h.info.Name(), h.cfg.Label },
+		HostInfo: func() handshake.HostInfo {
+			return handshake.HostInfo{HostName: h.info.Name(), DefaultName: h.cfg.Label, Capabilities: h.info.ReadyCapabilities()}
+		},
 		Pairing:    h.pairer.Accepting,
 		SelfAuthed: map[string]http.Handler{repogomcp.Path: h.tools},
 		Stream:     screensrpc.Deps{Screens: h.Services.Screens, PhoneName: h.phoneName}.Stream,

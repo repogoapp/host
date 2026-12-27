@@ -128,14 +128,14 @@ func (c *conn) run(ctx context.Context) {
 // at once, every other client is sent the challenge first.
 func (c *conn) hello(ctx context.Context) (handshake.Hello, error) {
 	if c.upgraded == nil {
-		return c.ws.Accept(ctx, c.srv.cfg.ServerID, release.Version, c.srv.cfg.Name, c.check)
+		return c.ws.Accept(ctx, c.srv.cfg.ServerID, release.Version, c.srv.cfg.HostInfo, c.check)
 	}
 	h := *c.upgraded
 	signed, err := device.UpgradeHelloMessage(c.srv.cfg.Devices.Identity().ID, h.DeviceID, c.endpoint())
 	if err != nil {
 		return h, err
 	}
-	return h, c.ws.AcceptUpgraded(ctx, h, signed, release.Version, c.srv.cfg.Name, c.check)
+	return h, c.ws.AcceptUpgraded(ctx, h, signed, release.Version, c.srv.cfg.HostInfo, c.check)
 }
 
 // check authenticates a hello over the message its signature covers: over

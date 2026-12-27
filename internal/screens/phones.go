@@ -67,7 +67,7 @@ func Phones(ctx context.Context, ids []string) []Handset {
 	}
 	var apple, android []Handset
 	var wg sync.WaitGroup
-	if ios, _ := Available(); ios {
+	if ios, _ := available(ctx); ios {
 		wg.Go(func() { apple = applePhones(ctx, ids) })
 	}
 	if adb := androidTool("platform-tools", "adb"); adb != "" {

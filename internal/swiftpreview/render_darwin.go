@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/repogoapp/host/internal/proctree"
@@ -57,8 +58,11 @@ func selected(ctx context.Context) (toolchain, error) {
 		out, _ := syscmd.Output(ctx, 3*time.Second, "/usr/bin/xcrun", args...)
 		return strings.TrimSpace(out)
 	}
-	t.compiler = find("--find", "swiftc")
-	sdk := find("--sdk", "macosx", "--show-sdk-path")
+	var sdk string
+	var lookups sync.WaitGroup
+	lookups.Go(func() { t.compiler = find("--find", "swiftc") })
+	lookups.Go(func() { sdk = find("--sdk", "macosx", "--show-sdk-path") })
+	lookups.Wait()
 	if !filepath.IsAbs(t.compiler) || !filepath.IsAbs(sdk) {
 		return t, unavailable.Errorf("select a full Xcode installation")
 	}

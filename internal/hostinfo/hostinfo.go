@@ -3,6 +3,7 @@ package hostinfo
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -182,13 +183,20 @@ type Service struct {
 	device     *Device
 	deviceRead chan struct{}
 
+	capabilities      []string
+	capabilitiesReady chan struct{}
+
 	// renaming holds one rename from its save to its event, so two that
 	// cross tell devices the name that was saved last.
 	renaming sync.Mutex
 }
 
 func New(d Deps) *Service {
-	s := &Service{d: d, started: time.Now(), deviceRead: make(chan struct{})}
+	s := &Service{d: d, started: time.Now(), deviceRead: make(chan struct{}), capabilitiesReady: make(chan struct{})}
+	go func() {
+		s.capabilities = discoverCapabilities(d)
+		close(s.capabilitiesReady)
+	}()
 	read := d.ReadDevice
 	if read == nil {
 		read = readDevice
@@ -295,6 +303,7 @@ func (s *Service) Status() Status {
 	case <-s.deviceRead:
 	case <-time.After(deviceWait):
 	}
+	<-s.capabilitiesReady
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := Status{
@@ -325,17 +334,42 @@ func (s *Service) Status() Status {
 		device := *s.device
 		out.Device = &device
 	}
-	out.Capabilities = []string{CapabilityDevices, CapabilityUsage, CapabilityUsageProjects, CapabilityUsageRepos,
-		CapabilityUsageTime, CapabilityUsageTimeLocal, CapabilityAgentTime, CapabilitySubscribeCursor, CapabilityMultiSubscribe, CapabilityStreamAudioOnly, CapabilityAgentTurnRows, CapabilityPairInvite, CapabilityHosts, CapabilityAskWrites, CapabilityApprovals}
-	if s.d.Trash {
-		out.Capabilities = append(out.Capabilities, CapabilityTrash)
-	}
-	if s.d.SwiftPreview != nil && s.d.SwiftPreview() {
-		out.Capabilities = append(out.Capabilities, CapabilitySwiftPreview)
-	}
-	if s.d.Screens != nil && s.d.Screens() {
-		out.Capabilities = append(out.Capabilities, CapabilityScreens, CapabilityScreensChanged)
-	}
-	out.Capabilities = append(out.Capabilities, CapabilitySchedules)
+	out.Capabilities = slices.Clone(s.capabilities)
 	return out
+}
+
+// ReadyCapabilities lets a hello skip discovery in progress. Only host.status waits.
+func (s *Service) ReadyCapabilities() []string {
+	select {
+	case <-s.capabilitiesReady:
+		return slices.Clone(s.capabilities)
+	default:
+		return nil
+	}
+}
+
+func discoverCapabilities(d Deps) []string {
+	var preview, screens bool
+	var probes sync.WaitGroup
+	if d.SwiftPreview != nil {
+		probes.Go(func() { preview = d.SwiftPreview() })
+	}
+	if d.Screens != nil {
+		probes.Go(func() { screens = d.Screens() })
+	}
+	probes.Wait()
+
+	caps := []string{CapabilityDevices, CapabilityUsage, CapabilityUsageProjects, CapabilityUsageRepos,
+		CapabilityUsageTime, CapabilityUsageTimeLocal, CapabilityAgentTime, CapabilitySubscribeCursor, CapabilityMultiSubscribe, CapabilityStreamAudioOnly, CapabilityAgentTurnRows, CapabilityPairInvite, CapabilityHosts, CapabilityAskWrites, CapabilityApprovals}
+	if d.Trash {
+		caps = append(caps, CapabilityTrash)
+	}
+	if preview {
+		caps = append(caps, CapabilitySwiftPreview)
+	}
+	if screens {
+		caps = append(caps, CapabilityScreens, CapabilityScreensChanged)
+	}
+	caps = append(caps, CapabilitySchedules)
+	return caps
 }

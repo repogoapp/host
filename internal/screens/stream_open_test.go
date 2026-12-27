@@ -44,7 +44,7 @@ esac
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	// Another home, so the list isn't this machine's own, kept by an earlier test.
 	t.Setenv("HOME", dir)
-	if ios, _ := Available(); !ios {
+	if ios, _ := available(t.Context()); !ios {
 		t.Skip("no simulators on this machine")
 	}
 

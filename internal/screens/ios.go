@@ -18,7 +18,7 @@ import (
 
 // ListIOS reads `xcrun simctl list devices available -j`.
 func ListIOS(ctx context.Context) ([]Screen, error) {
-	if ios, _ := Available(); !ios {
+	if ios, _ := available(ctx); !ios {
 		return nil, nil
 	}
 	out, err := run(ctx, "xcrun", "simctl", "list", "devices", "available", "-j")

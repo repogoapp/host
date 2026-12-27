@@ -21,6 +21,7 @@ import (
 
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/emit"
+	"github.com/repogoapp/host/internal/handshake"
 	"github.com/repogoapp/host/internal/host"
 	"github.com/repogoapp/host/internal/hostclient"
 	"github.com/repogoapp/host/internal/hosttls"
@@ -47,7 +48,7 @@ func Serve(t testing.TB, devices *device.Store, router *rpc.Router) *Transports 
 	srv, err := wsserver.New(wsserver.Config{
 		Token: Token, ServerID: "testhost", Devices: devices, Router: router,
 		Pushes: emit.NewMux(), OnDisconnect: func(device.ID) {}, Log: log,
-		Name: func() (string, string) { return "testhost", "testhost" },
+		HostInfo: func() handshake.HostInfo { return handshake.HostInfo{HostName: "testhost", DefaultName: "testhost"} },
 	})
 	if err != nil {
 		t.Fatalf("wsserver: %v", err)

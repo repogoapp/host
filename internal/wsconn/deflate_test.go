@@ -30,7 +30,9 @@ func handshaken(t *testing.T, askFor bool) (*Conn, *websocket.Conn, <-chan webso
 		}
 		c := Wrap(ws)
 		ctx := r.Context()
-		if _, err := c.Accept(ctx, "test", "dev", func() (string, string) { return "", "" }, func(handshake.Hello, []byte) (bool, error) { return false, nil }); err != nil {
+		info := func() handshake.HostInfo { return handshake.HostInfo{} }
+		check := func(handshake.Hello, []byte) (bool, error) { return false, nil }
+		if _, err := c.Accept(ctx, "test", "dev", info, check); err != nil {
 			return
 		}
 		if err := c.Write(ctx, websocket.MessageText, []byte(page)); err != nil {

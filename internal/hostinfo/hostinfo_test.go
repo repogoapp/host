@@ -163,3 +163,44 @@ func TestSwiftPreviewCapability(t *testing.T) {
 		}
 	}
 }
+
+func TestCapabilitiesAtStartup(t *testing.T) {
+	started := make(chan struct{}, 2)
+	releaseProbe := make(chan struct{})
+	probe := func() bool {
+		started <- struct{}{}
+		<-releaseProbe
+		return true
+	}
+	s := New(Deps{SavedName: noName, Power: reading{}, Relay: func() bool { return false },
+		ReadDevice: func() Device { return studio }, SwiftPreview: probe, Screens: probe})
+
+	// Both probes must start before either can finish.
+	for range 2 {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			close(releaseProbe)
+			t.Fatal("capability probes did not start together")
+		}
+	}
+	early := s.ReadyCapabilities()
+	close(releaseProbe)
+	if early != nil {
+		t.Fatalf("partial capabilities in hello: %v", early)
+	}
+	status := s.Status().Capabilities
+	if !slices.Contains(status, CapabilitySwiftPreview) || !slices.Contains(status, CapabilityScreens) {
+		t.Fatalf("missing capabilities: %v", status)
+	}
+	if !slices.Equal(status, s.ReadyCapabilities()) {
+		t.Fatal("hello and status disagree")
+	}
+	status[0] = "changed"
+	if s.Status().Capabilities[0] == "changed" {
+		t.Fatal("caller mutated the shared capabilities")
+	}
+	if len(started) != 0 {
+		t.Fatal("capabilities probed again")
+	}
+}
