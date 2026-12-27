@@ -228,7 +228,7 @@ func TestBrowserSnapshotRoundTrip(t *testing.T) {
 	}
 	req := phone.sent[0]
 	if req.Cwd != "/work/app" || req.Action.Action != "snapshot" ||
-		req.Action.Format != "a11y" || !req.Action.IncludeScreenshot || req.Action.TimeoutMS != defaultTimeoutMS {
+		req.Action.Format != "a11y" || !req.Action.IncludeScreenshot || req.Action.TimeoutMS != 0 {
 		t.Fatalf("request %+v", req)
 	}
 }
@@ -259,7 +259,7 @@ func TestBrowserRefusalsStayOnTheHost(t *testing.T) {
 		{map[string]any{"action": "fly"}, "unsupported browser action: fly"},
 		{map[string]any{"action": "click"}, "action 'click' needs a locator, or viewport x and y"},
 		{map[string]any{"action": "evaluate"}, "script is required for action 'evaluate'"},
-		{map[string]any{"action": "scroll"}, "deltaX and/or deltaY is required for action 'scroll'"},
+		{map[string]any{"action": "scroll"}, "action 'scroll' needs deltaX and/or deltaY, or a locator to scroll into view"},
 		{map[string]any{"action": "close"}, "tabId is required for action 'close' (the id from action 'list'/'open')"},
 	} {
 		if got := callTool(t, s, token, "browser", tc.args); !got.IsError || got.Content[0].Text != tc.want {
@@ -291,6 +291,14 @@ func TestBrowserActionKeepsOnlyWhatItUses(t *testing.T) {
 	a, _ = browserAction(browserInput{Action: "list", TabID: "b", IncludeConsole: true, Locator: "e1"})
 	if a.IncludeConsole || a.Locator != "" || a.TabID != "b" {
 		t.Fatalf("list %+v", a)
+	}
+	a, problem = browserAction(browserInput{Action: "scroll", Locator: "#low"})
+	if problem != "" || a.Locator != "#low" || a.DeltaX != 0 || a.DeltaY != 0 {
+		t.Fatalf("scroll into view %+v %q", a, problem)
+	}
+	asked := 2500.0
+	if a, _ = browserAction(browserInput{Action: "wait", WaitText: "Done", TimeoutMS: &asked}); a.TimeoutMS != 2500 {
+		t.Fatalf("wait %+v", a)
 	}
 }
 

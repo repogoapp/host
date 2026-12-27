@@ -36,7 +36,7 @@ const codeParseError = -32700
 var protocols = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
 
 const instructions = "RepoGo's own tools. `browser` drives the browser in the RepoGo app " +
-	"on the phone that sent this turn."
+	"that sent this turn, on a phone or the desktop."
 
 type Config struct {
 	// URL is the handler's address on the loopback server, known once it listens.

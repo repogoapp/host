@@ -25,6 +25,9 @@ const (
 	// How long past its own timeout an action may take on the phone: the
 	// phone spends timeout_ms in the page, so the wait must outlive it.
 	answerGrace = 5 * time.Second
+	// How long an action sent without a timeout may take: the app applies
+	// the action's own default, always shorter than this.
+	defaultAnswer = 30 * time.Second
 	// How long a phone that was not connected has to come back: its user has
 	// to see the alert and open the app.
 	wakeWait = time.Minute
@@ -71,9 +74,10 @@ type Action struct {
 	Limit           int      `json:"limit"`
 	IncludeElements bool     `json:"include_elements"`
 	// Also a screenshot, for snapshot.
-	IncludeScreenshot bool  `json:"include_screenshot"`
-	ChangedOnly       bool  `json:"changed_only"`
-	TimeoutMS         int64 `json:"timeout_ms"`
+	IncludeScreenshot bool `json:"include_screenshot"`
+	ChangedOnly       bool `json:"changed_only"`
+	// 0 leaves the app to its own default for the action.
+	TimeoutMS int64 `json:"timeout_ms"`
 }
 
 // Result is what the phone found; browserResult shapes it for the agent.
@@ -168,7 +172,7 @@ func NewBrowser(cfg BrowserConfig) *Browser {
 // errNoPhone, errNoAnswer and errNoWake are the agent's to read.
 const (
 	errNoPhone  = "RepoGo: this turn did not come from the RepoGo app, so there is no browser to control. Send it from the RepoGo app on a phone or the desktop."
-	errNoAnswer = "RepoGo: the phone did not answer. Open RepoGo on it, keep the browser open, and try again."
+	errNoAnswer = "RepoGo: the app that sent this turn did not answer. Open RepoGo there, keep the browser open, and try again."
 	errNoWake   = "RepoGo: the phone that sent this turn is not connected, and did not wake. Open RepoGo on it and try again."
 )
 
@@ -178,7 +182,11 @@ func (b *Browser) Do(t agent.RunningTurn, a Action) (Result, string) {
 	if t.Device == "" || !b.cfg.App(t.Device) {
 		return Result{}, errNoPhone
 	}
-	answer := time.Duration(a.TimeoutMS)*time.Millisecond + answerGrace
+	timeout := defaultAnswer
+	if a.TimeoutMS > 0 {
+		timeout = time.Duration(a.TimeoutMS) * time.Millisecond
+	}
+	answer := timeout + answerGrace
 	c := &call{
 		to: t.Device,
 		req: Request{

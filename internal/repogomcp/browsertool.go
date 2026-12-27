@@ -19,25 +19,24 @@ var browserActions = []string{
 }
 
 const (
-	defaultTimeoutMS = 30_000
 	// The page serializer caps a snapshot at ~24k characters; this bounds a
 	// misbehaving phone so it cannot flood the agent's context.
 	maxBrowserText = 48 * 1024
 )
 
-const browserDescription = `Drive the browser the user is watching — the actual WKWebView browser tab in the RepoGo app on the phone that sent this turn, not a headless browser. Read the page, click, fill inputs, navigate, and observe the result, turn after turn, so you can verify your own UI changes, reproduce bugs, and complete flows end-to-end.
+const browserDescription = `Drive the browser the user is watching — the actual browser tab in the RepoGo app that sent this turn, on a phone, a tablet or the desktop, not a headless browser. Read the page, click, fill inputs, navigate, and observe the result, turn after turn, so you can verify your own UI changes, reproduce bugs, and complete flows end-to-end.
 
 Actions you interleave each turn:
 
 - "snapshot" — see what's on the page. Returns Playwright's accessibility tree by default: one line per node with role, name, value and a stable **` + "`[ref=eN]`" + `** on every interactable element; ` + "`[active]`" + ` marks the focused one and ` + "`[offscreen]`" + ` marks what the user can't currently see. Pass a ref straight back as the ` + "`locator`" + ` of any action (` + "`\"e12\"`" + `). Pass ` + "`changedOnly:true`" + ` on a re-read after an action to get only the lines added/removed since your last snapshot instead of the whole tree. Pass format:"html" for trimmed page markup instead. Call this to observe before deciding your next move.
 - "evaluate" — act on the page by running arbitrary async JavaScript in it. This is the engine: clicking, filling, and navigating are all just JS. Your script is the body of an async function — use ` + "`return`" + ` to return a JSON-serializable value, and ` + "`await`" + ` to wait on promises. The return value comes back JSON-encoded. Pass ` + "`includeConsole`/`includeNetwork: true`" + ` to also get back the **console + network your script triggered** (the side-effect delta) in one call, instead of a follow-up "logs".
-- "list" — enumerate the browser tabs on this environment, whichever project opened them (the same list the user sees): on-screen, **backgrounded** (kept alive off-screen), and **recently-closed**. Returns each browser's ` + "`id`, `url`, `title`" + `, and whether it's the ` + "`active`" + ` (front-most) one. **If "evaluate"/"snapshot" says "no open browser", call this first**, then pass the ` + "`id`" + ` you want as ` + "`tabId`" + ` — a backgrounded browser is driven in place, and a closed one is **woken automatically off-screen** (the user sees nothing). Omit ` + "`tabId`" + ` to act on the on-screen browser tab, else a retained or saved one.
-- "open" — create a new browser tab on this environment at ` + "`url`" + ` and warm it off-screen. Returns the new browser's ` + "`tabId`" + `; pass that to follow-up "evaluate"/"snapshot" calls. Use this when no suitable browser exists for what you need to do (rather than asking the user to open one).
+- "list" — enumerate the browser tabs you can drive (on a phone, every tab on this environment, whichever project opened it; in the desktop app, this project's): on-screen, **backgrounded** (kept alive off-screen), and **recently-closed**. Returns each browser's ` + "`id`, `url`, `title`" + `, and whether it's the ` + "`active`" + ` (front-most) one. **If "evaluate"/"snapshot" says "no open browser", call this first**, then pass the ` + "`id`" + ` you want as ` + "`tabId`" + ` — a backgrounded browser is driven in place, and a closed one is **woken automatically** (off-screen on a phone, where the user sees nothing; in the panel on the desktop). Omit ` + "`tabId`" + ` to act on the on-screen browser tab, else a retained or saved one.
+- "open" — create a new browser tab at ` + "`url`" + ` and wait for it to load (off-screen on a phone, in the panel on the desktop). Fails with the reason when the page can't load. Returns the new browser's ` + "`tabId`" + `; pass that to follow-up "evaluate"/"snapshot" calls. Use this when no suitable browser exists for what you need to do (rather than asking the user to open one).
 - "close" — tear down the browser with ` + "`tabId`" + `: frees its process and removes the tab. Use it to clean up browsers you opened.
-- "logs" — pull the page's captured **console** + **network** activity (most-recent last, compact text + counts). Filter with ` + "`includeConsole`/`includeNetwork`, `logLevel`" + ` (e.g. "error"), ` + "`urlContains`, `sinceMs`, and `limit`" + `. Use it to read errors/requests without re-running JS. Only what was captured while the browser was on-screen is available (a backgrounded/woken browser returns empty).
+- "logs" — pull the page's captured **console** + **network** activity (most-recent last, compact text + counts). Filter with ` + "`includeConsole`/`includeNetwork`, `logLevel`" + ` (e.g. "error"), ` + "`urlContains`, `sinceMs`, and `limit`" + `. Use it to read errors/requests without re-running JS. Only what was captured while the browser was on-screen is available (a backgrounded/woken browser returns empty). The desktop app doesn't capture network requests.
 
 Semantic actions (prefer these over hand-written ` + "`evaluate`" + ` for ordinary interactions — they resolve targets with Playwright's selector engine, gate on visible/enabled/unobscured, dispatch the real pointer or key sequence, then **wait for the page to settle** and return evidence: ` + "`target`" + ` is the acted-on element's state afterwards (role, name, value, checked, selected, expanded, disabled, focused, locator) and ` + "`navigated`" + ` says whether the URL changed. Read those before deciding to re-snapshot):
-- "navigate" — load ` + "`url`" + ` in the current/target browser and wait for the load.
+- "navigate" — load ` + "`url`" + ` in the current/target browser and wait for the load. Fails with the reason when the page can't load.
 - "click" — click the element matching ` + "`locator`" + `, or the element at viewport ` + "`x`/`y`" + ` when no locator is given. Scrolls into view; fails with "not_visible"/"not_enabled"/"not_found"/"obscured: …" (something is covering it) so you can react.
 - "type" — type ` + "`text`" + ` into the input matching ` + "`locator`" + ` (or the focused element when ` + "`locator`" + ` is omitted), one key at a time so autocomplete and masked inputs see it. Set ` + "`clear:true`" + ` to replace existing text.
 - "press" — press ` + "`key`" + ` (e.g. "Enter", "Escape", "Tab", "a") with optional ` + "`modifiers`" + ` (e.g. ["Meta"]) against the focused element, with the key's default action.
@@ -63,7 +62,7 @@ Examples:
 - Read state:     action:"evaluate", script:"return { url: location.href, title: document.title };"
 
 Notes:
-- Runs against the environment's browser tabs on the phone that sent this turn. With no ` + "`tabId`" + ` it uses the on-screen browser tab, else a retained or saved tab. If you get "no open browser", call ` + "`action:\"list\"`" + ` and pass a ` + "`tabId`" + ` from it, or ` + "`action:\"open\"`" + ` one.
+- Runs against the browser tabs of the RepoGo app that sent this turn. With no ` + "`tabId`" + ` it uses the on-screen browser tab, else a retained or saved tab. If you get "no open browser", call ` + "`action:\"list\"`" + ` and pass a ` + "`tabId`" + ` from it, or ` + "`action:\"open\"`" + ` one.
 - The script runs in the page's own context, so it can read/write the page's localStorage, cookies, and DOM. The user sees every script you run. State you put on ` + "`window`" + ` persists between "evaluate" calls in the same browser.
 - "evaluate" does not auto-snapshot — call "snapshot" when you want to re-read the page.
 - The on-screen browser is the user's: don't navigate it away from what they're looking at unless they asked; "open" your own tab for side work and "close" it after.
@@ -116,7 +115,7 @@ var browserTool = tool{
 			"logLevel":       prop("string", `For action:"logs". Filter the console stream to one level (e.g. "error", "warn").`),
 			"urlContains":    prop("string", `For action:"logs". Filter the network stream to requests whose URL contains this substring.`),
 			"limit":          prop("number", `For action:"logs". Max events per stream (most recent kept). Omit for the handler default.`),
-			"timeoutMs":      prop("number", "Optional timeout in milliseconds for the action."),
+			"timeoutMs":      prop("number", "Optional timeout in milliseconds for the action. Omit for the action's own default."),
 		},
 	},
 }
@@ -186,11 +185,10 @@ func browserAction(in browserInput) (Action, string) {
 	if problem := missingArgument(in); problem != "" {
 		return Action{}, problem
 	}
-	timeout := int64(defaultTimeoutMS)
+	a := Action{Action: action, TabID: in.TabID}
 	if in.TimeoutMS != nil && *in.TimeoutMS > 0 {
-		timeout = int64(*in.TimeoutMS)
+		a.TimeoutMS = int64(*in.TimeoutMS)
 	}
-	a := Action{Action: action, TabID: in.TabID, TimeoutMS: timeout}
 	if action == "list" {
 		return a, ""
 	}
@@ -269,8 +267,9 @@ func missingArgument(in browserInput) string {
 			return "key is required for action 'press'"
 		}
 	case "scroll":
-		if in.DeltaX == nil && in.DeltaY == nil {
-			return "deltaX and/or deltaY is required for action 'scroll'"
+		// A locator alone scrolls that element into view.
+		if in.Locator == "" && in.DeltaX == nil && in.DeltaY == nil {
+			return "action 'scroll' needs deltaX and/or deltaY, or a locator to scroll into view"
 		}
 	case "wait":
 		if in.Locator == "" && in.WaitText == "" && in.WaitURLIncludes == "" {
