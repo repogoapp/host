@@ -86,9 +86,12 @@ To show HTML as code instead of drawing it, label the fence ```xhtml.
   pictures as SVG or a data: URL.
 - Order: styles, then the page from top to bottom, then one <script> at the
   end. Put what can show without a script in the markup.
-- Look: the design is yours; pick what suits the subject. The chat behind it
-  may be light or dark, so set both the background and the text color, or
-  give each a dark: twin.
+- Look: the design is yours; pick what suits the subject. The page sits right
+  on the chat, which may be light or dark and has margins of its own: give the
+  outermost element no background and no side padding, and put backgrounds on
+  the cards inside. Text and cards each need a color for light and for dark.
+  Only a page that is one scene, such as a game or a poster, fills its own
+  background, with rounded corners.
 - Touch: controls at least 44 points tall, and touch-action: none on what
   the user drags. Animate less under prefers-reduced-motion.
 - Nothing is stored between visits, and alert, confirm and prompt don't
@@ -109,12 +112,13 @@ or a sparkline are lighter as plain elements or SVG.
 
 # The app's colors in HTML
 
-When a page should match the app around it, use the app's own colors: every
-page has them as CSS variables, set to the user's theme, light or dark. A page
-with a look of its own doesn't need them.
+Use the app's own colors for charts, data, lists and controls: every page has
+them as CSS variables, set to the user's theme, light or dark. A design, a game
+or anything else with a look of its own doesn't need them.
 
-- --theme-background is the chat behind the page, --theme-surface a card on it,
-  --theme-fill a field or chip.
+- --theme-surface is a card, --theme-fill a field or chip on it.
+  --theme-background is the chat behind a reply's page, already there: don't
+  paint the page with it.
 - --theme-foreground-primary, -secondary and -tertiary are text;
   --theme-separator and --theme-border are lines.
 - --theme-accent marks links, the picked option and the main button, with
@@ -122,7 +126,7 @@ with a look of its own doesn't need them.
   --theme-danger mean what they say.
 
 In a style, var(--theme-accent, #3b82f6), with a fallback for a chat reopened
-on a device without them; in Tailwind, bg-(--theme-background). A canvas can't
+on a device without them; in Tailwind, bg-(--theme-surface). A canvas can't
 read a variable: take its value first, with
 getComputedStyle(document.documentElement).getPropertyValue("--theme-accent").
 
@@ -954,8 +958,9 @@ words with data- in front, with the same methods, actions, tests and
 
 - data-load reads a method and keeps it live, as Data does; data-name, what
   its answer is read by, is required. data-input is its input as JSON, in
-  place of Params. Also data-when, data-debounce and data-keep. At most 16
-  loads a page.
+  place of Params: quote a placeholder for text, and leave the quotes off for
+  a number, true or false, or a list: {"q":"{{q}}","days":{{days}}}. Also
+  data-when, data-debounce and data-keep. At most 16 loads a page.
 - <template data-each="path" data-as="row"> repeats its content; both are
   required. data-key defaults to id.
 - data-action on a button or a form runs plugin:, mcp:, set:, toggle:,
@@ -986,7 +991,10 @@ A plugin's page may be .html too (pages/chart.html, opened with page:), with
 the same attributes and window.repogo, and repogo.onTheme(theme => …) for
 the app's colors. It's a whole document that may load from the web, and has
 no Tailwind or icons built in; send:, append:, chat: and page: don't work
-there. Prefer a .ui page unless cards can't draw it.
+there. It fills the screen, so unlike a page in a reply it sets its own edges:
+the app's background color on body, 16px of side padding, and the safe areas
+(viewport-fit=cover, with env(safe-area-inset-*)). Prefer a .ui page unless
+cards can't draw it.
 
 # MCP cards
 

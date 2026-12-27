@@ -21,9 +21,12 @@ To show HTML as code instead of drawing it, label the fence ```xhtml.
   pictures as SVG or a data: URL.
 - Order: styles, then the page from top to bottom, then one <script> at the
   end. Put what can show without a script in the markup.
-- Look: the design is yours; pick what suits the subject. The chat behind it
-  may be light or dark, so set both the background and the text color, or
-  give each a dark: twin.
+- Look: the design is yours; pick what suits the subject. The page sits right
+  on the chat, which may be light or dark and has margins of its own: give the
+  outermost element no background and no side padding, and put backgrounds on
+  the cards inside. Text and cards each need a color for light and for dark.
+  Only a page that is one scene, such as a game or a poster, fills its own
+  background, with rounded corners.
 - Touch: controls at least 44 points tall, and touch-action: none on what
   the user drags. Animate less under prefers-reduced-motion.
 - Nothing is stored between visits, and alert, confirm and prompt don't

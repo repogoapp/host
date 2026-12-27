@@ -26,8 +26,9 @@ words with data- in front, with the same methods, actions, tests and
 
 - data-load reads a method and keeps it live, as Data does; data-name, what
   its answer is read by, is required. data-input is its input as JSON, in
-  place of Params. Also data-when, data-debounce and data-keep. At most 16
-  loads a page.
+  place of Params: quote a placeholder for text, and leave the quotes off for
+  a number, true or false, or a list: {"q":"{{q}}","days":{{days}}}. Also
+  data-when, data-debounce and data-keep. At most 16 loads a page.
 - <template data-each="path" data-as="row"> repeats its content; both are
   required. data-key defaults to id.
 - data-action on a button or a form runs plugin:, mcp:, set:, toggle:,
@@ -58,4 +59,7 @@ A plugin's page may be .html too (pages/chart.html, opened with page:), with
 the same attributes and window.repogo, and repogo.onTheme(theme => …) for
 the app's colors. It's a whole document that may load from the web, and has
 no Tailwind or icons built in; send:, append:, chat: and page: don't work
-there. Prefer a .ui page unless cards can't draw it.
+there. It fills the screen, so unlike a page in a reply it sets its own edges:
+the app's background color on body, 16px of side padding, and the safe areas
+(viewport-fit=cover, with env(safe-area-inset-*)). Prefer a .ui page unless
+cards can't draw it.
