@@ -16,6 +16,7 @@
   "types": "./dist/index.d.ts",
   "files": [
     "dist",
+    "page",
     "README.md",
     "LICENSE"
   ],
@@ -25,7 +26,7 @@
     "prepack": "cp ../LICENSE LICENSE && bun run build",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "build:kit": "rm -rf ../internal/plugins/runtime/kit && bun run build && mkdir -p ../internal/plugins/runtime/kit && cp -R dist package.json ../internal/plugins/runtime/kit/ && rm ../internal/plugins/runtime/kit/dist/workflow-executor.js"
+    "build:kit": "rm -rf ../internal/plugins/runtime/kit && bun run build && mkdir -p ../internal/plugins/runtime/kit && cp -R dist page README.md package.json ../internal/plugins/runtime/kit/ && rm ../internal/plugins/runtime/kit/dist/workflow-executor.js"
   },
   "dependencies": {
     "zod": "^4.6.0"

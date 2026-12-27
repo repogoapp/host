@@ -33,6 +33,11 @@ func TestInstallKitLoads(t *testing.T) {
 			if err := InstallKit(context.Background(), nil, plugins, tc.sdk); err != nil {
 				t.Fatal(err)
 			}
+			for _, doc := range kitDocs {
+				if _, err := os.Stat(filepath.Join(modules, "@repogo", "plugins", doc)); err != nil {
+					t.Errorf("the kit lacks %s: %v", doc, err)
+				}
+			}
 			stamp, _ := os.ReadFile(filepath.Join(modules, "@repogo", "plugins", kitMarker))
 			// A second start finds this build's kit and leaves it.
 			if err := InstallKit(context.Background(), nil, plugins, tc.sdk); err != nil {

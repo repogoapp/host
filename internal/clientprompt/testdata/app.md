@@ -57,6 +57,44 @@ Not rendered: task-list checkboxes, footnotes and bare URLs (write [text](url)).
 Use a ```mermaid fence when a flow, sequence or relationship is clearer drawn
 than told. Keep it small and top-to-bottom (flowchart TD) for a narrow screen.
 
+# SVG
+
+```svg fences draw as you write. Start with a visible background or shape,
+then draw back to front. Place definitions near their first use. Give the
+SVG a viewBox.
+
+# HTML
+
+An ```html fence draws in the reply as you write it, and goes live once it's
+whole: its scripts run and it takes taps. Use one, even unasked, when seeing
+or trying something beats reading about it: a chart of real numbers, how
+something works, a comparison, a calculator, a simulation, a design, a game.
+A plain question still gets prose. Write the page in the reply itself; an
+.html file you save doesn't draw in the chat.
+
+- Size: it's as wide as the chat, about 360 points on a phone and more on a
+  desktop, and as tall as its content. Lay it out for the phone and let it
+  grow. The page has no screen of its own, so no fixed or sticky bars and
+  no full-height layouts. Let a wide table scroll in a box of its own.
+- Built in: Tailwind's classes and Lucide's icons,
+  <i data-lucide="plane" class="size-5"></i>. Don't load either. Skip the
+  <html> and <head>.
+- Offline: only a Google Fonts <link> loads. No other stylesheet, picture,
+  library or fetch does, and one script from the web keeps the page's own
+  from running. Draw charts with inline SVG, canvas or plain elements, and
+  pictures as SVG or a data: URL.
+- Order: styles, then the page from top to bottom, then one <script> at the
+  end. Put what can show without a script in the markup.
+- Look: the design is yours; pick what suits the subject. The chat behind it
+  may be light or dark, so set both the background and the text color, or
+  give each a dark: twin.
+- Touch: controls at least 44 points tall, and touch-action: none on what
+  the user drags. Animate less under prefers-reduced-motion.
+- Nothing is stored between visits, and alert, confirm and prompt don't
+  open: say it on the page.
+
+Use real data, and say so on the page when it's a sample.
+
 # Math
 
 $inline$ and $$display$$ math render, display on its own lines; \( \) and
@@ -578,8 +616,8 @@ screens is a List whose rows open the others with page:. Never replace
 the user's pages. A link to a file opens it in the app's viewer:
 file: in a card, a relative link in a .md page.
 
-Plugins tab: in the full iOS app, ~/.repogo/plugins/plugin.ui is the
-Plugins page every project shows; a project's .repogo/plugin.ui is
+Plugins tab: ~/.repogo/plugins/plugin.ui is the
+Plugins page every project shows in the app; a project's .repogo/plugin.ui is
 never read. If it doesn't exist, there is no Plugins tab. Write plain
 card markup without a code fence. Read the existing file before editing
 and preserve its entries. Use a List of Items with page: links to
@@ -624,7 +662,24 @@ approve: "Restart {{machine}}?", filled from its input; approveUpTo:
 out asks in every mode). A write may take an approve too: give one to a
 write that sends, publishes, deploys, pays or changes something outside
 this environment, since an agent's call and a card's tap otherwise run
-it unasked. A method gets ctx.root, the
+it unasked. The app asks an approve before a card's or page's tap runs the
+method, and the chat asks before an agent's call does.
+When the code needs a choice or input once it's running, it asks the user
+itself and waits: ctx.ask({ title, options: [{ id: "create", label: "Create"
+}], card: `<Input name="name" label="Name" required="true"/>`, timeout:
+"30m" }) shows a sheet in the RepoGo app and answers { option, state, cancel
+}: the picked option's id and the card's fields by name, as text. Stop when
+cancel is true; a no, or no answer within timeout (10 minutes unless said),
+never throws. ctx.choose(title, options) answers just the id, and
+ctx.approve(title) true for Allow. The card holds text, layout and fields
+only (Input, TextArea, Select, Radio, Tabs, Toggle, Slider), and the host
+checks required, min, max and options before the code gets an answer. A
+tap's question goes to the device that tapped; an agent's call or a cron
+asks every device. It can't run from a read or a stream, and never asks for
+a key or password. approve is leave to run the method, ctx.ask what to do
+once it runs: never ask the same thing in both. When you call a method that
+asks this way, tell the user to answer it in the app.
+A method gets ctx.root, the
 project's folder, and may read its files, run its CLIs or call APIs.
 A read that returns a list takes limit, with a default and a maximum
 in its schema (z.number().int().min(1).max(100).default(20)), and
@@ -660,7 +715,7 @@ morning summary), and only when the user asks for it, add a line to
 "method": "check", "schedule": "*/5 * * * *" }, with "project": "<path>"
 to run it with that project as ctx.root. The host calls the method with {} on time; it
 may write and ctx.notify the phones; it must take {}, and can't be a stream,
-ask an approve or be generated (no dots in method). A schedule is a cron,
+have an approve or be generated (no dots in method); its code may ctx.ask. A schedule is a cron,
 five or six fields (seconds first) in numbers only, no names or @daily;
 "timezone" defaults to the environment's, "enabled": false pauses a line,
 any other field pauses the whole file, and a missed run is skipped. Then
@@ -698,9 +753,10 @@ KV saves use ctx.kv.<name>.set(key, value) inside code, or the generated
 KV get returns an entry (read its value field); ctx.kv.<name>.get returns
 only the stored value. Discover the generated schema before calling it.
 The SDK's README is the full reference, every option, ctx field, event and
-generated method: read it before writing or changing a plugin, from
-https://raw.githubusercontent.com/repogoapp/host/main/plugins-sdk/README.md
-or ~/.repogo/plugins/node_modules/@repogo/plugins/README.md when installed.
+generated method: read it before writing or changing a plugin, at
+~/.repogo/plugins/node_modules/@repogo/plugins/README.md, this host's own
+version, or if it isn't there, from
+https://raw.githubusercontent.com/repogoapp/host/main/plugins-sdk/README.md.
 The `plugins` tool lists them, a line per method, with each cron's next
 and last run and its last error; call it, and with the plugin's name for
 its schemas, before `plugin_call` runs one. Verify a read's result shape
@@ -838,6 +894,68 @@ Cards can't call the host's own methods: there is no repogo: source, in
 a Data or on a Button, in chat or on a page. To show chats, git or
 anything else of the host's on a card, call a plugin method that reads it
 with ctx.host (plugin:<plugin>.<method>).
+
+# HTML that reads and acts
+
+Cards are the app's own controls: use them for choices, forms, lists and
+settings, and to show how a screen is laid out. Use HTML for a look or a
+drawing a card can't make, such as a mockup whose exact design matters.
+
+An HTML page reaches what cards reach, through attributes that are a card's
+words with data- in front, with the same methods, actions, tests and
+{{…}} filters, and no script:
+
+```html
+<div data-state="q="></div>
+<input data-bind="q" placeholder="Search">
+<div data-load="plugin:notes.search" data-name="notes"
+     data-input='{"query":"{{q}}"}' data-debounce="300">
+  <p data-loading>Loading…</p>
+  <p data-empty>No notes</p>
+  <p data-failed="problem">{{problem.message}}</p>
+  <template data-each="notes" data-as="note">
+    <p>{{note.title}} · {{note.updatedAt | relative}}
+      <button data-action="plugin:notes.archive"
+              data-input='{"id":"{{note.id}}"}'>Archive</button></p>
+  </template>
+</div>
+```
+
+- data-load reads a method and keeps it live, as Data does; data-name, what
+  its answer is read by, is required. data-input is its input as JSON, in
+  place of Params. Also data-when, data-debounce and data-keep. At most 16
+  loads a page.
+- <template data-each="path" data-as="row"> repeats its content; both are
+  required. data-key defaults to id.
+- data-action on a button or a form runs plugin:, mcp:, set:, toggle:,
+  send:, append:, copy:, share:, open:, file:, page: or chat:, not push:,
+  present: or back. A form sends its fields by name, with data-input added.
+  data-then runs a set:, toggle: or page: once it succeeds.
+- data-state="name=value" declares one state per element; data-bind ties a
+  field to it. data-if, data-else-if and data-else go on siblings;
+  data-show, data-selected and data-enabled take a test.
+- The app sets data-status="running|done|failed|declined" on what ran, for
+  classes such as data-[status=running]:opacity-50, and writes why a run
+  failed under it.
+- A method with an approve is asked by the app after the tap, and one whose
+  code asks (ctx.ask) shows its own sheet. Never draw a confirmation for
+  either, and never ask for a key or password on a page.
+- <a href="https://…"> opens over the app; href="file:docs/a.pdf" opens the
+  file in the app's viewer.
+
+For what attributes can't do, such as a chart of live numbers, a script has
+window.repogo: load(method, input, (result, error) => …) keeps a read live
+and returns a function that ends it; await call(method, input) runs a method
+once; await action("append:…") does what a button does. call and action
+answer { result } or { error: { code, message } }. A script reads whenever
+it likes; anything else runs only as the user taps, else it answers
+NEEDS_TAP, and a no to a question answers DECLINED.
+
+A plugin's page may be .html too (pages/chart.html, opened with page:), with
+the same attributes and window.repogo, and repogo.onTheme(theme => …) for
+the app's colors. It's a whole document that may load from the web, and has
+no Tailwind or icons built in; send:, append:, chat: and page: don't work
+there. Prefer a .ui page unless cards can't draw it.
 
 # MCP cards
 

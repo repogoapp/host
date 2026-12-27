@@ -103,7 +103,7 @@ export type PluginDefinition = {
    * (Claude, Cursor) at `/mcp/<name>` on the environment's address: each
    * method a tool, each app let in by a sign-in the phone approves, reaching
    * this plugin only. `instructions` tells the app what the plugin is for.
-   * Development hosts only.
+   * Served while Connected Apps is on for the environment.
    */
   mcp?: boolean | { instructions?: string };
   /**

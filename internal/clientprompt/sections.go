@@ -49,6 +49,7 @@ func Sections(c device.Client, plugins Plugins, servers []string) []Section {
 		{"markdown.md", "Markdown", []requirement{feature("markdown")}},
 		{"mermaid.md", "Mermaid", []requirement{feature("mermaid")}},
 		{"svg.md", "SVG", []requirement{feature("svg")}},
+		{"html.md", "HTML", []requirement{feature("html")}},
 		{"math.md", "Math", []requirement{feature("math")}},
 		{"cards_connect.md", "Keys and sign-in", []requirement{cards, feature("repogo")}},
 		{"cards.md", "Cards", []requirement{cards}},
@@ -56,6 +57,7 @@ func Sections(c device.Client, plugins Plugins, servers []string) []Section {
 		{"cards_data.md", "Card data", []requirement{cards, data}},
 		{"cards_plugins.md", "Plugin cards", []requirement{cards, feature("plugins"), runtime}},
 		{"cards_repogo.md", "RepoGo cards", []requirement{cards, feature("repogo")}},
+		{"html_live.md", "Live HTML", []requirement{cards, feature("html"), data}},
 		{"cards_mcp.md", "MCP cards", []requirement{cards, feature("mcp"), connected}},
 	}
 	result := make([]Section, 0, len(specs))

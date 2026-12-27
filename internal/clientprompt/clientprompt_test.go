@@ -25,6 +25,7 @@ func TestForPicksByRenderingFeature(t *testing.T) {
 		{"markdown", "- Files and folders:"},
 		{"mermaid", "```mermaid"},
 		{"svg", "```svg"},
+		{"html", "# HTML\n"},
 		{"math", "# Math"},
 		{"cards", "Use these tags:"},
 	}
@@ -245,11 +246,34 @@ func TestRepoGoPromptFollowsTheClient(t *testing.T) {
 	}
 }
 
+// A page's attributes are the cards' own words, so they come to a client that
+// draws both, and one that draws HTML alone hears only how to draw it.
+func TestLiveHTMLNeedsHTMLAndCards(t *testing.T) {
+	const draw, live = "# HTML\n", "data-load"
+	for _, c := range []struct {
+		name       string
+		features   map[string]int
+		draw, live bool
+	}{
+		{"an app that draws HTML", map[string]int{"markdown": 1, "html": 1, "cards": 1, "repogo": 1}, true, true},
+		{"a released app", map[string]int{"markdown": 1, "cards": 1, "repogo": 1}, false, false},
+		{"HTML without cards", map[string]int{"markdown": 1, "html": 1}, true, false},
+	} {
+		prompt := clientprompt.For(device.Client{Features: c.features}, clientprompt.NoPlugins, nil)
+		if got := strings.Contains(prompt, draw); got != c.draw {
+			t.Errorf("%s: HTML section = %v, want %v", c.name, got, c.draw)
+		}
+		if got := strings.Contains(prompt, live); got != c.live {
+			t.Errorf("%s: live HTML section = %v, want %v", c.name, got, c.live)
+		}
+	}
+}
+
 // TestWritesTheAppsPrompt keeps what an agent started from the app gets added
 // to its system prompt, joined as host.New's Instructions joins it, in a
 // project with plugins and MCP servers, so a change to it reads as a diff.
 func TestWritesTheAppsPrompt(t *testing.T) {
-	app := device.Client{Platform: "ios", Features: map[string]int{"markdown": 1, "mermaid": 1, "math": 1, "cards": 1, "plugins": 1, "mcp": 1, "repogo": 1}}
+	app := device.Client{Platform: "ios", Features: map[string]int{"markdown": 1, "mermaid": 1, "svg": 1, "html": 1, "math": 1, "cards": 1, "plugins": 1, "mcp": 1, "repogo": 1}}
 	prompt := repogomcp.ChatsPrompt(false) + clientprompt.For(app, clientprompt.HasPlugins, []string{"linear", "vercel"})
 	testhost.Golden(t, "testdata/app.md", []byte(prompt), *update, "run: go test ./internal/clientprompt -update")
 }

@@ -20,6 +20,10 @@ import (
 // wrote it; a kit without it came from npm or a hand install.
 const kitMarker = ".repogo-host"
 
+// kitDocs are the SDK's reference and its pages' script types, which every
+// installed kit carries so they match the host.
+var kitDocs = []string{"README.md", "page/repogo.d.ts"}
+
 // InstallKit puts this host's own @repogo/plugins in the plugins folder's
 // node_modules, so plugins' tests and types use the kit the host runs: a
 // release's bundled kit, or on a dev host (sdk) a package of the SDK's source.
@@ -95,11 +99,18 @@ func sourceKit(sdk string) (map[string][]byte, error) {
 		quoted, _ := json.Marshal(filepath.ToSlash(filepath.Join(src, file)))
 		return fmt.Appendf(nil, "// The SDK's source on this dev host, written by the host.\nexport * from %s;\n", quoted)
 	}
-	return map[string][]byte{
+	files := map[string][]byte{
 		"package.json": append(pkg, '\n'),
 		"index.ts":     entry("index.ts"),
 		"testing.ts":   entry("testing.ts"),
-	}, nil
+	}
+	// What agents are told to read beside the kit (clientprompt's apps.md).
+	for _, doc := range kitDocs {
+		if files[doc], err = os.ReadFile(filepath.Join(sdk, filepath.FromSlash(doc))); err != nil {
+			return nil, err
+		}
+	}
+	return files, nil
 }
 
 // kitStamp names a kit by its contents.

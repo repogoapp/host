@@ -19,8 +19,8 @@ screens is a List whose rows open the others with page:. Never replace
 the user's pages. A link to a file opens it in the app's viewer:
 file: in a card, a relative link in a .md page.
 
-Plugins tab: in the full iOS app, ~/.repogo/plugins/plugin.ui is the
-Plugins page every project shows; a project's .repogo/plugin.ui is
+Plugins tab: ~/.repogo/plugins/plugin.ui is the
+Plugins page every project shows in the app; a project's .repogo/plugin.ui is
 never read. If it doesn't exist, there is no Plugins tab. Write plain
 card markup without a code fence. Read the existing file before editing
 and preserve its entries. Use a List of Items with page: links to
@@ -65,7 +65,24 @@ approve: "Restart {{machine}}?", filled from its input; approveUpTo:
 out asks in every mode). A write may take an approve too: give one to a
 write that sends, publishes, deploys, pays or changes something outside
 this environment, since an agent's call and a card's tap otherwise run
-it unasked. A method gets ctx.root, the
+it unasked. The app asks an approve before a card's or page's tap runs the
+method, and the chat asks before an agent's call does.
+When the code needs a choice or input once it's running, it asks the user
+itself and waits: ctx.ask({ title, options: [{ id: "create", label: "Create"
+}], card: `<Input name="name" label="Name" required="true"/>`, timeout:
+"30m" }) shows a sheet in the RepoGo app and answers { option, state, cancel
+}: the picked option's id and the card's fields by name, as text. Stop when
+cancel is true; a no, or no answer within timeout (10 minutes unless said),
+never throws. ctx.choose(title, options) answers just the id, and
+ctx.approve(title) true for Allow. The card holds text, layout and fields
+only (Input, TextArea, Select, Radio, Tabs, Toggle, Slider), and the host
+checks required, min, max and options before the code gets an answer. A
+tap's question goes to the device that tapped; an agent's call or a cron
+asks every device. It can't run from a read or a stream, and never asks for
+a key or password. approve is leave to run the method, ctx.ask what to do
+once it runs: never ask the same thing in both. When you call a method that
+asks this way, tell the user to answer it in the app.
+A method gets ctx.root, the
 project's folder, and may read its files, run its CLIs or call APIs.
 A read that returns a list takes limit, with a default and a maximum
 in its schema (z.number().int().min(1).max(100).default(20)), and
@@ -101,7 +118,7 @@ morning summary), and only when the user asks for it, add a line to
 "method": "check", "schedule": "*/5 * * * *" }, with "project": "<path>"
 to run it with that project as ctx.root. The host calls the method with {} on time; it
 may write and ctx.notify the phones; it must take {}, and can't be a stream,
-ask an approve or be generated (no dots in method). A schedule is a cron,
+have an approve or be generated (no dots in method); its code may ctx.ask. A schedule is a cron,
 five or six fields (seconds first) in numbers only, no names or @daily;
 "timezone" defaults to the environment's, "enabled": false pauses a line,
 any other field pauses the whole file, and a missed run is skipped. Then
@@ -139,9 +156,10 @@ KV saves use ctx.kv.<name>.set(key, value) inside code, or the generated
 KV get returns an entry (read its value field); ctx.kv.<name>.get returns
 only the stored value. Discover the generated schema before calling it.
 The SDK's README is the full reference, every option, ctx field, event and
-generated method: read it before writing or changing a plugin, from
-https://raw.githubusercontent.com/repogoapp/host/main/plugins-sdk/README.md
-or ~/.repogo/plugins/node_modules/@repogo/plugins/README.md when installed.
+generated method: read it before writing or changing a plugin, at
+~/.repogo/plugins/node_modules/@repogo/plugins/README.md, this host's own
+version, or if it isn't there, from
+https://raw.githubusercontent.com/repogoapp/host/main/plugins-sdk/README.md.
 The `plugins` tool lists them, a line per method, with each cron's next
 and last run and its last error; call it, and with the plugin's name for
 its schemas, before `plugin_call` runs one. Verify a read's result shape

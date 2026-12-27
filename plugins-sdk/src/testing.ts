@@ -12,7 +12,7 @@ import type { UploadedFile } from "./uploads";
 // and buckets in a temporary folder, the same checks, approvals and crons.
 
 export type TestCall = {
-  /** False is a tap the user hasn't answered yet: a method with a `confirm` answers CONFIRM. */
+  /** False is a tap the user hasn't answered yet: a method with an `approve` answers CONFIRM. */
   confirmed?: boolean;
   caller?: Caller;
   root?: string;
@@ -44,7 +44,7 @@ export type TestMCPCall = { project: string; server: string; tool: string; input
 /** Stands in for the user's MCP servers: answers a tool's result, or throws to refuse as a tool error. */
 export type TestMCP = (call: TestMCPCall) => unknown;
 
-/** Stands in for the host's methods (`chats.start`, `git.status`, …) behind `ctx.host` and `ctx.agent`; throw a MethodError to refuse. */
+/** Stands in for the host's methods (`chats.start`, `git.status`, …) behind `ctx.host`, `ctx.agent` and `ctx.ask` (`approvals.ask`); throw a MethodError to refuse. */
 export type TestHost = (method: string, params: unknown) => unknown;
 
 /**

@@ -6,7 +6,9 @@ coding agents call it as a tool, the voice agent calls it when you ask, cards
 on your phone read it live and run it when you tap, and other plugins and
 crons call it too, with the same input and answer. A method can ask the user
 first (`approve`); when it asks depends on who calls it (see
-[Errors and approvals](#errors-and-approvals)). A plugin also keeps its own
+[Errors and approvals](#errors-and-approvals)). Its code can also ask for a
+choice or a filled-in form as it runs (`ctx.ask`, see
+[Asking the user](#asking-the-user)). A plugin also keeps its own
 data, and a method may opt into plain HTTP.
 
 - [Quick start](#quick-start)
@@ -18,8 +20,8 @@ data, and a method may opt into plain HTTP.
 - [Logging](#logging)
 - [The context](#the-context)
 - [Events](#events)
-- [How cards and agents reach a plugin](#how-cards-and-agents-reach-a-plugin)
-- [Errors and approvals](#errors-and-approvals)
+- [How cards and agents reach a plugin](#how-cards-and-agents-reach-a-plugin), and [HTML pages](#html-pages)
+- [Errors and approvals](#errors-and-approvals), and [asking the user](#asking-the-user) from your code
 - [Testing](#testing)
 
 ## Quick start
@@ -113,11 +115,13 @@ load (a throw at import, no default export, a destructive method without an
 calls and crons answer `The plugin <name> failed to load: …`, the `plugins`
 tool lists it with `load_error`, and its logs hold the error, until it's fixed.
 
-Pages beside an environment plugin (`pages/*.ui`, or `pages/*.md`) open from
-any project as `~/.repogo/plugins/<name>/pages/<page>.ui`. A
-`.ui` page is card markup with no fence; a `.md` page is writing with cards.
+Pages beside an environment plugin (`pages/*.ui`, `pages/*.md` or
+`pages/*.html`) open from any project as
+`~/.repogo/plugins/<name>/pages/<page>.ui`. A `.ui` page is card markup with
+no fence; a `.md` page is writing with cards; an `.html` page is for what
+cards can't draw ([HTML pages](#html-pages)).
 
-In the full iOS app, `~/.repogo/plugins/plugin.ui` is the Plugins tab in
+In the app, `~/.repogo/plugins/plugin.ui` is the Plugins tab in
 every project; a project's `.repogo/plugin.ui` is never read. If it doesn't
 exist, the tab is absent. It is plain card markup without a code fence. Read and preserve existing
 entries, and link to plugin pages with `page:` actions.
@@ -714,7 +718,7 @@ Every method, handler and cron gets `ctx`:
 | `notify({ title, body, page?, url?, collapse?, priority? })` | Alerts every paired phone; a tap opens `url` (an `https` or `itms-services` link) if set, else `page`, and alerts sharing `collapse` replace each other. `priority: "high"` is for what the user must act on soon (a site down): Time Sensitive on iOS, breaking through Focus, and the "Needs you" channel on Android |
 | `activity({ id, title, body?, page?, symbol?, tint?, label?, compactLabel?, progress?, timer?, status? })` | Shows or updates a Live Activity on every paired phone; see below |
 | `ask({ title, options?, card?, timeout? })`, `choose(title, options)`, `approve(title)` | Asks the user on their phones and waits: the option picked and the card's state, the option's `id`, or true for Allow; see [Asking the user](#asking-the-user) |
-| `agent(prompt, { agent, project?, title?, timeout? })` | Starts a chat with `prompt` and waits for the agent's whole answer: `{ chatId, text }`; see below |
+| `agent(prompt, { agent, project?, title?, timeout?, permissionMode? })` | Starts a chat with `prompt` and waits for the agent's whole answer: `{ chatId, text }`; see below |
 | `emit(event, payload)` | Sends `<plugin>.<event>` to handlers |
 | `signal` | Aborts when a stream's card goes, or when an HTTP caller leaves before a read or write answers |
 | `log(...)` | The same as `console.log` |
@@ -846,8 +850,9 @@ else. Each method and generated method is a tool, named without the plugin
 (`tasks_list`), with its input as the schema. A `read` is marked read-only and
 a `destructive` method destructive, so the app asks before those. A method
 with `approve` runs unasked only when the app's permission level is past its
-`approveUpTo`; otherwise it's refused, since no chat is there to ask. A stream
-answers what arrives in its first seconds. Development hosts only.
+`approveUpTo`; otherwise RepoGo asks the user on their phone and the call waits
+for the answer. A stream answers what arrives in its first seconds. It is
+served only while the user has Connected Apps switched on for the environment.
 
 ## How cards and agents reach a plugin
 
@@ -863,8 +868,8 @@ check a card; run them only when the user's task calls for that action.
 
 **Cards** name methods as `plugin:<plugin>.<method>`. A `Data` element runs a
 read, or follows a stream, and redraws when its data changes. `Button`,
-`Item` and `Swipe` actions call methods; on iOS, `Toggle` can call one on a
-user flip. `Upload` calls a plugin method with staged files. Params must match
+`Item` and `Swipe` actions call methods; on iOS and Android, `Toggle` can call
+one on a user flip. `Upload` calls a plugin method with staged files. Params must match
 the discovered input schema. These fragments assume `q` and `note` are supplied
 by the enclosing card:
 
@@ -898,7 +903,7 @@ export default definePlugin({
 });
 ```
 
-On iOS this card saves through the generated `preferences.flags.set` method:
+On iOS and Android this card saves through the generated `preferences.flags.set` method:
 
 ```xml
 <Toggle name="alerts" label="Notifications" value="false"
@@ -917,11 +922,77 @@ Only a user flip calls the method, with the new value. The switch is disabled
 while saving or awaiting confirmation. Failure or cancelled confirmation rolls
 back its own edit; a newer edit is preserved. Errors appear beside the control.
 An optional local `then` runs after success. Without `action`, a Toggle stays
-local. Toggle source actions are not yet implemented by the Android/web renderers.
+local. The desktop app doesn't run a Toggle's action yet: there it changes only
+the card's own state.
 
 Inside plugin code, `ctx.kv.flags.set("alerts", true)` saves the same value.
 The generated `preferences.flags.get({ key: "alerts" })` returns an entry with
 `value` and timestamps, while `ctx.kv.flags.get("alerts")` returns the value alone.
+
+### HTML pages
+
+Prefer a `.ui` page: its controls are the app's own. Write `pages/<page>.html`
+for what cards can't draw, such as a chart of your own or a canvas. A card
+opens it with `page:~/.repogo/plugins/<name>/pages/<page>.html`. It is a whole
+document that may load from the web, and it has no Tailwind or icons built in.
+
+Its `data-` attributes do what a card's do, with the same methods, actions,
+tests and `{{…}}` filters. HTML an agent draws in a chat reply takes the same
+ones:
+
+```html
+<div data-state="q="></div>
+<input data-bind="q" placeholder="Search">
+<div data-load="plugin:notes.search" data-name="notes"
+     data-input='{"query":"{{q}}"}' data-debounce="300">
+  <p data-loading>Loading…</p>
+  <p data-empty>No notes</p>
+  <p data-failed="problem">{{problem.message}}</p>
+  <template data-each="notes" data-as="note">
+    <p>{{note.title}}
+      <button data-action="plugin:notes.archive" data-input='{"id":"{{note.id}}"}'>Archive</button></p>
+  </template>
+</div>
+```
+
+| Attribute | Does |
+| --- | --- |
+| `data-load`, `data-name` | Reads a method and keeps it live; the name its answer is read by, which is required. At most 16 loads a page |
+| `data-input` | The input of a load or an action, as JSON. `{{…}}` inside quotes is text; outside them it goes in as the value it is |
+| `data-when`, `data-debounce`, `data-keep` | As on a card's `Data` |
+| `data-loading`, `data-empty`, `data-failed="problem"` | Shown in that phase of the load around them |
+| `<template data-each="path" data-as="row">` | Repeats its content per element. `data-key` is `id` unless said |
+| `data-action` | What a tap on a button, or a form's submit, runs: `plugin:`, `mcp:`, `set:`, `toggle:`, `copy:`, `share:`, `open:` or `file:`. A form sends its fields by `name` |
+| `data-then` | A `set:` or `toggle:` once the action succeeds |
+| `data-state="name=value"`, `data-bind="name"` | Declares a state, one per element; ties a field to it |
+| `data-if`, `data-else-if`, `data-else` | On siblings: the first that passes shows |
+| `data-show`, `data-selected`, `data-enabled` | As on a card's elements |
+
+The page's element gets `data-status` (`running`, `done`, `failed` or
+`declined`) for its styles, and why a run failed is written under it. `send:`,
+`append:`, `chat:` and `page:` work in a chat reply and not on a plugin's page,
+which has no chat to act on.
+
+**From a script**, `window.repogo` does the same:
+
+```js
+const stop = repogo.load("plugin:notes.search", { query: "" }, (notes, error) => draw(notes, error));
+const { result, error } = await repogo.call("plugin:notes.stats", { days: 7 });
+button.onclick = () => repogo.call("plugin:notes.archive", { id });
+button.onclick = () => repogo.action("copy:Done");
+repogo.onTheme((theme) => { /* the app's colors, now and on each change */ });
+```
+
+`load` keeps a read live until the function it returns is called. `call` and
+`action` answer `{ result }` or `{ error: { code, message, field_errors? } }`
+and don't reject for a refusal. A script reads whenever it likes. Anything
+else runs only as the user taps or types in the page, and otherwise answers
+`NEEDS_TAP`. The types are in `page/repogo.d.ts`.
+
+**Approvals are the app's.** A page never confirms a call. When a tap runs a
+method with an `approve`, the app asks its question, and a no leaves
+`data-status="declined"`, or answers a script `DECLINED`. A method whose code
+calls `ctx.ask` shows its sheet over the page while it runs.
 
 ## Errors and approvals
 
@@ -938,7 +1009,7 @@ A method's `approve` is the question asked before it runs. `{{field}}` in it
 is filled from the call's input, so it can say what it acts on:
 `approve: "Restart {{machine}}?"`. A `destructive` method must have one.
 
-- **A card's tap** always asks it first.
+- **A tap on a card or an HTML page** always asks it first, in the app.
 - **An agent's `plugin_call`** asks it in the chat, as a tool approval, and runs
   the method only on the user's yes. `approveUpTo` names the least strict chat
   mode that still asks; the method asks in that mode and every stricter one,
@@ -946,10 +1017,18 @@ is filled from the call's input, so it can say what it acts on:
   `approval-required`, `auto-accept-edits` and `full-access`; unset is
   `full-access`, so it asks in every mode. A chat whose mode the host can't
   tell asks.
+- **An app outside RepoGo** follows `approveUpTo` too, by the permission level
+  the user gave it, and the question goes to the user's phone.
+- **The voice agent** asks before every call that isn't a `read`, with or
+  without an `approve`.
 - **Plan mode:** an agent's call to any method that isn't a `read` is refused,
   with or without an `approve`.
 - **Code:** `ctx.call` from plugin code skips it, and an unattended workflow
   or cron refuses methods that ask.
+
+`approve` is one line and a yes or no. For your own buttons, or for something
+the user fills in, ask from the code with `ctx.ask`
+([Asking the user](#asking-the-user)).
 
 ```ts
 upload: method(Build, run, {
@@ -1055,4 +1134,15 @@ await app.close();
 ```
 
 `call` takes `{ confirmed?, caller?, root?, chat?, files? }`; leaving
-`confirmed` out runs a `confirm` method without asking, as `ctx.call` does.
+`confirmed` out runs a method with an `approve` without asking, as `ctx.call` does.
+
+`ctx.ask` reaches the host as `approvals.ask`, so `host` answers for the user.
+`decision` is `allowed`, `denied`, `expired`, `cancelled` or `busy`:
+
+```ts
+const app = await testRuntime({ lab }, {
+  host: (method) => method === "approvals.ask"
+    ? { decision: "allowed", option: "create", state: { name: "Studio" } }
+    : null,
+});
+```
