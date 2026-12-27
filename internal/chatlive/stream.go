@@ -236,6 +236,8 @@ func (st *streamState) apply(event agent.Event) bool {
 		st.timing.EndedAt, st.timing.Thinking = event.At, false
 		st.timing.StopReason = stopReason(event)
 		st.push(true)
+		// Its last tool calls go out now, not on the file tail's next poll.
+		m.Nudge(chatID)
 		m.attend(ended(chatID, turnID, st.timing.StopReason, event.Error, st.final.String(), true))
 		return true
 	}

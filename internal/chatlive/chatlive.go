@@ -480,7 +480,7 @@ func (m *Manager) run(ctx context.Context, w *watch) {
 				return
 			}
 			// Drain the burst, then let it settle before doing any work.
-			if !drain(ctx, events) {
+			if !drain(ctx, events, w.nudge) {
 				return
 			}
 		}
@@ -511,8 +511,8 @@ func (m *Manager) awaitSession(ctx context.Context, chatID store.ChatID) bool {
 }
 
 // drain swallows everything already queued plus whatever arrives during the
-// coalesce window. Reports false if the watch ended.
-func drain(ctx context.Context, events <-chan agent.Event) bool {
+// coalesce window, which a nudge cuts short. Reports false if the watch ended.
+func drain(ctx context.Context, events <-chan agent.Event, nudge <-chan struct{}) bool {
 	timer := time.NewTimer(coalesce)
 	defer timer.Stop()
 	for {
@@ -525,6 +525,8 @@ func drain(ctx context.Context, events <-chan agent.Event) bool {
 			}
 			// Keep swallowing; the timer is not reset, so a continuously
 			// streaming turn still gets a push every `coalesce`.
+		case <-nudge:
+			return true
 		case <-timer.C:
 			return true
 		}
