@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	pluginscore "github.com/repogoapp/host/internal/plugins"
@@ -73,6 +74,7 @@ import (
 	"github.com/repogoapp/host/internal/shipping"
 	"github.com/repogoapp/host/internal/stepactivity"
 	"github.com/repogoapp/host/internal/store"
+	"github.com/repogoapp/host/internal/swiftpreview"
 	"github.com/repogoapp/host/internal/terminal"
 	"github.com/repogoapp/host/internal/tunnel"
 	"github.com/repogoapp/host/internal/uploads"
@@ -419,7 +421,8 @@ func (h *Host) openDevices() error {
 		NameChanged: func(ev hostinfo.NameChanged) { h.emitter.All(ev) },
 		Power:       h.keeper, Relay: h.relayLinked, UpdateFailed: h.cfg.UpdateFailed,
 		Trash: files.TrashDir(runtime.GOOS, h.cfg.Home) != "", TLSKey: h.tlsKey,
-		Screens: screens.Supported,
+		Screens:      screens.Supported,
+		SwiftPreview: sync.OnceValue(func() bool { return swiftpreview.Supported(h.ctx) }),
 		// Assembled after this; read only once requests arrive.
 		UpdateWaiting: func() *hostupdate.Waiting { return h.Services.Updates.Waiting() },
 	})
@@ -709,6 +712,7 @@ func (h *Host) openProjects() error {
 	s.Reminders = reminders
 	s.Uploads = staged
 	s.Files = projectFiles
+	s.SwiftPreview = swiftpreview.New(projectFiles, swiftpreview.System())
 	// Every CLI in one inventory, in the order the Environment screen shows
 	// them: source control, then agents. Phones hear when a sign-in ends or
 	// an install outlives its call.

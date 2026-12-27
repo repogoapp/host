@@ -9,6 +9,7 @@ import (
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/files"
 	"github.com/repogoapp/host/internal/rpc"
+	"github.com/repogoapp/host/internal/swiftpreview"
 )
 
 // Watcher runs one watcher per folder for the devices holding it, pushing
@@ -24,9 +25,10 @@ type Git interface {
 }
 
 type Deps struct {
-	Files *files.Service
-	Git   Git
-	Watch Watcher
+	Files        *files.Service
+	SwiftPreview *swiftpreview.Service
+	Git          Git
+	Watch        Watcher
 }
 
 // WatchParams is the device's whole watch set, which also renews its lease.
@@ -160,6 +162,8 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "fs.delete", d.delete)
 	rpc.Add(r, "fs.rename", d.rename)
 	rpc.Add(r, "fs.mkdir", d.mkdir)
+	// Rendering runs project code. Only a direct client can request it.
+	rpc.Add(r, "fs.render_swiftui", d.renderSwiftUI)
 }
 
 func (d Deps) list(_ context.Context, _ rpc.Caller, a ListParams) (ListResult, error) {
@@ -221,4 +225,8 @@ func (d Deps) watch(_ context.Context, c rpc.Caller, a WatchParams) (rpc.Ack, er
 func (d Deps) unwatch(_ context.Context, c rpc.Caller, _ rpc.None) (rpc.Ack, error) {
 	d.Watch.Stop(c.Device)
 	return rpc.OK, nil
+}
+
+func (d Deps) renderSwiftUI(ctx context.Context, _ rpc.Caller, p swiftpreview.RenderSwiftUIParams) (swiftpreview.RenderSwiftUIResult, error) {
+	return d.SwiftPreview.Render(ctx, p)
 }

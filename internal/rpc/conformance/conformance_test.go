@@ -69,6 +69,7 @@ func vocabulary(root string) []check {
 		{method: "fs.mkdir", params: map[string]any{"path": filepath.Join(missing, "new")}, key: "ok"},
 		{method: "fs.rename", params: map[string]any{"path": filepath.Join(missing, "a"), "new_path": filepath.Join(missing, "b")}, key: "ok"},
 		{method: "fs.delete", params: map[string]any{"path": filepath.Join(missing, "a")}, key: "ok"},
+		{method: "fs.render_swiftui", params: map[string]any{"path": root, "file": "readme.txt"}, key: "image"},
 		{method: "projects.create", params: map[string]any{"name": ".refused"}, key: "path"},
 		{method: "projects.add", params: map[string]any{"path": missing}, key: "path"},
 		{method: "projects.delete", params: map[string]any{"path": missing}, key: "ok"},

@@ -1207,6 +1207,26 @@ Result:
 
 - `ok` bool
 
+## `fs.render_swiftui`
+
+Params:
+
+- `path` string: Project folder. Rendering runs trusted project code on the Mac.
+- `file` string: Saved, standalone .swift file relative to the project
+- `preview_index` int: Zero-based index among active previews, default 0
+- `appearance` string: light (default) or dark
+- `width` int: Width in points, default 402
+- `height` int: Height in points, default 874
+
+Result:
+
+- `image` base64: Mac Catalyst PNG
+- `width` int: Pixels
+- `height` int: Pixels
+- `scale` int
+- `previews` [string]
+- `duration_ms` int
+
 ## `git.status`
 
 Tool (read): Branch, ahead/behind and changed-file counts for several projects at once.

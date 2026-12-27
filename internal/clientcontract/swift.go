@@ -52,7 +52,7 @@ var methodExports = map[string]bool{
 	"forward.pipe_close": true,
 
 	"fs.list": true, "fs.watch": true, "fs.unwatch": true, "fs.read": true, "fs.read_range": true, "fs.locate": true, "fs.search": true,
-	"fs.write": true, "fs.replace": true, "fs.delete": true, "fs.rename": true, "fs.mkdir": true,
+	"fs.write": true, "fs.replace": true, "fs.delete": true, "fs.rename": true, "fs.mkdir": true, "fs.render_swiftui": true,
 
 	"git.status": true, "git.changes": true, "git.branches": true, "git.diff": true, "git.patch": true,
 	"git.pull": true, "git.reset_hard": true, "git.switch_branch": true, "git.create_branch": true,
@@ -124,7 +124,7 @@ var appOnlyExports = map[string]bool{
 
 	"catalog.read": true,
 
-	"fs.replace": true,
+	"fs.replace": true, "fs.render_swiftui": true,
 
 	"projects.hints": true,
 
@@ -644,6 +644,8 @@ var typeFamilies = map[string]string{
 	"github.com/repogoapp/host/internal/rpc/dev": "dev",
 
 	"github.com/repogoapp/host/internal/permissions": "host",
+
+	"github.com/repogoapp/host/internal/swiftpreview": "fs",
 }
 
 func (g *swiftGen) assignNames() {

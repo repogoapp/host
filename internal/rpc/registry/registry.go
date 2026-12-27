@@ -83,6 +83,7 @@ import (
 	"github.com/repogoapp/host/internal/shipping"
 	"github.com/repogoapp/host/internal/stepactivity"
 	"github.com/repogoapp/host/internal/store"
+	"github.com/repogoapp/host/internal/swiftpreview"
 	"github.com/repogoapp/host/internal/terminal"
 	"github.com/repogoapp/host/internal/tunnel"
 	uploadscore "github.com/repogoapp/host/internal/uploads"
@@ -131,7 +132,8 @@ type Config struct {
 	Pipes   *forwardcore.Pipes
 
 	// Files browses the user's projects; git, terminals and actions share its containment.
-	Files *files.Service
+	Files        *files.Service
+	SwiftPreview *swiftpreview.Service
 	// Watch holds one watcher per open folder for the devices watching it.
 	Watch fsrpc.Watcher
 
@@ -224,7 +226,7 @@ func New(cfg Config) (*rpc.Router, error) {
 	pairing.Register(r, pairing.Deps{
 		Store: cfg.Devices, Pairer: cfg.Pairer, Addr: cfg.Addr, PairHost: cfg.PairHost, Name: cfg.Host.Name, Log: cfg.Log,
 	})
-	fsrpc.Register(r, fsrpc.Deps{Files: cfg.Files, Git: cfg.Git, Watch: cfg.Watch})
+	fsrpc.Register(r, fsrpc.Deps{Files: cfg.Files, SwiftPreview: cfg.SwiftPreview, Git: cfg.Git, Watch: cfg.Watch})
 	projectsrpc.Register(r, projectsrpc.Deps{
 		Projects: cfg.Projects, Self: cfg.Devices.Identity().ID, Store: cfg.Store, Sync: cfg.ProjectSync, Files: cfg.Files,
 		Hints: cfg.Hints,

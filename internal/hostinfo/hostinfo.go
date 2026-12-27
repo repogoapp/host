@@ -109,6 +109,8 @@ const (
 	// Mac, simulators with Xcode, emulators with the Android SDK. screens.*
 	// lists, boots and stops them, and a /stream shows one.
 	CapabilityScreens = "screens"
+	// CapabilitySwiftPreview requires a local compiler and the Catalyst SDK.
+	CapabilitySwiftPreview = "swiftui_preview"
 	// CapabilityPairInvite is a host whose pair.invite gives a paired device
 	// a code to pair another with.
 	CapabilityPairInvite = "pair_invite"
@@ -151,6 +153,8 @@ type Deps struct {
 	// Screens reports whether this machine can have live screens:
 	// screens.Supported. Nil reports none.
 	Screens func() bool
+	// SwiftPreview checks the selected toolchain on supported Macs.
+	SwiftPreview func() bool
 	// ReadDevice reads what kind of machine this is, once; nil is the system's.
 	ReadDevice func() Device
 	// TLSKey is the key phones pin now; nil, or one returning nil, without a relay.
@@ -325,6 +329,9 @@ func (s *Service) Status() Status {
 		CapabilityUsageTime, CapabilityUsageTimeLocal, CapabilityAgentTime, CapabilitySubscribeCursor, CapabilityMultiSubscribe, CapabilityStreamAudioOnly, CapabilityAgentTurnRows, CapabilityPairInvite, CapabilityHosts, CapabilityAskWrites, CapabilityApprovals}
 	if s.d.Trash {
 		out.Capabilities = append(out.Capabilities, CapabilityTrash)
+	}
+	if s.d.SwiftPreview != nil && s.d.SwiftPreview() {
+		out.Capabilities = append(out.Capabilities, CapabilitySwiftPreview)
 	}
 	if s.d.Screens != nil && s.d.Screens() {
 		out.Capabilities = append(out.Capabilities, CapabilityScreens, CapabilityScreensChanged)

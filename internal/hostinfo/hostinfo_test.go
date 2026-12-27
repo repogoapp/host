@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -151,5 +152,14 @@ func TestStatusSeparatesAppAndEnvironmentVersions(t *testing.T) {
 	status := newService(reading{}).Status()
 	if status.Version != "1.2.3" || status.HostVersion != "0.1.59" {
 		t.Fatalf("version %q, host version %q", status.Version, status.HostVersion)
+	}
+}
+
+func TestSwiftPreviewCapability(t *testing.T) {
+	for _, supported := range []bool{true, false} {
+		s := New(Deps{SavedName: noName, Power: reading{}, Relay: func() bool { return false }, ReadDevice: func() Device { return studio }, SwiftPreview: func() bool { return supported }})
+		if slices.Contains(s.Status().Capabilities, CapabilitySwiftPreview) != supported {
+			t.Fatalf("support = %v", supported)
+		}
 	}
 }
