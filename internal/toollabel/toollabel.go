@@ -28,7 +28,7 @@ type Label struct {
 // label. Every row carries it, so ids and names only; the input and output
 // are the call's sheet's.
 type Metadata struct {
-	// Agent is the agent whose chat the call started or waited on, by kind;
+	// Agent is the agent whose chat the call started, waited on or messaged, by kind;
 	// ModelLabel is the model it runs on, as a phone shows it.
 	Agent      string `json:"agent,omitempty"`
 	ModelLabel string `json:"model_label,omitempty"`
@@ -392,9 +392,10 @@ func fallback(name string) Label {
 	return New(KindTool, "Running "+label, "Ran "+label, label+" attempted")
 }
 
-// agentChat labels RepoGo's own calls that start another agent's chat and
-// wait on it. The server's slug is the user's, so only the tool is matched;
-// a start that names no agent is an ordinary MCP call.
+// agentChat labels RepoGo's own calls that start another agent's chat, wait on
+// it and message it. The server's slug is the user's, so only the tool is
+// matched; a start that names no agent is an ordinary MCP call, and a message
+// reads as one but names its chat.
 func agentChat(name string, args map[string]any) (Label, bool) {
 	if !strings.HasPrefix(name, "mcp__") {
 		return Label{}, false
@@ -409,6 +410,11 @@ func agentChat(name string, args map[string]any) (Label, bool) {
 		label := New(KindWait, "Waiting for an agent", "Waited for an agent", "Waiting for an agent failed")
 		label.Metadata.TurnID = String(args, "turn_id")
 		return label, true
+	case strings.HasSuffix(name, "__chats_send"):
+		label, ok := mcp(name)
+		label.Metadata.ChatID = String(args, "chat_id")
+		label.Metadata.Agent, _, _ = strings.Cut(label.Metadata.ChatID, ":")
+		return label, ok
 	}
 	return Label{}, false
 }

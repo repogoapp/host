@@ -85,12 +85,14 @@ func TestSharedVocabulary(t *testing.T) {
 }
 
 // A chat started or waited on reads as its agent, under any server slug; a
-// start without an agent stays an MCP call.
+// start without an agent stays an MCP call, and a message names its chat.
 func TestAgentChats(t *testing.T) {
 	start := New(KindAgent, "Calling Claude", "Claude", "Failed to call Claude")
 	start.Metadata.Agent = "claude"
 	wait := New(KindWait, "Waiting for an agent", "Waited for an agent", "Waiting for an agent failed")
 	wait.Metadata.TurnID = "t1"
+	send := New(KindMCP, "Chats send · repogo", "Chats send · repogo", "Chats send attempted")
+	send.Metadata = Metadata{Agent: "codex", ChatID: "codex:s1"}
 	for _, tc := range []struct {
 		name, input string
 		want        Label
@@ -98,6 +100,7 @@ func TestAgentChats(t *testing.T) {
 		{"mcp__repogo__chats_start", `{"agent":"claude","turn":{"prompt":"hi"}}`, start},
 		{"mcp__claude_ai_RepoGo__chats_start", `{"agent":"claude"}`, start},
 		{"mcp__repogo__chats_wait", `{"turn_id":"t1"}`, wait},
+		{"mcp__repogo__chats_send", `{"chat_id":"codex:s1","turn":{"prompt":"hi"}}`, send},
 		{"mcp__repogo__chats_start", `{}`,
 			New(KindMCP, "Chats start · repogo", "Chats start · repogo", "Chats start attempted")},
 		{"mcp__repogo__chats_list", `{"agent":"claude"}`,
