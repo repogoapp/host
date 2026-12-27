@@ -269,11 +269,28 @@ func TestLiveHTMLNeedsHTMLAndCards(t *testing.T) {
 	}
 }
 
+// TestHTMLExtrasNeedAnAppThatHasThem keeps an app whose pages lack the
+// --theme-* variables or Chart.js from hearing of them.
+func TestHTMLExtrasNeedAnAppThatHasThem(t *testing.T) {
+	for feature, told := range map[string]string{"html_theme": "--theme-accent", "html_charts": "Chart.js"} {
+		for _, has := range []bool{false, true} {
+			features := map[string]int{"markdown": 1, "html": 1}
+			if has {
+				features[feature] = 1
+			}
+			prompt := clientprompt.For(device.Client{Features: features}, clientprompt.NoPlugins, nil)
+			if got := strings.Contains(prompt, told); got != has {
+				t.Errorf("%s %v: told = %v", feature, has, got)
+			}
+		}
+	}
+}
+
 // TestWritesTheAppsPrompt keeps what an agent started from the app gets added
 // to its system prompt, joined as host.New's Instructions joins it, in a
 // project with plugins and MCP servers, so a change to it reads as a diff.
 func TestWritesTheAppsPrompt(t *testing.T) {
-	app := device.Client{Platform: "ios", Features: map[string]int{"markdown": 1, "mermaid": 1, "svg": 1, "html": 1, "math": 1, "cards": 1, "plugins": 1, "mcp": 1, "repogo": 1}}
+	app := device.Client{Platform: "ios", Features: map[string]int{"markdown": 1, "mermaid": 1, "svg": 1, "html": 1, "html_theme": 1, "html_charts": 1, "math": 1, "cards": 1, "plugins": 1, "mcp": 1, "repogo": 1}}
 	prompt := repogomcp.ChatsPrompt(false) + clientprompt.For(app, clientprompt.HasPlugins, []string{"linear", "vercel"})
 	testhost.Golden(t, "testdata/app.md", []byte(prompt), *update, "run: go test ./internal/clientprompt -update")
 }

@@ -63,7 +63,8 @@ export type Repogo = {
 
   /**
    * Calls `apply` with the app's theme now and on every change. Returns a
-   * function that stops it. On a plugin's page; a chat reply has no theme to give yet.
+   * function that stops it. On a plugin's page; one in a chat
+   * reply has the colors as `--theme-*` CSS variables instead.
    */
   onTheme(apply: (theme: Record<string, unknown>) => void): () => void;
 

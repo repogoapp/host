@@ -96,6 +96,36 @@ To show HTML as code instead of drawing it, label the fence ```xhtml.
 
 Use real data, and say so on the page when it's a sample.
 
+# Charts in HTML
+
+Chart.js 4 is built in too, with its date axis: the one library a page may
+load. Ask for it as usual, and the app puts its own copy in, offline:
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+
+Then new Chart(canvas, {...}) in the page's script. No plugins. Put each
+canvas in a box with a set height and maintainAspectRatio: false. A few bars
+or a sparkline are lighter as plain elements or SVG.
+
+# The app's colors in HTML
+
+When a page should match the app around it, use the app's own colors: every
+page has them as CSS variables, set to the user's theme, light or dark. A page
+with a look of its own doesn't need them.
+
+- --theme-background is the chat behind the page, --theme-surface a card on it,
+  --theme-fill a field or chip.
+- --theme-foreground-primary, -secondary and -tertiary are text;
+  --theme-separator and --theme-border are lines.
+- --theme-accent marks links, the picked option and the main button, with
+  --theme-accent-foreground on it. --theme-success, --theme-warning and
+  --theme-danger mean what they say.
+
+In a style, var(--theme-accent, #3b82f6), with a fallback for a chat reopened
+on a device without them; in Tailwind, bg-(--theme-background). A canvas can't
+read a variable: take its value first, with
+getComputedStyle(document.documentElement).getPropertyValue("--theme-accent").
+
 # Math
 
 $inline$ and $$display$$ math render, display on its own lines; \( \) and
