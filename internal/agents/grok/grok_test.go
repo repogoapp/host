@@ -401,6 +401,60 @@ func TestTerminalSessionsAreListedAndRead(t *testing.T) {
 	}
 }
 
+// A thought with no call beside it is read as a loose one, whether the log is
+// read whole or as grok writes it, one row at a time. The log's last thought
+// waits for what follows it.
+func TestThoughtsWithNoCallBesideThemAreReadApart(t *testing.T) {
+	log := func() []agent.Event {
+		return []agent.Event{
+			{Kind: agent.EventUserMessage, TurnID: "1", Text: "hi"},
+			{Kind: agent.EventReasoning, Text: "alone"},
+			{Kind: agent.EventText, Text: "Looking."},
+			{Kind: agent.EventReasoning, Text: "between"},
+			{Kind: agent.EventText, Text: "Still."},
+			{Kind: agent.EventReasoning, Text: "be"},
+			{Kind: agent.EventReasoning, Text: "side"},
+			{Kind: agent.EventToolCall, Tool: &agent.ToolCall{CallID: "a", Name: "read_file"}},
+			{Kind: agent.EventToolResult, Tool: &agent.ToolCall{CallID: "a"}},
+			{Kind: agent.EventReasoning, Text: "after"},
+			{Kind: agent.EventText, Text: "Found."},
+			{Kind: agent.EventReasoning, Text: "listing"},
+			{Kind: agent.EventToolCall, Tool: &agent.ToolCall{CallID: "b", Name: "todo_write"}},
+			{Kind: agent.EventText, Text: "Done."},
+			{Kind: agent.EventReasoning, Text: "last"},
+		}
+	}
+	rows := func(events []agent.Event) string {
+		var out []string
+		for _, e := range events {
+			if e.TurnID != "1" {
+				t.Errorf("no turn on %+v", e)
+			}
+			if e.Tool != nil {
+				out = append(out, string(e.Kind)+":"+e.Tool.CallID)
+				continue
+			}
+			if e.Kind == agent.EventThought {
+				e.Text = "(" + e.Text + ")"
+			}
+			out = append(out, e.Text)
+		}
+		return strings.Join(out, " | ")
+	}
+	want := "hi | (alone) | Looking. | (between) | Still. | beside | tool_call:a | tool_result:a | after | Found. | tool_call:b | (listing) | Done."
+	if got := rows((&joiner{}).apply(log())); got != want {
+		t.Fatalf("whole: %s", got)
+	}
+	var streamed []agent.Event
+	j := &joiner{}
+	for _, e := range log() {
+		streamed = append(streamed, j.apply([]agent.Event{e})...)
+	}
+	if got := rows(streamed); got != want {
+		t.Fatalf("streamed: %s", got)
+	}
+}
+
 // A session grok opened for the catalog, or never prompted, isn't a chat.
 func TestUnpromptedSessionsAreLeftOut(t *testing.T) {
 	p := New(agent.Dependencies{Root: t.TempDir()})
@@ -464,8 +518,30 @@ func TestBillingBecomesTheCreditWindow(t *testing.T) {
 	if u, err := billingUsage([]byte(legacy), now); err != nil || u.Windows[0].UsedPercent != 25 || u.Windows[0].Label != "31d" {
 		t.Fatalf("legacy %+v %v", u, err)
 	}
+	// xAI's answer right after a reset, before anything is spent.
+	fresh := `{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-12-10T00:00:00Z","end":"2026-12-17T00:00:00Z"},"isUnifiedBillingUser":true},"subscription_tier":"SuperGrok"}`
+	if u, err := billingUsage([]byte(fresh), now); err != nil || !u.Available || u.Windows[0].UsedPercent != 0 || u.Windows[0].ResetsAt == 0 {
+		t.Fatalf("fresh period %+v %v", u, err)
+	}
+	if _, err := billingUsage([]byte(`{"config":{}}`), now); err == nil {
+		t.Error("an account with no period read as usage")
+	}
 	if _, err := billingUsage([]byte(`{"config":null}`), now); err == nil {
 		t.Error("no config read as usage")
+	}
+}
+
+// A prompt of three model calls, as grok 1.0.116 answers it.
+func TestPromptTokensComeFromTheResultsMeta(t *testing.T) {
+	models := `{"modelState":{"availableModels":[{"modelId":"grok-4.5","_meta":{"totalContextTokens":1}},{"modelId":"grok-4.7","_meta":{"totalContextTokens":256000}}]}}`
+	result := `{"totalTokens":24830,"modelId":"grok-4.7","inputTokens":24810,"usage":{"inputTokens":74072,"outputTokens":149,"cachedReadTokens":51328,"cacheCreationTokens":0,"costUsdTicks":720460000}}`
+	got := promptUsage([]byte(models), []byte(result))
+	want := agent.Usage{InputTokens: 22744, OutputTokens: 149, CacheReadTokens: 51328, CostUSD: 0.072046, ContextUsed: 24830, ContextSize: 256000}
+	if got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	if got := promptUsage(nil, []byte(result)); got.ContextUsed != 24830 || got.ContextSize != 0 {
+		t.Fatalf("no model list: %+v", got)
 	}
 }
 

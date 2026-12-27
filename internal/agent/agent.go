@@ -130,8 +130,12 @@ const (
 	// transcript: the store adds these rows (store.ChatEvent).
 	EventChatEvent EventKind = "chat_event"
 
-	EventText         EventKind = "text"
-	EventReasoning    EventKind = "reasoning"
+	EventText      EventKind = "text"
+	EventReasoning EventKind = "reasoning"
+	// A thought with no tool call beside it, from an agent that thinks before
+	// every reply (grok): the apps keep it in the turn's work row, not as a
+	// row of its own. Live, it is an EventReasoning like any other.
+	EventThought      EventKind = "thought"
 	EventToolCall     EventKind = "tool_call"
 	EventToolResult   EventKind = "tool_result"
 	EventTurnFinished EventKind = "turn_finished"

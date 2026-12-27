@@ -52,6 +52,8 @@ type chatInfo struct {
 	// Model and ModelName are the newest turn's.
 	Model, ModelName string
 	ModelAt          time.Time
+	// ContextUsed and ContextSize are the newest finished turn's that has them.
+	ContextUsed, ContextSize int64
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
@@ -96,7 +98,7 @@ func scan(path string, fn func(line)) error {
 	return sc.Err()
 }
 
-// readInfo reads a transcript's chat line, newest session and newest title.
+// readInfo reads a transcript's chat line and the newest of the rest.
 func readInfo(path string) (chatInfo, error) {
 	var info chatInfo
 	err := scan(path, func(l line) {
@@ -110,6 +112,10 @@ func readInfo(path string) (chatInfo, error) {
 		case lineModel:
 			info.Model, info.ModelName = l.Model, l.ModelName
 			info.ModelAt, _ = time.Parse(time.RFC3339Nano, l.At)
+		case lineEvent:
+			if l.Event != nil && l.Event.Usage != nil && l.Event.Usage.ContextUsed > 0 {
+				info.ContextUsed, info.ContextSize = l.Event.Usage.ContextUsed, l.Event.Usage.ContextSize
+			}
 		}
 	})
 	return info, err

@@ -96,7 +96,7 @@ func fakeAgent() {
 			if os.Getenv("REPOGO_FAKE_ACP_FORK") == "1" {
 				caps["sessionCapabilities"] = map[string]any{"fork": map[string]any{}}
 			}
-			reply(f.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": caps})
+			reply(f.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": caps, "_meta": map[string]any{"window": 200}})
 		case "session/fork":
 			var p sessionParams
 			_ = json.Unmarshal(f.Params, &p)
@@ -200,6 +200,27 @@ func fakeAgent() {
 				var r grokExitPlanResult
 				_ = json.Unmarshal(next("903", "").Result, &r)
 				chunk(r.Outcome)
+			case text == "thoughts":
+				think := func(text string) {
+					update(map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": text}})
+				}
+				call := func(id, title string) {
+					update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "title": title, "status": "completed", "rawInput": map[string]any{"n": 1}})
+				}
+				think("before text")
+				chunk("Looking.")
+				think("before ")
+				think("a call")
+				call("c1", "look")
+				think("after a call")
+				chunk("Found.")
+				think("before a list")
+				call("c2", "list")
+				chunk("Done.")
+				think("at the end")
+			case text == "tokens":
+				reply(f.ID, map[string]any{"stopReason": "end_turn", "_meta": map[string]any{"in": 5, "full": 20}})
+				continue
 			case text == "session":
 				chunk(session)
 			case text == "pid":
@@ -399,6 +420,70 @@ func TestNewChatStreamsAndKeepsItsTranscript(t *testing.T) {
 	second := send(t, again, agent.TurnRequest{Cwd: dir, Prompt: "hello"}, allowAll)
 	if second.err != nil || len(second.asked) != 0 || second.chat == first.chat {
 		t.Fatalf("second chat: err %v asked %+v", second.err, second.asked)
+	}
+}
+
+// With Shows set, a thought with no call the apps show beside it is kept as a
+// loose one; unset, every thought is kept as reasoning. Live, all are reasoning.
+func TestThoughtsWithNoCallBesideThemAreKeptApart(t *testing.T) {
+	dir, root := project(t)
+	p := provider(t, root)
+	thoughts := func(events []agent.Event) string {
+		var out []string
+		for _, e := range events {
+			switch {
+			case e.Kind == agent.EventReasoning || e.Kind == agent.EventText:
+				out = append(out, e.Text)
+			case e.Kind == agent.EventThought:
+				out = append(out, "("+e.Text+")")
+			case e.Kind == agent.EventToolCall:
+				out = append(out, "["+e.Tool.Name+"]")
+			}
+		}
+		return strings.Join(out, " | ")
+	}
+	all := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "thoughts"}, allowAll)
+	if got := thoughts(history(t, p, all.chat)); all.err != nil || !strings.HasPrefix(got, "before text | Looking.") || !strings.HasSuffix(got, "at the end") {
+		t.Fatalf("unset: %s %v", got, all.err)
+	}
+	p.cfg.Shows = func(call agent.ToolCall) bool { return call.Name != "list" }
+	some := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "thoughts"}, allowAll)
+	live := "before text | Looking. | before  | a call | [look] | after a call | Found. | before a list | [list] | Done. | at the end"
+	if got := thoughts(some.events); some.err != nil || got != live {
+		t.Fatalf("live: %s %v", got, some.err)
+	}
+	want := "(before text) | Looking. | before a call | [look] | after a call | Found. | [list] | (before a list) | Done. | (at the end)"
+	if got := thoughts(history(t, p, some.chat)); got != want {
+		t.Fatalf("kept: %s", got)
+	}
+}
+
+// An agent that counts tokens in its result's _meta has them read there, and
+// the chat keeps the newest context a turn reported.
+func TestTokensInTheResultsMetaReachTheTurnAndTheChat(t *testing.T) {
+	dir, root := project(t)
+	p := provider(t, root)
+	p.cfg.Usage = func(agentMeta, result json.RawMessage) agent.Usage {
+		var a struct{ Window int64 }
+		var r struct{ In, Full int64 }
+		_ = json.Unmarshal(agentMeta, &a)
+		_ = json.Unmarshal(result, &r)
+		return agent.Usage{InputTokens: r.In, ContextUsed: r.Full, ContextSize: a.Window}
+	}
+	got := send(t, p, agent.TurnRequest{Cwd: dir, Prompt: "tokens"}, allowAll)
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if u := got.result.Usage; u.InputTokens != 5 || u.ContextUsed != 20 || u.ContextSize != 200 {
+		t.Fatalf("usage %+v", u)
+	}
+	// A turn that reports none leaves the chat's last reading.
+	if next := send(t, p, agent.TurnRequest{Cwd: dir, SessionID: got.chat, Prompt: "session"}, allowAll); next.err != nil {
+		t.Fatal(next.err)
+	}
+	metas, err := p.sessions.List()
+	if err != nil || len(metas) != 1 || metas[0].ContextUsed != 20 || metas[0].ContextSize != 200 {
+		t.Fatalf("chats %+v %v", metas, err)
 	}
 }
 

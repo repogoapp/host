@@ -167,6 +167,37 @@ func TestStreamBreaksParagraphAroundToolCalls(t *testing.T) {
 	}
 }
 
+// A turn that opens with a thought says so until its first text or tool call,
+// and doesn't go back to thinking after.
+func TestStreamSaysTheAgentIsThinkingUntilItDoesSomething(t *testing.T) {
+	for _, first := range []agent.Event{
+		{Kind: agent.EventText, Text: "Hi"},
+		{Kind: agent.EventToolCall, Tool: &agent.ToolCall{CallID: "t1", Name: "Read"}},
+	} {
+		m, turns, cap, _ := streamHarness(t)
+		m.StreamTurn("claude:s1", "turn-1", "")
+		turns.ch <- agent.Event{Kind: agent.EventTurnStarted, At: 1}
+		turns.ch <- agent.Event{Kind: agent.EventReasoning, Text: "hmm", At: 2}
+		testwait.For(t, "thinking", func() bool { return cap.last().Thinking && cap.last().FirstFrameAt == 2 })
+		turns.ch <- first
+		testwait.For(t, "work after "+string(first.Kind), func() bool { return !cap.last().Thinking })
+		turns.ch <- agent.Event{Kind: agent.EventReasoning, Text: "more"}
+		turns.ch <- agent.Event{Kind: agent.EventText, Text: "Done"}
+		turns.ch <- agent.Event{Kind: agent.EventTurnFinished}
+		testwait.For(t, "the end", func() bool { return cap.last().Done })
+		changes := 0
+		all := cap.all()
+		for i := 1; i < len(all); i++ {
+			if all[i].Thinking != all[i-1].Thinking {
+				changes++
+			}
+		}
+		if changes != 2 {
+			t.Errorf("%s: thinking changed %d times, want on then off", first.Kind, changes)
+		}
+	}
+}
+
 // Nothing should be sent to a device that is not watching this chat.
 func TestStreamOnlyReachesWatchersOfThatChat(t *testing.T) {
 	m, turns, cap, caller := streamHarness(t)

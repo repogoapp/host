@@ -214,7 +214,7 @@ func streamTexts(msgs []store.Message) map[string]string {
 			}
 			breakPending[m.Turn] = false
 			b.WriteString(m.Text)
-		case agent.EventReasoning, agent.EventToolCall:
+		case agent.EventReasoning, agent.EventThought, agent.EventToolCall:
 			breakPending[m.Turn] = true
 		}
 	}

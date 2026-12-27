@@ -53,6 +53,7 @@ func (s *Sessions) List() ([]session.Meta, error) {
 			ID: strings.TrimSuffix(filepath.Base(f.Path), ".jsonl"), Agent: s.kind,
 			Cwd: infos[i].Cwd, Title: infos[i].Title, Path: f.Path,
 			Model: infos[i].Model, ModelLabel: infos[i].ModelName, ModelAt: infos[i].ModelAt,
+			ContextUsed: infos[i].ContextUsed, ContextSize: infos[i].ContextSize,
 			UpdatedAt: f.Info.ModTime(), SizeBytes: f.Info.Size(),
 		})
 	}

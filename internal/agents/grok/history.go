@@ -172,24 +172,46 @@ func parseUpdate(l logLine) ([]agent.Event, string) {
 
 // joiner gives grok's rows the turn of the prompt before them, joins text
 // and thinking streamed in chunks, keeps one row per tool call with its
-// fullest input, and one result per call. It keeps its state across reads
-// of a streaming log.
+// fullest input, and one result per call. A thought with no call beside it
+// that the apps show becomes an agent.EventThought, as a live turn keeps it
+// (acp.Config.Shows). It keeps its state across reads of a streaming log.
 type joiner struct {
-	turn  string
-	calls map[string]*agent.ToolCall
-	done  map[string]bool
+	// held is a thought waiting to see which it is, so the log's last one
+	// isn't read until something follows it; hasTool is set once a call the
+	// apps show has come since the last text.
+	held    *agent.Event
+	hasTool bool
+	turn    string
+	calls   map[string]*agent.ToolCall
+	done    map[string]bool
 }
 
 func (j *joiner) apply(events []agent.Event) []agent.Event {
 	if j.calls == nil {
 		j.calls, j.done = map[string]*agent.ToolCall{}, map[string]bool{}
 	}
-	out := events[:0]
+	// Not in place: a thought held since the last read adds a row to this one.
+	out := make([]agent.Event, 0, len(events)+1)
 	for _, e := range events {
 		if e.TurnID != "" {
 			j.turn = e.TurnID
 		} else {
 			e.TurnID = j.turn
+		}
+		if e.Kind == agent.EventReasoning && !j.hasTool {
+			if j.held == nil {
+				j.held = &e
+			} else {
+				j.held.Text += e.Text
+			}
+			continue
+		}
+		if e.Kind != agent.EventToolCall && e.Kind != agent.EventToolResult && e.Kind != agent.EventReasoning {
+			if j.held != nil {
+				j.held.Kind = agent.EventThought
+				out = append(out, *j.held)
+			}
+			j.held, j.hasTool = nil, false
 		}
 		switch {
 		case e.Kind == agent.EventToolCall && e.Tool != nil:
@@ -206,6 +228,12 @@ func (j *joiner) apply(events []agent.Event) []agent.Event {
 			call := *e.Tool
 			j.calls[call.CallID] = &call
 			e.Tool = &call
+			if shows(call) {
+				if j.held != nil {
+					out = append(out, *j.held)
+				}
+				j.held, j.hasTool = nil, true
+			}
 		case e.Kind == agent.EventToolResult && e.Tool != nil:
 			if j.done[e.Tool.CallID] {
 				continue

@@ -30,10 +30,16 @@ type turnState struct {
 	read func(call agent.ToolCall) (Tool, bool)
 	// toolName is the Config's, reading a call's tool from its _meta.
 	toolName func(meta, input json.RawMessage) string
+	// shows is the Config's; hasTool is set once it has shown a call since the
+	// last text, and until then thoughts wait in reasoning.
+	shows   func(call agent.ToolCall) bool
+	hasTool bool
 	// output is the Config's for this chat's session; fills is the results
 	// still waiting on it, which the turn lets finish before it ends.
 	output func(tool string, input json.RawMessage, sent string) (string, bool)
 	fills  sync.WaitGroup
+	// usageIn is the Config's Usage with this process's _meta; nil when unset.
+	usageIn func(result json.RawMessage) agent.Usage
 
 	mu        sync.Mutex
 	text      strings.Builder
@@ -56,7 +62,7 @@ func (t *turnState) steer(text string, send func() <-chan promptAnswer) error {
 	if t.sealed {
 		return errors.New("the turn has ended")
 	}
-	t.flushReasoning()
+	t.endRun()
 	t.flushText()
 	t.write(agent.Event{Kind: agent.EventUserMessage, Text: text})
 	t.steers = append(t.steers, send())
@@ -96,7 +102,7 @@ func (t *turnState) update(u update) {
 	switch u.SessionUpdate {
 	case updateMessage:
 		if text := blockText(u.Content); text != "" {
-			t.flushReasoning()
+			t.endRun()
 			t.text.WriteString(text)
 			t.io.Emit(agent.Event{Kind: agent.EventText, Text: text})
 		}
@@ -147,7 +153,12 @@ func (t *turnState) tool(u update) {
 	finished := st.status == statusCompleted || st.status == statusFailed
 	if !st.announced && (len(st.call.Input) > 0 || st.status != statusPending || finished) {
 		t.flushText()
-		t.flushReasoning()
+		if t.holding() && t.shows(st.call) {
+			t.hasTool = true
+		}
+		if !t.holding() {
+			t.flushReasoning(agent.EventReasoning)
+		}
 		st.announced = true
 		// Only a result row has no input.
 		input := st.call.Input
@@ -305,11 +316,25 @@ func (t *turnState) flushText() {
 	}
 }
 
-func (t *turnState) flushReasoning() {
+func (t *turnState) flushReasoning(kind agent.EventKind) {
 	if t.reasoning.Len() > 0 {
-		t.write(agent.Event{Kind: agent.EventReasoning, Text: t.reasoning.String()})
+		t.write(agent.Event{Kind: kind, Text: t.reasoning.String()})
 		t.reasoning.Reset()
 	}
+}
+
+// holding reports that thoughts wait for a call the apps show.
+func (t *turnState) holding() bool { return t.shows != nil && !t.hasTool }
+
+// endRun ends a run of thoughts and calls, at text, a prompt or the turn's
+// end. Thoughts still held had no call beside them.
+func (t *turnState) endRun() {
+	kind := agent.EventReasoning
+	if t.holding() {
+		kind = agent.EventThought
+	}
+	t.flushReasoning(kind)
+	t.hasTool = false
 }
 
 // finish writes what is still buffered once the prompt has its answer, after
@@ -318,7 +343,7 @@ func (t *turnState) finish() {
 	t.fills.Wait()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.flushReasoning()
+	t.endRun()
 	t.flushText()
 }
 
@@ -335,12 +360,24 @@ func (t *turnState) name(title string) {
 }
 
 // count adds a prompt's tokens to the turn's.
-func (t *turnState) count(u *promptUsage) {
+func (t *turnState) count(r promptResult) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.usageIn != nil && len(r.Meta) > 0 {
+		u := t.usageIn(r.Meta)
+		t.usage.InputTokens += u.InputTokens
+		t.usage.OutputTokens += u.OutputTokens
+		t.usage.CacheReadTokens += u.CacheReadTokens
+		t.usage.CacheCreationTokens += u.CacheCreationTokens
+		t.usage.CostUSD += u.CostUSD
+		if u.ContextUsed > 0 {
+			t.usage.ContextUsed, t.usage.ContextSize = u.ContextUsed, u.ContextSize
+		}
+	}
+	u := r.Usage
 	if u == nil {
 		return
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	t.usage.InputTokens += u.InputTokens
 	t.usage.OutputTokens += u.OutputTokens
 	t.usage.CacheReadTokens += u.CachedReadTokens

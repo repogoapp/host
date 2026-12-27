@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/agentusage"
 )
 
@@ -83,7 +84,8 @@ type cents struct {
 
 // billingUsage reads the answer as one window: the period's credits spent,
 // resetting when the period ends. An older server names a monthly budget
-// and what was used of it instead of a percent.
+// and what was used of it instead of a percent. xAI leaves the percent out
+// while it is zero, as it is right after a reset.
 func billingUsage(raw []byte, now time.Time) (agentusage.Usage, error) {
 	var b billing
 	if err := json.Unmarshal(raw, &b); err != nil {
@@ -99,6 +101,8 @@ func billingUsage(raw []byte, now time.Time) (agentusage.Usage, error) {
 		used = *c.CreditUsagePercent
 	case c.MonthlyLimit != nil && c.MonthlyLimit.Val > 0 && c.Used != nil:
 		used = 100 * float64(c.Used.Val) / float64(c.MonthlyLimit.Val)
+	case c.MonthlyLimit == nil && c.CurrentPeriod != nil && c.CurrentPeriod.End != "":
+		used = 0
 	}
 	if used < 0 {
 		return agentusage.Usage{}, errors.New("grok's billing names no usage")
@@ -142,4 +146,58 @@ func periodOf(kind, start, end string) (int64, string) {
 	}
 	minutes := int64(to.Sub(from) / time.Minute)
 	return minutes, agentusage.WindowLabel(minutes, "Monthly")
+}
+
+// costTicks is how many of grok's costUsdTicks make a dollar.
+const costTicks = 1e10
+
+// promptUsage is a prompt's tokens and cost, from its result's _meta: usage
+// adds up every model call it made, cached input included, and totalTokens
+// is what the session's context holds after the last. The window is the
+// model's, from the list grok's initialize answers with.
+func promptUsage(agentMeta, result json.RawMessage) agent.Usage {
+	var r struct {
+		TotalTokens int64  `json:"totalTokens"`
+		ModelID     string `json:"modelId"`
+		Usage       struct {
+			Input      int64   `json:"inputTokens"`
+			Output     int64   `json:"outputTokens"`
+			CacheRead  int64   `json:"cachedReadTokens"`
+			CacheWrite int64   `json:"cacheCreationTokens"`
+			CostTicks  float64 `json:"costUsdTicks"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(result, &r) != nil {
+		return agent.Usage{}
+	}
+	u := r.Usage
+	return agent.Usage{
+		InputTokens:  max(0, u.Input-u.CacheRead-u.CacheWrite),
+		OutputTokens: u.Output, CacheReadTokens: u.CacheRead, CacheCreationTokens: u.CacheWrite,
+		CostUSD:     u.CostTicks / costTicks,
+		ContextUsed: r.TotalTokens, ContextSize: contextWindow(agentMeta, r.ModelID),
+	}
+}
+
+// contextWindow is model's window in tokens, or 0 when grok doesn't say.
+func contextWindow(agentMeta json.RawMessage, model string) int64 {
+	var m struct {
+		ModelState struct {
+			AvailableModels []struct {
+				ModelID string `json:"modelId"`
+				Meta    struct {
+					TotalContextTokens int64 `json:"totalContextTokens"`
+				} `json:"_meta"`
+			} `json:"availableModels"`
+		} `json:"modelState"`
+	}
+	if json.Unmarshal(agentMeta, &m) != nil {
+		return 0
+	}
+	for _, a := range m.ModelState.AvailableModels {
+		if a.ModelID == model {
+			return a.Meta.TotalContextTokens
+		}
+	}
+	return 0
 }

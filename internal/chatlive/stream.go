@@ -193,17 +193,26 @@ func (st *streamState) apply(event agent.Event) bool {
 			st.text.WriteString(event.Text)
 		}
 		st.dirty = true
+		st.timing.Thinking = false
 		if st.leading {
 			st.leading = false
 			st.timing.noteFirstFrame(event.At)
 			st.push(false)
 		}
 
-	case agent.EventReasoning, agent.EventToolCall:
+	case agent.EventReasoning:
 		// Thinking and tool use are the agent working: the first one flips the
-		// client from "Waiting" to "Working" at once.
+		// client from "Waiting" at once.
 		st.breakPending = true
 		if st.timing.noteFirstFrame(event.At) {
+			st.timing.Thinking = true
+			st.push(false)
+		}
+
+	case agent.EventToolCall:
+		st.breakPending = true
+		if st.timing.noteFirstFrame(event.At) || st.timing.Thinking {
+			st.timing.Thinking = false
 			st.push(false)
 		}
 
@@ -224,7 +233,7 @@ func (st *streamState) apply(event agent.Event) bool {
 	case agent.EventTurnFinished, agent.EventTurnFailed:
 		// One last snapshot so the final words do not wait for the file tail.
 		m.pushApproval(chatID, turnID, nil)
-		st.timing.EndedAt = event.At
+		st.timing.EndedAt, st.timing.Thinking = event.At, false
 		st.timing.StopReason = stopReason(event)
 		st.push(true)
 		m.attend(ended(chatID, turnID, st.timing.StopReason, event.Error, st.final.String(), true))
@@ -326,6 +335,10 @@ type streamTiming struct {
 	// The agent first did something — text, thinking, or a tool call. Until
 	// this the client shows "Waiting on agent"; from it, "Working for".
 	FirstFrameAt int64 `json:"first_frame_at,omitempty"`
+
+	// The agent has only thought so far: "Thinking for" rather than "Working
+	// for". Off for good at its first text or tool call.
+	Thinking bool `json:"thinking,omitempty"`
 
 	EndedAt int64 `json:"ended_at,omitempty"`
 

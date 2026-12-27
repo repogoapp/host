@@ -150,6 +150,9 @@ func TestLiveGrok(t *testing.T) {
 	if !strings.Contains(strings.ToLower(text), "pong") {
 		t.Fatalf("text %q", text)
 	}
+	if u := result.Usage; u == nil || u.OutputTokens == 0 || u.ContextUsed == 0 || u.ContextSize == 0 {
+		t.Errorf("no tokens read: %+v", u)
+	}
 
 	text, asked, _, _ := run(agent.TurnRequest{Cwd: dir, Agent: agent.KindGrok, SessionID: chat,
 		Prompt: "Create a file named hi.txt containing hi, then say done."}, "t2", nil)
@@ -168,13 +171,14 @@ func TestLiveGrok(t *testing.T) {
 	}
 
 	steered := make(chan error, 1)
-	text, _, _, _ = run(agent.TurnRequest{Cwd: dir, Agent: agent.KindGrok, SessionID: chat,
+	text, _, _, result = run(agent.TurnRequest{Cwd: dir, Agent: agent.KindGrok, SessionID: chat,
 		Prompt: "Count from 1 to 80, one number per line, nothing else."}, "t3", func(key string) {
 		steered <- p.Steer(ctx, "t3", agent.TurnRequest{ChatID: key, Prompt: "Also: after the last number, write a line that says BANANA."})
 	})
 	if err := <-steered; err != nil {
 		t.Fatalf("steer: %v", err)
 	}
+	t.Logf("steered usage %+v", result.Usage)
 	if !strings.Contains(text, "BANANA") {
 		t.Fatalf("the steer wasn't followed: %q", text[max(0, len(text)-200):])
 	}

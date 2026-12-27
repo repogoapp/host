@@ -10,6 +10,7 @@
     "done": true,
     "started_at": 1,
     "first_frame_at": 1,
+    "thinking": true,
     "ended_at": 1,
     "stop_reason": "stop_reason",
     "epoch": "epoch",

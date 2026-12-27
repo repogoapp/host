@@ -70,6 +70,17 @@ type Config struct {
 	// the text to keep, and false while the record hasn't the result yet
 	// (asked again for a moment, then the text ACP sent is kept).
 	Output func(session, tool string, input json.RawMessage, sent string) (string, bool)
+	// Shows reports whether the apps draw a row for a call. Set, a thought
+	// with no such call beside it, before the next text, is kept as an
+	// agent.EventThought, for an agent that thinks before every reply (grok),
+	// whose thoughts would each be a row of their own; nil keeps every
+	// thought as reasoning.
+	Shows func(call agent.ToolCall) bool
+	// Usage reads a prompt's tokens from its result's _meta, for an agent that
+	// counts them there and not in the result's usage; agentMeta is
+	// initialize's _meta. Its context replaces the turn's last one, and the
+	// rest is added up.
+	Usage func(agentMeta, result json.RawMessage) agent.Usage
 	// Adopt finds a chat the agent started outside RepoGo (in a terminal), by
 	// the agent's own session id: the folder it ran in. A turn sent to one
 	// makes it RepoGo's, reopening the agent's session.

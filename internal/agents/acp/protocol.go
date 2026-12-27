@@ -63,6 +63,7 @@ type initializeResult struct {
 	AuthMethods       []struct {
 		ID string `json:"id"`
 	} `json:"authMethods"`
+	Meta json.RawMessage `json:"_meta"`
 }
 
 type agentCapabilities struct {
@@ -182,10 +183,12 @@ const (
 )
 
 // promptResult's Usage is the prompt's tokens, where the agent counts them
-// (Antigravity does; ACP has it as an unstable field).
+// (Antigravity does; ACP has it as an unstable field). Meta is the agent's
+// own, which Config.Usage reads.
 type promptResult struct {
-	StopReason string       `json:"stopReason"`
-	Usage      *promptUsage `json:"usage"`
+	StopReason string          `json:"stopReason"`
+	Usage      *promptUsage    `json:"usage"`
+	Meta       json.RawMessage `json:"_meta"`
 }
 
 type promptUsage struct {

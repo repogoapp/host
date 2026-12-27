@@ -44,6 +44,8 @@ type agentProcess struct {
 	caps        agentCapabilities
 	// auth is the sign-in methods initialize offered.
 	auth []string
+	// meta is initialize's _meta, for Config.Usage.
+	meta json.RawMessage
 
 	mu sync.Mutex
 	// chats is each chat's session by chat key; bySession the same sessions
@@ -105,7 +107,7 @@ func (p *Provider) start(ctx context.Context, m Launch) (*agentProcess, error) {
 		proc.close()
 		return nil, failure{name: m.Name, step: "couldn't start", err: err}
 	}
-	proc.caps = init.AgentCapabilities
+	proc.caps, proc.meta = init.AgentCapabilities, init.Meta
 	for _, m := range init.AuthMethods {
 		proc.auth = append(proc.auth, m.ID)
 	}
@@ -407,12 +409,15 @@ func (proc *agentProcess) prompt(ctx context.Context, cs *chatSession, req agent
 		return agent.Result{}, err
 	}
 	t := &turnState{ctx: ctx, io: io, file: cs.file, workdir: proc.workdir, allows: allows,
-		read: cfg.Tool, toolName: cfg.ToolName, tools: map[string]*toolState{}}
+		read: cfg.Tool, toolName: cfg.ToolName, shows: cfg.Shows, tools: map[string]*toolState{}}
 	if output := cfg.Output; output != nil {
 		session := cs.id
 		t.output = func(tool string, input json.RawMessage, sent string) (string, bool) {
 			return output(session, tool, input, sent)
 		}
+	}
+	if usage := cfg.Usage; usage != nil {
+		t.usageIn = func(result json.RawMessage) agent.Usage { return usage(proc.meta, result) }
 	}
 	proc.mu.Lock()
 	if cs.turn != nil {
@@ -434,7 +439,7 @@ func (proc *agentProcess) prompt(ctx context.Context, cs *chatSession, req agent
 	for {
 		select {
 		case got = <-wait:
-			t.count(got.result.Usage)
+			t.count(got.result)
 		case <-ctx.Done():
 			_ = proc.client.Notify(call, methodCancel, cancelParams{SessionID: cs.id})
 			timer := time.NewTimer(cancelGrace)
@@ -442,7 +447,7 @@ func (proc *agentProcess) prompt(ctx context.Context, cs *chatSession, req agent
 			for _, w := range append([]<-chan promptAnswer{wait}, t.seal()...) {
 				select {
 				case a := <-w:
-					t.count(a.result.Usage)
+					t.count(a.result)
 				case <-timer.C:
 					proc.close()
 				}
@@ -457,7 +462,7 @@ func (proc *agentProcess) prompt(ctx context.Context, cs *chatSession, req agent
 		// Every prompt steered in answers once the turn ends; the newest is
 		// the one the turn ends with.
 		for _, w := range next[:len(next)-1] {
-			go func() { t.count((<-w).result.Usage) }()
+			go func() { t.count((<-w).result) }()
 		}
 		wait = next[len(next)-1]
 	}

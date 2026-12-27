@@ -607,7 +607,7 @@ func transcriptTurn(events []agent.Event) TurnObservation {
 		switch e.Kind {
 		case agent.EventTurnFinished, agent.EventTurnFailed:
 			finished = e.At
-		case agent.EventText, agent.EventReasoning, agent.EventToolCall, agent.EventToolResult:
+		case agent.EventText, agent.EventReasoning, agent.EventThought, agent.EventToolCall, agent.EventToolResult:
 			if !lifecycle {
 				finished = e.At
 			}

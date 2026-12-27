@@ -19,6 +19,7 @@ import (
 	"github.com/repogoapp/host/internal/chatwire"
 	"github.com/repogoapp/host/internal/clitool"
 	"github.com/repogoapp/host/internal/session"
+	"github.com/repogoapp/host/internal/toollabel"
 )
 
 // categoryEffort is the session option category of grok's reasoning effort.
@@ -125,6 +126,8 @@ func New(deps agent.Dependencies) *Provider {
 		Adopt:       p.adoptable,
 		Tool:        tool,
 		ToolName:    toolName,
+		Usage:       promptUsage,
+		Shows:       shows,
 		Trust:       p.trust.check,
 		// Its sign-in saved by `grok login`.
 		CallAuth: "cached_token",
@@ -277,6 +280,12 @@ func allows(cfg agent.TurnConfig, tool string) bool {
 		return true
 	}
 	return strings.HasPrefix(tool, agent.ToolsServer+"__")
+}
+
+// shows is every call but a to-do list, which the apps draw no row for.
+func shows(call agent.ToolCall) bool {
+	args, _ := toollabel.Input(call.Input)
+	return toolOf(call.Name, toollabel.String(args, "variant")) != "TodoWrite"
 }
 
 // rules is RepoGo's instructions as grok takes them on session/new: rules

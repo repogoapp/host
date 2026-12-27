@@ -139,6 +139,7 @@ Stateful, key `streaming`: the last one is handed to a device joining the room; 
 - `done` bool
 - `started_at` int (omitted when empty)
 - `first_frame_at` int (omitted when empty)
+- `thinking` bool (omitted when empty)
 - `ended_at` int (omitted when empty)
 - `stop_reason` string (omitted when empty)
 - `epoch` string
