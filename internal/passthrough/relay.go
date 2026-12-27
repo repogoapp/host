@@ -58,6 +58,9 @@ type Relay struct {
 	// Limits meter each host's phone streams: speed, a daily allowance and
 	// an idle timeout. The zero value meters nothing.
 	Limits Limits
+	// EarlyHello sends the phone's ClientHello along with a claimed spare's
+	// "ok", rather than after its "ready": one round trip to the host less.
+	EarlyHello bool
 
 	Log *slog.Logger
 
@@ -93,8 +96,14 @@ type link struct {
 // spare is a stream the host opened ahead of a phone, so a phone that
 // arrives is spliced to it at once instead of waiting on a dial-back.
 type spare struct {
-	// claim takes the channel the spare answers on.
-	claim chan chan claimed
+	claim chan claim
+}
+
+// claim is a phone taking a spare: the bytes to send with the "ok", none
+// without Relay.EarlyHello, and the channel the spare answers on.
+type claim struct {
+	hello  []byte
+	answer chan claimed
 }
 
 // claimed is a spare's answer: the stream, or none, and whether it went
@@ -216,14 +225,15 @@ func (r *Relay) handle(ctx context.Context, c net.Conn) {
 		r.serveLink(ctx, stream, ip)
 	case strings.HasSuffix(strings.ToLower(name), strings.ToLower(r.Suffix)):
 		label := name[:len(name)-len(r.Suffix)]
-		r.servePhone(ctx, stream, device.ID(strings.ToLower(label)))
+		r.servePhone(ctx, stream, hello, device.ID(strings.ToLower(label)))
 	default:
 		r.Log.Debug("passthrough: unknown server name", "name", name)
 	}
 }
 
-// servePhone asks the named host to dial back and splices the two streams.
-func (r *Relay) servePhone(ctx context.Context, phone *replayConn, id device.ID) {
+// servePhone splices the phone to one of the named host's spares, or asks the
+// host to dial back. phone reads hello first, then the rest of its stream.
+func (r *Relay) servePhone(ctx context.Context, phone *replayConn, hello []byte, id device.ID) {
 	r.mu.Lock()
 	l := r.links[id]
 	r.mu.Unlock()
@@ -235,8 +245,23 @@ func (r *Relay) servePhone(ctx context.Context, phone *replayConn, id device.ID)
 		// Logged once when it passed the cap; refused quietly until midnight UTC.
 		return
 	}
-	if host := r.takeSpare(l); host != nil {
+	if !r.EarlyHello {
+		hello = nil
+	}
+	if host := r.takeSpare(l, hello); host != nil {
 		defer host.Close()
+		// The spare already has hello, so it is skipped here and counted, as
+		// the splice counts the rest. A dial-back's splice sends it instead.
+		if _, err := io.CopyN(io.Discard, phone, int64(len(hello))); err != nil {
+			return
+		}
+		wait, err := r.take(id, r.meterOf(id), len(hello))
+		if err != nil {
+			return
+		}
+		if wait > 0 {
+			r.pause(wait)
+		}
 		phone.SetReadDeadline(time.Time{})
 		r.splice(id, phone, host)
 		return
@@ -325,7 +350,7 @@ func (r *Relay) serveLink(ctx context.Context, raw net.Conn, addr string) {
 // closes it, or the host's link drops. A claimed spare is sent "ok" and
 // handed over once the host answers "ready", which also proves it is alive.
 func (r *Relay) holdSpare(ctx context.Context, conn *tls.Conn, reader *bufio.Reader, first hostLine) {
-	s := &spare{claim: make(chan chan claimed, 1)}
+	s := &spare{claim: make(chan claim, 1)}
 	r.mu.Lock()
 	l := r.links[device.ID(first.DeviceID)]
 	if l == nil || subtle.ConstantTimeCompare([]byte(first.Token), []byte(l.spareKey)) != 1 || len(l.spares) >= maxSpares {
@@ -344,9 +369,9 @@ func (r *Relay) holdSpare(ctx context.Context, conn *tls.Conn, reader *bufio.Rea
 		heard <- err
 	}()
 	select {
-	case answer := <-s.claim:
-		got := r.handOver(conn, reader, heard)
-		answer <- got
+	case c := <-s.claim:
+		got := r.handOver(conn, reader, heard, c.hello)
+		c.answer <- got
 		if got.stream != nil {
 			<-got.stream.closed
 		}
@@ -357,21 +382,27 @@ func (r *Relay) holdSpare(ctx context.Context, conn *tls.Conn, reader *bufio.Rea
 	}
 	if !r.dropSpare(l, s) {
 		// A phone took it as it went: tell that phone to try another.
-		(<-s.claim) <- claimed{}
+		(<-s.claim).answer <- claimed{}
 	}
 }
 
 // handOver tells a claimed spare a phone is here and waits for it to answer.
 // One deadline covers the whole exchange, the write and the read of a full
 // ready line, so a host that answers with half a line can't hold the phone.
-func (r *Relay) handOver(conn *tls.Conn, reader *bufio.Reader, heard <-chan error) claimed {
+// hello follows the "ok" at once; nothing goes back to the phone before "ready".
+func (r *Relay) handOver(conn *tls.Conn, reader *bufio.Reader, heard <-chan error, hello []byte) claimed {
 	conn.SetDeadline(time.Now().Add(spareReadyTimeout))
-	if err := json.NewEncoder(conn).Encode(relayLine{OK: true}); err != nil {
+	ok, err := json.Marshal(relayLine{OK: true})
+	if err != nil {
+		return claimed{}
+	}
+	// One write, so both leave in one packet.
+	if _, err := conn.Write(append(append(ok, '\n'), hello...)); err != nil {
 		return claimed{silent: errors.Is(err, os.ErrDeadlineExceeded)}
 	}
 	// The Peek running since the spare arrived returns with the host's
 	// answer, or at the deadline.
-	err := <-heard
+	err = <-heard
 	var ready hostLine
 	if err == nil {
 		err = readLine(reader, &ready)
@@ -384,8 +415,9 @@ func (r *Relay) handOver(conn *tls.Conn, reader *bufio.Reader, heard <-chan erro
 }
 
 // takeSpare claims one of the host's spares, trying the next while one turns
-// out closed; nil when none is left, or one went unanswered.
-func (r *Relay) takeSpare(l *link) *replayConn {
+// out closed; nil when none is left, or one went unanswered. Each one tried is
+// sent hello from its start.
+func (r *Relay) takeSpare(l *link, hello []byte) *replayConn {
 	for {
 		r.mu.Lock()
 		if len(l.spares) == 0 {
@@ -396,7 +428,7 @@ func (r *Relay) takeSpare(l *link) *replayConn {
 		l.spares = l.spares[1:]
 		r.mu.Unlock()
 		answer := make(chan claimed, 1)
-		s.claim <- answer
+		s.claim <- claim{hello: hello, answer: answer}
 		switch got := <-answer; {
 		case got.stream != nil:
 			return got.stream

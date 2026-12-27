@@ -51,6 +51,7 @@ type options struct {
 	phoneRTT, hostRTT time.Duration
 	gap               time.Duration
 	each              bool
+	early             bool
 }
 
 func main() {
@@ -62,6 +63,7 @@ func main() {
 	flag.DurationVar(&o.hostRTT, "host-rtt", 0, "local relay: added round trip on the host's side")
 	flag.IntVar(&o.spares, "spares", 2, "spare streams the host holds at the relay; 0 dials back every time")
 	flag.DurationVar(&o.gap, "gap", 200*time.Millisecond, "pause between connects, as a phone's")
+	flag.BoolVar(&o.early, "early-hello", true, "local relay: send the ClientHello with a spare's ok (Relay.EarlyHello)")
 	flag.BoolVar(&o.each, "each", false, "print every connect")
 	flag.Parse()
 	if err := run(o); err != nil {
@@ -80,7 +82,7 @@ func run(o options) error {
 	var linkTLS *tls.Config
 	if o.relay == "" {
 		var err error
-		phoneAddr, hostAddr, linkTLS, err = localRelay(ctx, quiet, o.phoneRTT, o.hostRTT)
+		phoneAddr, hostAddr, linkTLS, err = localRelay(ctx, quiet, o)
 		if err != nil {
 			return err
 		}
@@ -216,7 +218,7 @@ func pinned(target string, pin [32]byte) *tls.Config {
 
 // localRelay runs the real relay here, behind two delaying proxies: one for
 // the phone's side, one for the host's.
-func localRelay(ctx context.Context, log *slog.Logger, phoneRTT, hostRTT time.Duration) (phone, host string, linkTLS *tls.Config, err error) {
+func localRelay(ctx context.Context, log *slog.Logger, o options) (phone, host string, linkTLS *tls.Config, err error) {
 	cert, _, err := selfSigned(localName)
 	if err != nil {
 		return "", "", nil, err
@@ -227,18 +229,18 @@ func localRelay(ctx context.Context, log *slog.Logger, phoneRTT, hostRTT time.Du
 	r := &passthrough.Relay{
 		Suffix: "." + localName, LinkName: localName,
 		LinkTLS:     &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13},
-		DialTimeout: 10 * time.Second, MaxWaitingPerHost: 16, Log: log,
+		DialTimeout: 10 * time.Second, MaxWaitingPerHost: 16, Log: log, EarlyHello: o.early,
 	}
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return "", "", nil, err
 	}
 	go r.Serve(ctx, lis)
-	phone, err = delayProxy(ctx, lis.Addr().String(), phoneRTT/2)
+	phone, err = delayProxy(ctx, lis.Addr().String(), o.phoneRTT/2)
 	if err != nil {
 		return "", "", nil, err
 	}
-	host, err = delayProxy(ctx, lis.Addr().String(), hostRTT/2)
+	host, err = delayProxy(ctx, lis.Addr().String(), o.hostRTT/2)
 	if err != nil {
 		return "", "", nil, err
 	}

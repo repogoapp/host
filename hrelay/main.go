@@ -57,7 +57,9 @@ func main() {
 		PingInterval:      25 * time.Second,
 		Push:              gate,
 		Limits:            hostLimits,
-		Log:               log,
+		// "0" goes back to waiting for a spare's "ready" first.
+		EarlyHello: env("HRELAY_EARLY_HELLO", "1") == "1",
+		Log:        log,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -68,7 +70,7 @@ func main() {
 		log.Error("fatal", "err", err)
 		os.Exit(1)
 	}
-	log.Info("hrelay listening", "addr", addr, "name", name, "proxy_protocol", relay.ProxyProtocol)
+	log.Info("hrelay listening", "addr", addr, "name", name, "proxy_protocol", relay.ProxyProtocol, "early_hello", relay.EarlyHello)
 	if err := relay.Serve(ctx, lis); err != nil {
 		log.Error("fatal", "err", err)
 		os.Exit(1)

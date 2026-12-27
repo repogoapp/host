@@ -12,6 +12,8 @@ primary_region = "ewr"
 [env]
   HRELAY_NAME = "h.repogo.app"
   HRELAY_PROXY_PROTOCOL = "1"
+  # "0" and a deploy turn off sending a phone's ClientHello ahead of "ready".
+  HRELAY_EARLY_HELLO = "1"
 
 # Let's Encrypt certificates live here, so a deploy doesn't re-issue them.
 [mounts]
