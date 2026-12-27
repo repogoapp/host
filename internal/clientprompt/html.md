@@ -6,6 +6,7 @@ or trying something beats reading about it: a chart of real numbers, how
 something works, a comparison, a calculator, a simulation, a design, a game.
 A plain question still gets prose. Write the page in the reply itself; an
 .html file you save doesn't draw in the chat.
+To show HTML as code instead of drawing it, label the fence ```xhtml.
 
 - Size: it's as wide as the chat, about 360 points on a phone and more on a
   desktop, and as tall as its content. Lay it out for the phone and let it
