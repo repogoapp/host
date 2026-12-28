@@ -46,6 +46,9 @@ type HelloResult struct {
 	// PushKeyID names the key the host holds for this phone (pushseal.KeyID),
 	// so the phone sends its key only when they differ.
 	PushKeyID string `json:"push_key_id,omitempty"`
+	// QuietPush is that this host takes a quiet token (PushTarget.Quiet). An
+	// older one would alert it as any other, so a phone sends it none.
+	QuietPush bool `json:"quiet_push,omitempty"`
 }
 
 // PushKeyParams is the secret a phone's pushes are sealed with:
@@ -72,6 +75,8 @@ type RegisterPushParams struct {
 	// Integrity is an Android phone's Play Integrity token for the grant,
 	// whose request hash is the grant's (pushgate.IntegrityHash).
 	Integrity string `json:"integrity,omitempty"`
+	// Quiet is a phone with notifications off (PushTarget.Quiet).
+	Quiet bool `json:"quiet,omitempty"`
 	// Kind "start" is the token that starts the Live Activity and "activity"
 	// the running one's; "steps_start" and "steps" are a plugin's step
 	// activity's. Empty is the device's alert token.
@@ -121,7 +126,7 @@ func Register(r *rpc.Router, d Deps) {
 
 func (d Deps) hello(_ context.Context, c rpc.Caller, a HelloParams) (HelloResult, error) {
 	g, err := d.Store.Hello(c.Device, a.Client, c.Scope == rpc.ScopeLocal)
-	return HelloResult{Push: g.Push, PushSeal: g.PushSeal, PushKeyID: g.PushKeyID}, err
+	return HelloResult{Push: g.Push, PushSeal: g.PushSeal, PushKeyID: g.PushKeyID, QuietPush: true}, err
 }
 
 // pushKey saves the phone's push key and has the drivers push again, so
@@ -144,7 +149,7 @@ func (d Deps) pushKey(_ context.Context, c rpc.Caller, a PushKeyParams) (PushKey
 func (d Deps) registerPush(_ context.Context, c rpc.Caller, a RegisterPushParams) (rpc.Ack, error) {
 	target := device.PushTarget{
 		Token: a.Token, Service: a.Service, Environment: a.Environment, InstallID: a.InstallID,
-		Grant: a.Grant, GrantedAt: a.GrantedAt, Integrity: a.Integrity,
+		Grant: a.Grant, GrantedAt: a.GrantedAt, Integrity: a.Integrity, Quiet: a.Quiet,
 	}
 	var err error
 	if a.Kind == device.PushSteps {

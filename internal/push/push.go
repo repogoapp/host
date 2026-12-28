@@ -470,10 +470,12 @@ func (n *Notifier) push(ctx context.Context, m note) {
 	n.pushOthers(ctx, "", m)
 }
 
-// pushOthers excludes the phone that already knows or couldn't take the alert.
+// pushOthers excludes the phone that already knows or couldn't take the
+// alert, and quiet ones, which are woken only for a turn they sent.
 func (n *Notifier) pushOthers(ctx context.Context, except device.ID, m note) {
 	for _, peer := range n.store.Peers() {
-		if except == "" || peer.ID != except {
+		quiet := peer.Push != nil && peer.Push.Quiet
+		if peer.ID != except && !quiet {
 			n.pushPeer(ctx, peer, m)
 		}
 	}
@@ -590,6 +592,9 @@ func who(agentKind, what, project string) string {
 	return s
 }
 
+// kindTurnEnd marks the alert that also has the app load the chat's reply.
+const kindTurnEnd = "turn_end"
+
 // TurnEnd is a turn that finished, failed or was stopped, as the app's own
 // alert for it shows: the chat's title, the user's message, and the recap.
 type TurnEnd struct {
@@ -649,7 +654,7 @@ func (t TurnEnd) note(hostID string) note {
 		body:     clip(body, 240),
 		thread:   projectGroup(t.RootCommit, hostID, t.CWD, t.ChatID), collapse: "end:" + t.ChatID,
 		// header is who ended where, for Android's line beside the app's name.
-		fields: map[string]string{"host_id": hostID, "chat_id": t.ChatID, "kind": "turn_end", "header": ended, "project": t.CWD},
+		fields: map[string]string{"host_id": hostID, "chat_id": t.ChatID, "kind": kindTurnEnd, "header": ended, "project": t.CWD},
 		// The app fetches the chat's new rows, so a tap opens on the reply.
 		wake:  true,
 		reply: t.Reply,
@@ -697,9 +702,14 @@ func clip(s string, n int) string {
 // pushPeer reports whether the phone had a grant and a key, so a delivery
 // failure won't send a chat alert to other phones. APNs collapses alerts by
 // ID, and Android replaces the notification using the ID in the data message.
+// A quiet phone gets only a turn's end, and never counts as alerted.
 func (n *Notifier) pushPeer(ctx context.Context, peer device.Peer, m note) bool {
 	key := AlertKey(peer)
 	if peer.Push == nil || key == nil {
+		return false
+	}
+	quiet := peer.Push.Quiet
+	if quiet && m.fields["kind"] != kindTurnEnd {
 		return false
 	}
 	// An expired grant leaves chat alerts eligible for fallback.
@@ -711,13 +721,17 @@ func (n *Notifier) pushPeer(ctx context.Context, peer device.Peer, m note) bool 
 	req := Request(peer, *peer.Push)
 	if IsFCM(peer.Push) {
 		req.Priority = 10
+		if quiet {
+			// Google slows an app whose high-priority messages show nothing.
+			req.Priority = 5
+		}
 	} else {
 		req.CollapseID = pushseal.CollapseID(key, m.collapse)
 	}
 	payload, err := n.sealed(peer, key, m)
 	if err != nil {
 		n.log.Error("push: could not seal", "device", peer.ID, "err", err)
-		return true
+		return !quiet
 	}
 	req.Payload = payload
 	dead := Send(ctx, n.send, n.log, req)
@@ -727,7 +741,7 @@ func (n *Notifier) pushPeer(ctx context.Context, peer device.Peer, m note) bool 
 			n.log.Warn("push: could not forget token", "device", peer.ID, "err", err)
 		}
 	}
-	return true
+	return !quiet
 }
 
 // pushLimit is what APNs takes in one push.

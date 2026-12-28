@@ -275,6 +275,7 @@ type HeldPush struct {
 	// Integrity is whether an Android phone sent Play Integrity evidence
 	// with the grant; one sent without it re-sends once it can.
 	Integrity bool `json:"integrity,omitempty"`
+	Quiet     bool `json:"quiet,omitempty"`
 }
 
 // HeldPush lists the tokens the host keeps for a device, steps by key.
@@ -288,7 +289,7 @@ func (s *Store) HeldPush(id ID) []HeldPush {
 	held := func(kind, activity string, t PushTarget) HeldPush {
 		sum := sha256.Sum256([]byte(t.Token))
 		return HeldPush{Kind: kind, Activity: activity, TokenSHA256: hex.EncodeToString(sum[:]),
-			Environment: t.Environment, GrantedAt: t.GrantedAt, Integrity: t.Integrity != ""}
+			Environment: t.Environment, GrantedAt: t.GrantedAt, Integrity: t.Integrity != "", Quiet: t.Quiet}
 	}
 	out := []HeldPush{}
 	for _, kind := range []string{"", PushToStart, PushActivity, PushStepsStart} {

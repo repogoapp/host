@@ -580,6 +580,55 @@ func TestChatAlertsStackByProject(t *testing.T) {
 
 // A test alert goes to the phone it names, or to every phone that can take
 // one, as it was written; a tap's fields ride along with this host's id.
+// A phone with notifications off is woken for its turn's end, on either
+// service, and the alert still goes to the phones that show it.
+func TestQuietPhoneIsOnlyWokenForTurnEnds(t *testing.T) {
+	for _, c := range []struct {
+		target   device.PushTarget
+		priority int
+	}{
+		{device.PushTarget{Service: device.PushAPNs, Token: "ef01", Environment: "sandbox", Quiet: true}, 0},
+		{device.PushTarget{Service: device.PushFCM, Token: "fcm:1", Quiet: true}, 5},
+	} {
+		store, loud := storeWithPhones(t)
+		phone, _ := device.Generate()
+		if err := store.Add(device.Peer{ID: phone.ID, Public: phone.Public}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.RegisterPush(phone.ID, "", phone.GrantPush(store.Identity().ID, c.target)); err != nil {
+			t.Fatal(err)
+		}
+		keyed(t, store, phone.ID)
+		sender := &pushtest.Sender{}
+		n := New(store, sender, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+		n.TurnEnded(t.Context(), TurnEnd{ChatID: "claude:s1", Sender: phone.ID, Kind: "finished"})
+		if len(sender.Calls) != 2 || sender.Calls[0].Grant.Device != phone.ID || sender.Calls[1].Grant.Device != loud {
+			t.Fatalf("%s: turn end made %d pushes, want the quiet sender's then the other phone's", c.target.Service, len(sender.Calls))
+		}
+		if got := sender.Calls[0].Priority; got != c.priority {
+			t.Errorf("%s: priority %d, want %d", c.target.Service, got, c.priority)
+		}
+
+		// A turn it didn't send doesn't wake it.
+		sender.Calls = nil
+		n.TurnEnded(t.Context(), TurnEnd{ChatID: "claude:s1", Kind: "finished"})
+		if len(sender.Calls) != 1 || sender.Calls[0].Grant.Device != loud {
+			t.Fatalf("%s: a turn no phone sent made %d pushes, want only the other phone's", c.target.Service, len(sender.Calls))
+		}
+
+		sender.Calls = nil
+		n.NeedsYouAlert(t.Context(), NeedsYou{ChatID: "claude:s1", Sender: phone.ID, Ask: "Bash: ls"})
+		n.AssistantStopped(t.Context(), phone.ID, "Voice", "session")
+		if len(sender.Calls) != 1 || sender.Calls[0].Grant.Device != loud {
+			t.Fatalf("%s: %d other alerts, want only the other phone's", c.target.Service, len(sender.Calls))
+		}
+		if sent := n.Test(t.Context(), phone.ID, TestAlert{Title: "Hello"}); sent != 0 {
+			t.Errorf("%s: a test alert counted a quiet phone", c.target.Service)
+		}
+	}
+}
+
 func TestTestAlertGoesWhereItIsSent(t *testing.T) {
 	store, id := storeWithPhones(t)
 	sender := &pushtest.Sender{}

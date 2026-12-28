@@ -308,8 +308,8 @@ func TestHelloReportsTheTokensTheHostKeeps(t *testing.T) {
 		}
 		return out
 	}
-	if got := hello().Push; len(got) != 0 {
-		t.Fatalf("hello before any token = %+v, want none", got)
+	if got := hello(); len(got.Push) != 0 || !got.QuietPush {
+		t.Fatalf("hello before any token = %+v, want no token and quiet pushes taken", got)
 	}
 
 	granted := phone.GrantPush(h.Devices.Identity().ID, device.PushTarget{Service: device.PushAPNs, Token: "abcd", Environment: "sandbox"})
@@ -334,6 +334,18 @@ func TestHelloReportsTheTokensTheHostKeeps(t *testing.T) {
 	register("")
 	if got := hello().Push; len(got) != 0 {
 		t.Fatalf("hello after forgetting = %+v, want none", got)
+	}
+
+	// Turning notifications off or on re-sends the same alert token.
+	for _, quiet := range []bool{true, false} {
+		push := devices.RegisterPushParams{Token: granted.Token, Service: granted.Service, Environment: granted.Environment,
+			Grant: granted.Grant, GrantedAt: granted.GrantedAt, Quiet: quiet}
+		if err := call(t, c, "devices.register_push", push, nil); err != nil {
+			t.Fatalf("register_push quiet=%v: %v", quiet, err)
+		}
+		if got := hello().Push; len(got) != 1 || got[0].Quiet != quiet {
+			t.Fatalf("hello after quiet=%v = %+v", quiet, got)
+		}
 	}
 }
 

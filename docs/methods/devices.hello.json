@@ -6,9 +6,11 @@
       "token_sha256": "token_sha256",
       "environment": "environment",
       "granted_at": 1,
-      "integrity": true
+      "integrity": true,
+      "quiet": true
     }
   ],
   "push_seal": 1,
-  "push_key_id": "push_key_id"
+  "push_key_id": "push_key_id",
+  "quiet_push": true
 }

@@ -916,6 +916,7 @@ Result:
 - `push` [object{HeldPush}]
 - `push_seal` int (omitted when empty)
 - `push_key_id` string (omitted when empty)
+- `quiet_push` bool (omitted when empty)
 
 ## `devices.register_push`
 
@@ -930,6 +931,7 @@ Params:
 - `grant` base64 (omitted when empty) (nullable)
 - `granted_at` int (omitted when empty)
 - `integrity` string (omitted when empty)
+- `quiet` bool (omitted when empty)
 - `kind` string
 - `activity` string (omitted when empty)
 

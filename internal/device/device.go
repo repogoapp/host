@@ -161,6 +161,9 @@ type PushTarget struct {
 	// Integrity is the Play Integrity token an Android phone got for this
 	// grant, which the relay decodes on its first push.
 	Integrity string `json:"integrity,omitempty"`
+	// Quiet is an alert token of a phone with notifications off: only a turn's
+	// end goes to it, which wakes the app and shows nothing.
+	Quiet bool `json:"quiet,omitempty"`
 }
 
 var (
