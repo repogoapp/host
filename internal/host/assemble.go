@@ -837,20 +837,25 @@ func (h *Host) askUsagePause(ctx context.Context, p assistants.UsagePause) bool 
 }
 
 // attention tells the phones' open apps, and alerts the phones when a chat
-// waits on the user or a turn ends, as the app's own alert shows it.
+// waits on the user, messages them or ends a turn, as the app's own alert shows it.
 func (h *Host) attention(at chatlive.Attention) {
 	row, err := h.db.Info(store.ChatID(at.ChatID))
 	// A chat another chat's agent started ends for that agent, not the user:
-	// its turn's end counts as seen, which every app and push already skip.
-	child := err == nil && row.ParentID != "" && at.Ended()
+	// its turn's end counts as seen, which every app and push already skip. So
+	// does a message it sends mid-turn.
+	message := at.Kind == chatlive.AttentionMessage
+	child := err == nil && row.ParentID != "" && (at.Ended() || message)
 	at.Viewed = child || h.live.Viewed(store.ChatID(at.ChatID))
-	h.announcer.Attention(at)
-	// The user saw the turn end, or it isn't theirs; an approval still alerts, since work waits on it.
+	if !message {
+		h.announcer.Attention(at)
+	}
+	// The user saw it in the chat, or it isn't theirs; an approval still alerts, since work waits on it.
 	if at.Viewed && at.Kind != chatlive.AttentionApproval {
 		return
 	}
 	switch at.Kind {
-	case chatlive.AttentionApproval, chatlive.AttentionFinished, chatlive.AttentionFailed, chatlive.AttentionStopped:
+	case chatlive.AttentionApproval, chatlive.AttentionMessage,
+		chatlive.AttentionFinished, chatlive.AttentionFailed, chatlive.AttentionStopped:
 	default:
 		return
 	}
@@ -879,12 +884,17 @@ func (h *Host) attention(at chatlive.Attention) {
 			sender = turn.Device
 		}
 	}
-	if at.Kind == chatlive.AttentionApproval {
-		ask, question := push.AskOf(at.Approval)
-		go h.alerts.NeedsYouAlert(h.ctx, push.NeedsYou{
+	if message || at.Kind == chatlive.AttentionApproval {
+		about := push.NeedsYou{
 			ChatID: at.ChatID, Agent: row.Agent, Project: project, CWD: row.CWD, RootCommit: root, Sender: sender,
-			Prompt: row.LastUserMessagePreview, Title: row.Title, Question: question, Ask: ask,
-		})
+			Prompt: row.LastUserMessagePreview, Title: row.Title, Ask: at.Summary,
+		}
+		if message {
+			go h.alerts.Messaged(h.ctx, about)
+			return
+		}
+		about.Ask, about.Question = push.AskOf(at.Approval)
+		go h.alerts.NeedsYouAlert(h.ctx, about)
 		return
 	}
 	end := push.TurnEnd{

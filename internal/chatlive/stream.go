@@ -216,6 +216,11 @@ func (st *streamState) apply(event agent.Event) bool {
 			st.push(false)
 		}
 
+	case agent.EventMessage:
+		st.breakPending = true
+		m.attend(Attention{ChatID: string(chatID), TurnID: turnID, Kind: AttentionMessage,
+			Summary: turnsummary.Text(event.Text), Answerable: true})
+
 	case agent.EventApprovalRequested:
 		// A delayed approval is indistinguishable from a hung agent.
 		m.pushApproval(chatID, turnID, event.Approval)

@@ -493,7 +493,8 @@ func (n *Notifier) pushSender(ctx context.Context, sender device.ID, m note) {
 }
 
 // NeedsYou is a chat blocked on the user, as the app's own alert shows it:
-// the chat, who asks where, and what it asks.
+// the chat, who asks where, and what it asks. Messaged takes one too, for a
+// chat that isn't blocked.
 type NeedsYou struct {
 	ChatID, Agent, Project string
 	// CWD is the chat's folder, which names the project icon the phone shows.
@@ -507,7 +508,7 @@ type NeedsYou struct {
 	Prompt, Title string
 	// Question is a form to answer rather than a call to approve.
 	Question bool
-	// Ask is what it wants: the question, or the call and its target.
+	// Ask is what it wants: the question, the call and its target, or the message.
 	Ask string
 }
 
@@ -526,6 +527,23 @@ func (n *Notifier) NeedsYouAlert(ctx context.Context, w NeedsYou) {
 		thread:   projectGroup(w.RootCommit, n.hostID(), w.CWD, w.ChatID), collapse: w.ChatID,
 		fields: map[string]string{"host_id": n.hostID(), "chat_id": w.ChatID, "kind": "needs_you", "project": w.CWD},
 		urgent: true,
+	})
+}
+
+// Messaged alerts the phones that an agent wrote to the user mid-turn. The
+// agent works on, so it isn't urgent and leaves an approval's alert up; the
+// chat's next message replaces it. A tap opens the chat.
+func (n *Notifier) Messaged(ctx context.Context, w NeedsYou) {
+	text := oneLine(w.Ask)
+	if text == "" {
+		return
+	}
+	n.pushSender(ctx, w.Sender, note{
+		title:    clip(cmp.Or(oneLine(w.Title), oneLine(w.Prompt), "Message for you"), 80),
+		subtitle: who(w.Agent, "messaged you", w.Project),
+		body:     clip(text, 240),
+		thread:   projectGroup(w.RootCommit, n.hostID(), w.CWD, w.ChatID), collapse: "message:" + w.ChatID,
+		fields: map[string]string{"host_id": n.hostID(), "chat_id": w.ChatID, "kind": "message", "project": w.CWD},
 	})
 }
 

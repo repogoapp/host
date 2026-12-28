@@ -219,6 +219,29 @@ func TestNeedsYouReadsAsTheInAppAlert(t *testing.T) {
 	}
 }
 
+// A message sent mid-turn says who wrote and what, breaks through no Focus,
+// and has its own place beside the chat's approval alert.
+func TestMessagedCarriesTheMessage(t *testing.T) {
+	store, _ := storeWithPhones(t)
+	sender := &pushtest.Sender{}
+	n := New(store, sender, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	n.Messaged(context.Background(), NeedsYou{ChatID: "codex:c1", Agent: "codex", Project: "web", Title: "Time chat opens"})
+	if len(sender.Calls) != 0 {
+		t.Fatalf("an empty message sent %d pushes", len(sender.Calls))
+	}
+	n.Messaged(context.Background(), NeedsYou{ChatID: "codex:c1", Agent: "codex", Project: "web",
+		Title: "Time chat opens", Ask: "Approve the prompt."})
+	call := sender.Calls[0]
+	a := opened(t, store, call.Payload)
+	if a.Title != "Time chat opens" || a.Subtitle != "Codex messaged you in web" || a.Body != "Approve the prompt." ||
+		a.Fields["chat_id"] != "codex:c1" || a.Fields["kind"] != "message" {
+		t.Fatalf("alert %+v", a)
+	}
+	if call.CollapseID != pushseal.CollapseID(testKey, "message:codex:c1") || strings.Contains(string(call.Payload), "time-sensitive") {
+		t.Fatalf("push %+v", call)
+	}
+}
+
 func TestLowBatteryAlertsOnceUntilRecovered(t *testing.T) {
 	store, _ := storeWithPhones(t)
 	sender := &pushtest.Sender{}

@@ -78,6 +78,24 @@ func TestAttentionFollowsAnAppTurn(t *testing.T) {
 	}
 }
 
+// A message sent mid-turn reaches the sink as plain text, and stays out of
+// the turn's summary.
+func TestAttentionCarriesAMessageSentMidTurn(t *testing.T) {
+	m, turns, sink := attentionHarness(t)
+	m.StreamTurn("codex:s1", "turn-1", "")
+	turns.ch <- agent.Event{Kind: agent.EventMessage, Text: "**Approve** the prompt."}
+	turns.ch <- agent.Event{Kind: agent.EventText, Text: "All done."}
+	turns.ch <- agent.Event{Kind: agent.EventTurnFinished}
+
+	got := sink.wait(t, 2)
+	if got[0].Kind != AttentionMessage || got[0].Summary != "Approve the prompt." || got[0].ChatID != "codex:s1" {
+		t.Errorf("message = %+v", got[0])
+	}
+	if got[1].Kind != AttentionFinished || got[1].Summary != "All done." {
+		t.Errorf("finished = %+v", got[1])
+	}
+}
+
 func TestAttentionNamesHowATurnEnded(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

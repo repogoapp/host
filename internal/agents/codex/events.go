@@ -124,11 +124,16 @@ func (s *liveSession) itemStarted(item codexappserver.Item) {
 }
 
 // itemCompleted ends a tool call, or delivers a message that arrived whole
-// rather than as deltas, or sends what a streamed one held back for markers. An async question's message stays out of the prose:
-// its request_user_input_async call already carries the question.
+// rather than as deltas, or sends what a streamed one held back for markers.
+// An async message stays out of the prose, since the call that sent it is the
+// chat's row for it; it goes out as an EventMessage, for the alert.
 func (s *liveSession) itemCompleted(item codexappserver.Item) {
 	if item.Type == "agentMessage" {
 		if item.Delivery == "async" {
+			var whole markerFilter
+			if text := whole.push(item.Text) + whole.flush(); text != "" {
+				s.emit(agent.Event{Kind: agent.EventMessage, Text: text})
+			}
 			return
 		}
 		s.mu.Lock()

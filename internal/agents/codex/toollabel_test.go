@@ -92,6 +92,10 @@ func TestToolLabel(t *testing.T) {
 			toollabel.New(toollabel.KindQuestion, "Asking for permission", "Asked for permission", "Permission request failed")},
 		{"wait_for_environment", `"{}"`,
 			toollabel.New(toollabel.KindWait, "Waiting for the environment", "Waited for the environment", "Waiting for the environment failed")},
+		{"send_message_to_user_async", `"{\"message\":\"**Approve** the prompt on\\nyour phone.\"}"`,
+			toollabel.New(toollabel.KindMessage, "Messaging you: Approve the prompt on your phone.", "Messaged you: Approve the prompt on your phone.", "Messaging you failed")},
+		{"send_message_to_user_async", `"{}"`,
+			toollabel.New(toollabel.KindMessage, "Messaging you", "Messaged you", "Messaging you failed")},
 		{"close_agent", `"{}"`,
 			toollabel.New(toollabel.KindStop, "Closing a subagent", "Closed a subagent", "Closing a subagent failed")},
 		{"list_agents", `"{}"`,
@@ -297,5 +301,15 @@ func TestResolve(t *testing.T) {
 	plain := agent.ToolCall{Name: "exec_command", Input: json.RawMessage(`"{\"cmd\":\"ls\"}"`)}
 	if got := p.Resolve(plain); !reflect.DeepEqual(got, plain) {
 		t.Errorf("plain call changed: %+v", got)
+	}
+
+	message := agent.ToolCall{Name: "send_message_to_user_async", Output: `{"accepted":true}`,
+		Input: json.RawMessage(`"{\"message\":\"**Approve** it.\"}"`)}
+	if got := p.Resolve(message); got.Output != "**Approve** it." {
+		t.Errorf("message reads %q, want its text", got.Output)
+	}
+	message.Output, message.IsError = "no client", true
+	if got := p.Resolve(message); got.Output != "no client" {
+		t.Errorf("failed message reads %q, want why", got.Output)
 	}
 }

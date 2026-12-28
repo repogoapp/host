@@ -135,9 +135,12 @@ const (
 	// A thought with no tool call beside it, from an agent that thinks before
 	// every reply (grok): the apps keep it in the turn's work row, not as a
 	// row of its own. Live, it is an EventReasoning like any other.
-	EventThought      EventKind = "thought"
-	EventToolCall     EventKind = "tool_call"
-	EventToolResult   EventKind = "tool_result"
+	EventThought    EventKind = "thought"
+	EventToolCall   EventKind = "tool_call"
+	EventToolResult EventKind = "tool_result"
+	// The agent messaged the user while it works on, waiting for no answer.
+	// Live only: a transcript has the tool call that sent it.
+	EventMessage      EventKind = "message"
 	EventTurnFinished EventKind = "turn_finished"
 	EventTurnFailed   EventKind = "turn_failed"
 

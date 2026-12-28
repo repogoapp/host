@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -48,8 +49,13 @@ func (p *Provider) ToolRow(call agent.ToolCall) chatwire.Tool {
 }
 
 // Resolve is the call as a sheet shows it: a code cell that calls one tool
-// becomes that tool's call, with the argument the cell wrote.
+// becomes that tool's call, with the argument the cell wrote. A message to
+// the user reads as its text, since its output only says Codex took it.
 func (p *Provider) Resolve(call agent.ToolCall) agent.ToolCall {
+	if call.Name == "send_message_to_user_async" && !call.IsError {
+		args, _ := toollabel.Input(call.Input)
+		call.Output = cmp.Or(toollabel.String(args, "message"), call.Output)
+	}
 	if call.Name != "exec" {
 		return call
 	}
@@ -142,7 +148,11 @@ func label(name string, args map[string]any, text string) toollabel.Label {
 	case "read_mcp_resource":
 		return toollabel.New(toollabel.KindMCP, "Reading an MCP resource", "Read an MCP resource", "Reading an MCP resource failed")
 	case "send_message_to_user_async":
-		return toollabel.New(toollabel.KindMessage, "Messaging you", "Messaged you", "Messaging you failed")
+		about := ""
+		if message := toollabel.Preview(toollabel.String(args, "message"), 60, ""); message != "" {
+			about = ": " + strings.ReplaceAll(message, "**", "")
+		}
+		return toollabel.New(toollabel.KindMessage, "Messaging you"+about, "Messaged you"+about, "Messaging you failed")
 	case "wait_for_environment":
 		return toollabel.New(toollabel.KindWait, "Waiting for the environment", "Waited for the environment", "Waiting for the environment failed")
 	case "list_available_plugins_to_install":

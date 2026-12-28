@@ -44,8 +44,9 @@ type Item struct {
 	Status string `json:"status"`
 
 	Text string `json:"text"`
-	// Delivery is "async" on the message Codex writes for request_user_input_async:
-	// the question as plain text, for clients without a question card.
+	// Delivery is "async" on the message Codex writes for request_user_input_async
+	// (the question as plain text) and send_message_to_user_async; nothing else
+	// on the item says which.
 	Delivery string `json:"delivery"`
 
 	Command          string          `json:"command"`

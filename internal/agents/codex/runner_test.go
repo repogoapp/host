@@ -222,7 +222,9 @@ func turnOf(t *testing.T, r *runner, req agent.TurnRequest, ask func(agent.Appro
 	var events []agent.Event
 	io := agent.TurnIO{TurnID: "turn", Emit: func(e agent.Event) {
 		events = append(events, e)
-		text.WriteString(e.Text)
+		if e.Kind == agent.EventText {
+			text.WriteString(e.Text)
+		}
 	}, Ask: func(_ context.Context, a agent.Approval) (json.RawMessage, error) {
 		// Every test folder is new to Codex: these turns answer its trust
 		// card Not now, which changes nothing Codex runs (trust_test.go).
@@ -350,12 +352,15 @@ func TestToolCallsCarryTheirRolloutNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	var call, result *agent.ToolCall
+	var messages []string
 	for _, e := range events {
 		switch e.Kind {
 		case agent.EventToolCall:
 			call = e.Tool
 		case agent.EventToolResult:
 			result = e.Tool
+		case agent.EventMessage:
+			messages = append(messages, e.Text)
 		}
 	}
 	if call == nil || call.Name != "exec_command" || call.CallID != "call_1" || !strings.Contains(string(call.Input), `"cmd":"ls"`) {
@@ -365,7 +370,10 @@ func TestToolCallsCarryTheirRolloutNames(t *testing.T) {
 		t.Fatalf("result %#v", result)
 	}
 	if text != "whole" {
-		t.Fatalf("a message that arrived whole said %q; an async question's message says nothing", text)
+		t.Fatalf("a message that arrived whole said %q; an async one is no prose", text)
+	}
+	if !slices.Equal(messages, []string{"Which?\n- Yes\n- No"}) {
+		t.Fatalf("messages %q, want the async one", messages)
 	}
 }
 

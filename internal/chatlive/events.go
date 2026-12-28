@@ -154,13 +154,16 @@ type Removed struct {
 
 func (Removed) Method() string { return "chats.removed" }
 
-// Attention kinds: a turn is blocked on the user, was unblocked, or ended.
+// Attention kinds: a turn is blocked on the user, was unblocked, or ended, or
+// its agent messaged the user as it works on (AttentionMessage, which only the
+// host's own alert hears: the apps know the other five).
 const (
 	AttentionApproval = "approval"
 	AttentionResolved = "resolved"
 	AttentionFinished = "finished"
 	AttentionFailed   = "failed"
 	AttentionStopped  = "stopped"
+	AttentionMessage  = "message"
 )
 
 // Attention is something about a chat that wants the user, sent to every
@@ -174,7 +177,8 @@ type Attention struct {
 	// The call a resolved approval answered.
 	CallID string `json:"call_id,omitempty"`
 	Error  string `json:"error,omitempty"`
-	// The turn's summary: turnsummary.Text of its final message.
+	// The turn's summary: turnsummary.Text of its final message, or of the one
+	// an AttentionMessage is about.
 	Summary string `json:"summary,omitempty"`
 	// False for a turn in the user's terminal: turns.respond cannot reach it.
 	// An ended turn that is answerable gets the chat's composer in the phone's alert.
