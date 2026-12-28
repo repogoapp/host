@@ -111,14 +111,14 @@ func (m *Manager) Display(f notify.DisplayFrame) {
 	m.log.Debug("chatlive: display frame", "chat", chatID, "turn", turnID,
 		"message", f.MessageID, "index", f.Index, "final", f.Final,
 		"chars", len(text), "watchers", watchers)
-	m.pushStream(chatID, turnID, "", text, false, timing)
+	m.pushStream(chatID, Streaming{TurnID: turnID, Text: text, streamTiming: timing})
 }
 
 // openDisplayLocked returns the chat's terminal turn, closing a different open
 // one first; false when the turn relay already streams this chat or the turn
 // is stopped. Called with m.displayMu and m.mu held; may retake m.mu.
 func (m *Manager) openDisplayLocked(chatID store.ChatID, turnID string, at time.Time) (*displayTurn, bool) {
-	if m.streaming[chatID] > 0 || m.displayDone[chatID] == turnID {
+	if m.streaming[chatID] != nil || m.displayDone[chatID] == turnID {
 		return nil, false
 	}
 	t := m.display[chatID]
@@ -127,7 +127,7 @@ func (m *Manager) openDisplayLocked(chatID store.ChatID, turnID string, at time.
 		m.displayDone[chatID] = old.turnID
 		m.mu.Unlock()
 		old.timing.EndedAt = at.UnixMilli()
-		m.pushStream(chatID, old.turnID, "", old.text.String(), true, old.timing)
+		m.pushStream(chatID, Streaming{TurnID: old.turnID, Text: old.text.String(), Done: true, streamTiming: old.timing})
 		m.mu.Lock()
 		t = nil
 	}
@@ -156,7 +156,7 @@ func (m *Manager) startDisplay(chatID store.ChatID, turnID string, at time.Time)
 	}
 	timing, text := t.timing, t.text.String()
 	m.mu.Unlock()
-	m.pushStream(chatID, turnID, "", text, false, timing)
+	m.pushStream(chatID, Streaming{TurnID: turnID, Text: text, streamTiming: timing})
 }
 
 // noteDisplayWork marks a tool starting as the first sign of work, so the
@@ -177,7 +177,7 @@ func (m *Manager) noteDisplayWork(chatID store.ChatID, turnID string, at time.Ti
 	t.lastAt = at
 	timing, turnID, text := t.timing, t.turnID, t.text.String()
 	m.mu.Unlock()
-	m.pushStream(chatID, turnID, "", text, false, timing)
+	m.pushStream(chatID, Streaming{TurnID: turnID, Text: text, streamTiming: timing})
 }
 
 // finishDisplay sends the closing snapshot for a terminal turn. `at` is the
@@ -198,7 +198,7 @@ func (m *Manager) finishDisplay(chatID store.ChatID, at time.Time, stopReason st
 	if ok {
 		t.timing.EndedAt = at.UnixMilli()
 		t.timing.StopReason = stopReason
-		m.pushStream(chatID, t.turnID, "", t.text.String(), true, t.timing)
+		m.pushStream(chatID, Streaming{TurnID: t.turnID, Text: t.text.String(), Done: true, streamTiming: t.timing})
 		return t.final.String()
 	}
 	return ""

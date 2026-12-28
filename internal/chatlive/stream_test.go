@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -105,7 +106,7 @@ func streamHarness(t *testing.T) (*Manager, *fakeTurns, *streamCapture, device.I
 // order, or misses some, ends up with the same text either way.
 func TestStreamPushesCumulativeSnapshots(t *testing.T) {
 	m, turns, cap, _ := streamHarness(t)
-	m.StreamTurn("claude:s1", "turn-1", "")
+	m.StreamTurn("claude:s1", "turn-1", "", nil)
 
 	sent := ""
 	for _, chunk := range []string{"Hello", " there", " world"} {
@@ -141,7 +142,7 @@ func TestStreamPushesCumulativeSnapshots(t *testing.T) {
 // snapshot separates them the same way instead of gluing "first.Both".
 func TestStreamBreaksParagraphAroundToolCalls(t *testing.T) {
 	m, turns, cap, _ := streamHarness(t)
-	m.StreamTurn("claude:s1", "turn-1", "")
+	m.StreamTurn("claude:s1", "turn-1", "", nil)
 
 	turns.ch <- agent.Event{Kind: agent.EventReasoning, Text: "hmm"}
 	turns.ch <- agent.Event{Kind: agent.EventText, Text: "Let me look "}
@@ -175,7 +176,7 @@ func TestStreamSaysTheAgentIsThinkingUntilItDoesSomething(t *testing.T) {
 		{Kind: agent.EventToolCall, Tool: &agent.ToolCall{CallID: "t1", Name: "Read"}},
 	} {
 		m, turns, cap, _ := streamHarness(t)
-		m.StreamTurn("claude:s1", "turn-1", "")
+		m.StreamTurn("claude:s1", "turn-1", "", nil)
 		turns.ch <- agent.Event{Kind: agent.EventTurnStarted, At: 1}
 		turns.ch <- agent.Event{Kind: agent.EventReasoning, Text: "hmm", At: 2}
 		testwait.For(t, "thinking", func() bool { return cap.last().Thinking && cap.last().FirstFrameAt == 2 })
@@ -205,13 +206,13 @@ func TestStreamOnlyReachesWatchersOfThatChat(t *testing.T) {
 	m.emit.Leave(caller, chatRoom("claude:s1"))
 	m.emit.Join(caller, chatRoom("claude:OTHER"))
 
-	m.StreamTurn("claude:s1", "turn-1", "")
+	m.StreamTurn("claude:s1", "turn-1", "", nil)
 	turns.ch <- agent.Event{Kind: agent.EventText, Text: "secret"}
 	turns.ch <- agent.Event{Kind: agent.EventTurnFinished}
 	testwait.For(t, "the relay to end", func() bool {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		return m.streaming["claude:s1"] == 0
+		return m.streaming["claude:s1"] == nil
 	})
 
 	if got := cap.all(); len(got) != 0 {
@@ -305,17 +306,50 @@ func TestDisplayFrameAfterStopDoesNotReopen(t *testing.T) {
 	}
 }
 
-// The relay announces a turn the moment it starts, so the device that just
+// The start is out by the time StreamTurn returns, so what the caller says
+// next, that the chat is working, comes after the message, and the device that
 // sent it sees something to stop before the first token.
-func TestStreamAnnouncesTurnStart(t *testing.T) {
+func TestStreamTurnPublishesTheStartBeforeReturning(t *testing.T) {
 	m, turns, cap, _ := streamHarness(t)
-	m.StreamTurn("claude:s1", "turn-1", "")
 	turns.ch <- agent.Event{Kind: agent.EventTurnStarted, At: 1_000}
+	m.StreamTurn("claude:s1", "turn-1", "Say hi", []agent.Attachment{{Name: "shot.png"}})
 
-	testwait.For(t, "the start push", func() bool { return len(cap.all()) > 0 })
 	got := cap.all()
-	if len(got) != 1 || got[0].Done || got[0].Text != "" || got[0].StartedAt != 1_000 {
-		t.Fatalf("start push = %+v", got)
+	if len(got) != 1 {
+		t.Fatalf("pushes on return = %+v, want the start alone", got)
+	}
+	if s := got[0]; s.Prompt != "Say hi" || len(s.Attachments) != 1 || s.StartedAt != 1_000 || s.Text != "" || s.Done {
+		t.Errorf("start = %+v, want its message and no text yet", s)
+	}
+}
+
+// A queued turn starts the moment the one before it ends. Its start waits for
+// that end: a device that heard them the other way round goes back to the old turn.
+func TestNextTurnWaitsForThePreviousFinalPush(t *testing.T) {
+	m, first, cap, _ := streamHarness(t)
+	m.StreamTurn("claude:s1", "turn-1", "", nil)
+	relaying := func() chan struct{} { m.mu.Lock(); defer m.mu.Unlock(); return m.streaming["claude:s1"] }
+	previous := relaying()
+
+	second := &fakeTurns{ch: make(chan agent.Event, 1)}
+	second.ch <- agent.Event{Kind: agent.EventTurnStarted}
+	m.turns = second
+	started := make(chan struct{})
+	go func() {
+		defer close(started)
+		m.StreamTurn("claude:s1", "turn-2", "next", nil)
+	}()
+	testwait.For(t, "the second turn to line up", func() bool { return relaying() != previous })
+	first.ch <- agent.Event{Kind: agent.EventTurnFinished}
+	select {
+	case <-started:
+	case <-time.After(testwait.Timeout):
+		t.Fatal("the second turn never started")
+	}
+
+	got := cap.all()
+	if len(got) != 2 || got[0].TurnID != "turn-1" || !got[0].Done || got[1].TurnID != "turn-2" || got[1].Done {
+		t.Fatalf("pushes = %+v, want the first turn's end, then the second's start", got)
 	}
 }
 
@@ -323,7 +357,7 @@ func TestStreamAnnouncesTurnStart(t *testing.T) {
 // offset the phone's copy ends; the first and last push are whole.
 func TestStreamSendsWhatTheTextGained(t *testing.T) {
 	m, turns, cap, _ := streamHarness(t)
-	m.StreamTurn("claude:s1", "turn-1", "")
+	m.StreamTurn("claude:s1", "turn-1", "", nil)
 
 	sent := ""
 	for _, chunk := range []string{"Hello", " there", " — wörld"} {
@@ -365,11 +399,11 @@ func TestStreamSendsTheWholeTextEveryFewSeconds(t *testing.T) {
 	now := time.Unix(1000, 0)
 	m.now = func() time.Time { return now }
 
-	m.pushStream("claude:s1", "turn-1", "", "one", false, streamTiming{})
-	m.pushStream("claude:s1", "turn-1", "", "one two", false, streamTiming{})
+	m.pushStream("claude:s1", Streaming{TurnID: "turn-1", Text: "one"})
+	m.pushStream("claude:s1", Streaming{TurnID: "turn-1", Text: "one two"})
 	now = now.Add(fullEvery)
-	m.pushStream("claude:s1", "turn-1", "", "one two three", false, streamTiming{})
-	m.pushStream("claude:s1", "turn-2", "", "new", false, streamTiming{})
+	m.pushStream("claude:s1", Streaming{TurnID: "turn-1", Text: "one two three"})
+	m.pushStream("claude:s1", Streaming{TurnID: "turn-2", Text: "new"})
 
 	raw, _ := cap.sent()
 	var shapes []string
@@ -385,7 +419,7 @@ func TestStreamSendsTheWholeTextEveryFewSeconds(t *testing.T) {
 		t.Errorf("pushes %v, want %v", shapes, want)
 	}
 
-	m.pushStream("claude:s1", "turn-2", "", "new text", false, streamTiming{})
+	m.pushStream("claude:s1", Streaming{TurnID: "turn-2", Text: "new text"})
 	joined := m.emit.Join(device.ID("ffeeddccbbaa99887766554433221100"), chatRoom("claude:s1"))
 	state := joined.State[Streaming{}.StateKey()].(Streaming)
 	b, _ := json.Marshal(state)
@@ -394,19 +428,26 @@ func TestStreamSendsTheWholeTextEveryFewSeconds(t *testing.T) {
 	}
 }
 
-// The prompt rides whole snapshots, so a device opening the chat before the
+// The message rides whole snapshots, so a device opening the chat before the
 // agent's transcript records it still shows what the turn answers.
-func TestStreamCarriesThePromptOnWholeSnapshots(t *testing.T) {
+func TestStreamCarriesTheMessageOnWholeSnapshots(t *testing.T) {
 	m, _, cap, _ := streamHarness(t)
-	m.pushStream("claude:s1", "turn-1", "Say hi", "Hi", false, streamTiming{})
-	m.pushStream("claude:s1", "turn-1", "Say hi", "Hi there", false, streamTiming{})
+	files := []agent.Attachment{{Name: "shot.png", MimeType: "image/png", Path: "/tmp/shot.png"}}
+	m.pushStream("claude:s1", Streaming{TurnID: "turn-1", Text: "Hi", Prompt: "Say hi", Attachments: files})
+	m.pushStream("claude:s1", Streaming{TurnID: "turn-1", Text: "Hi there", Prompt: "Say hi", Attachments: files})
 
 	raw, _ := cap.sent()
-	if len(raw) != 2 || raw[0].Prompt != "Say hi" || raw[1].Offset == nil || raw[1].Prompt != "" {
+	if len(raw) != 2 {
+		t.Fatalf("pushes %+v, want two", raw)
+	}
+	if raw[0].Prompt != "Say hi" || raw[1].Offset == nil || raw[1].Prompt != "" {
 		t.Errorf("pushes %+v, want the prompt on the whole snapshot only", raw)
 	}
+	if !slices.Equal(raw[0].Attachments, files) || raw[1].Attachments != nil {
+		t.Errorf("pushes %+v, want the files on the whole snapshot only", raw)
+	}
 	joined := m.emit.Join(device.ID("ffeeddccbbaa99887766554433221100"), chatRoom("claude:s1"))
-	if state := joined.State[Streaming{}.StateKey()].(Streaming); state.Prompt != "Say hi" {
-		t.Errorf("a device joining mid-turn gets prompt %q, want %q", state.Prompt, "Say hi")
+	if state := joined.State[Streaming{}.StateKey()].(Streaming); state.Prompt != "Say hi" || !slices.Equal(state.Attachments, files) {
+		t.Errorf("a device joining mid-turn gets %+v, want the message with its files", state)
 	}
 }

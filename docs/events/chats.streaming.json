@@ -3,6 +3,13 @@
   "turn_id": "turn_id",
   "text": "text",
   "prompt": "prompt",
+  "attachments": [
+    {
+      "name": "name",
+      "mime_type": "mime_type",
+      "path": "path"
+    }
+  ],
   "offset": 1,
   "done": true,
   "started_at": 1,

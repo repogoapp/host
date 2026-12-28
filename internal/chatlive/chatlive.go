@@ -119,7 +119,7 @@ type Manager struct {
 
 	// Chats with a turn relaying through StreamTurn. Their session file may
 	// not exist yet, and a subscriber is allowed to wait for it.
-	streaming map[store.ChatID]int
+	streaming map[store.ChatID]chan struct{}
 
 	// Turns streaming from a terminal via the MessageDisplay hook; display.go.
 	display map[store.ChatID]*displayTurn
@@ -175,7 +175,7 @@ func New(ctx context.Context, d Deps) *Manager {
 		toolWatches: map[device.ID]map[store.ChatID]map[string]uint64{},
 		streamSent:  map[store.ChatID]streamSent{},
 		now:         time.Now,
-		streaming:   map[store.ChatID]int{},
+		streaming:   map[store.ChatID]chan struct{}{},
 		display:     map[store.ChatID]*displayTurn{},
 		displayDone: map[store.ChatID]string{},
 		hookPending: map[store.ChatID]string{},
@@ -272,7 +272,7 @@ func (m *Manager) open(caller device.ID, chatID store.ChatID, multi bool, read f
 // running turn knows, else one whose transcript is on disk.
 func (m *Manager) known(chatID store.ChatID) bool {
 	m.mu.Lock()
-	streaming := m.streaming[chatID] > 0
+	streaming := m.streaming[chatID] != nil
 	m.mu.Unlock()
 	if streaming {
 		return true

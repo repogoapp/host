@@ -65,7 +65,8 @@ type Streaming struct {
 
 	// The message the turn answers, on whole snapshots only: a watcher can
 	// show it before the agent's own transcript records it, seconds later.
-	Prompt string `json:"prompt,omitempty"`
+	Prompt      string             `json:"prompt,omitempty"`
+	Attachments []agent.Attachment `json:"attachments,omitempty"`
 
 	// Offset is where Text goes in the turn's text, in bytes, on a push that
 	// carries only what was added; without it, Text is the whole of it.
@@ -92,7 +93,7 @@ func (s Streaming) Delta() emit.Event {
 		return s
 	}
 	from := s.from
-	s.Text, s.Offset, s.Prompt = s.Text[from:], &from, ""
+	s.Text, s.Offset, s.Prompt, s.Attachments = s.Text[from:], &from, "", nil
 	return s
 }
 func (Streaming) StateKey() string { return "streaming" }

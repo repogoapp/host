@@ -91,12 +91,12 @@ func rejoinHarness(t *testing.T) (turns *droppingTurns, capture *streamCapture, 
 		}
 		kinds = append(kinds, strings.TrimSpace(string(a.Kind)+" "+call))
 	}
-	m.StreamTurn("claude:s1", "turn-1", "")
+	m.StreamTurn("claude:s1", "turn-1", "", nil)
 	turns.emit(text("Hello"))
 	testwait.For(t, "the first text", func() bool { return capture.last().Text == "Hello" })
 	return turns, capture,
 		func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(kinds) },
-		func() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.streaming["claude:s1"] == 0 }
+		func() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.streaming["claude:s1"] == nil }
 }
 
 func TestARelayDroppedMidTurnCarriesOn(t *testing.T) {

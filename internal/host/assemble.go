@@ -543,7 +543,7 @@ func (h *Host) sessionOpened(st agent.TurnStatus) {
 	if err := h.db.SetTurnChat(st.TurnID, store.ChatID(st.ChatID), time.Now().UnixMilli()); err != nil {
 		h.log.Error("recording the turn's chat failed", "turn", st.TurnID, "chat", st.ChatID, "err", err)
 	}
-	h.live.StreamTurn(store.ChatID(st.ChatID), st.TurnID, st.Prompt)
+	h.live.StreamTurn(store.ChatID(st.ChatID), st.TurnID, st.Prompt, st.Attachments)
 }
 
 // openChats wires the turn manager and hook bridge into the chat cache and

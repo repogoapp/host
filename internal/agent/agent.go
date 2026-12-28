@@ -275,7 +275,14 @@ type Event struct {
 
 	Usage *Usage `json:"usage,omitempty"`
 	Error string `json:"error,omitempty"`
+
+	// Another app will answer the prompt, so this finish must not alert.
+	HandedOff bool `json:"-"`
 }
+
+// StopHandedOff is the Result.StopReason of a turn whose prompt another app
+// holding the chat accepted.
+const StopHandedOff = "queued"
 
 // TurnIO is what an adapter is given to talk to the outside world. Ask is
 // separate from Emit because it blocks, which is what a permission prompt needs.

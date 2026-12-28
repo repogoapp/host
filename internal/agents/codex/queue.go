@@ -29,5 +29,5 @@ func (r *runner) queue(ctx context.Context, req agent.TurnRequest) (agent.Result
 		r.deps.Log.Warn("Codex queue failed", "chat", req.ChatID, "error", err, "output", syscmd.LastLine(string(out)))
 		return agent.Result{}, errOpenElsewhere
 	}
-	return agent.Result{SessionID: req.SessionID, StopReason: "queued"}, nil
+	return agent.Result{SessionID: req.SessionID, StopReason: agent.StopHandedOff}, nil
 }

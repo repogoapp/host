@@ -131,7 +131,9 @@ func (t *turn) settle(state TurnState, errMsg string, usage *Usage, sessionID st
 		t.mu.Unlock()
 		return
 	}
-	t.appendLocked(Event{Kind: kind, Error: errMsg, Usage: usage, SessionID: sessionID})
+	stop := t.status.ProviderStopReason
+	t.appendLocked(Event{Kind: kind, Error: errMsg, Usage: usage, SessionID: sessionID,
+		HandedOff: state == StateDone && stop != nil && *stop == StopHandedOff})
 	t.status.State = state
 	t.status.Approval = nil
 	switch state {

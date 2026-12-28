@@ -29,34 +29,46 @@ type TurnStream interface {
 	Subscribe(turnID string) (<-chan agent.Event, func(), error)
 }
 
-// StreamTurn relays an in-flight turn's text, and the prompt it answers, to
-// everyone watching this chat. Turns started in the user's own terminal still
-// arrive whole on the file tail.
-func (m *Manager) StreamTurn(chatID store.ChatID, turnID, prompt string) {
+// StreamTurn relays an in-flight turn's text, and the message it answers, to
+// everyone watching this chat. It publishes the start before returning, after
+// the previous turn's final push. Turns started in the user's own terminal
+// still arrive whole on the file tail.
+func (m *Manager) StreamTurn(chatID store.ChatID, turnID, prompt string, attachments []agent.Attachment) {
 	events, cancel, err := m.turns.Subscribe(turnID)
 	if err != nil {
 		m.log.Debug("chatlive: cannot stream turn", "turn", turnID, "err", err)
 		return
 	}
+	done := make(chan struct{})
 	m.mu.Lock()
-	m.streaming[chatID]++
+	previous := m.streaming[chatID]
+	m.streaming[chatID] = done
 	m.mu.Unlock()
-	go m.relay(chatID, turnID, prompt, events, cancel)
-}
-
-func (m *Manager) relay(chatID store.ChatID, turnID, prompt string, events <-chan agent.Event, cancel func()) {
-	defer func() { cancel() }()
-	defer func() {
+	if previous != nil {
+		<-previous
+	}
+	st := &streamState{m: m, chatID: chatID, turnID: turnID, prompt: prompt, attachments: attachments, leading: true}
+	// Subscribe answers with the whole replay already buffered, the turn's
+	// start first.
+	if len(events) > 0 {
+		st.apply(<-events)
+	}
+	go func() {
+		m.relay(st, events, cancel)
 		m.mu.Lock()
-		if m.streaming[chatID]--; m.streaming[chatID] == 0 {
+		if m.streaming[chatID] == done {
 			delete(m.streaming, chatID)
 		}
 		m.mu.Unlock()
+		close(done)
 	}()
+}
+
+func (m *Manager) relay(st *streamState, events <-chan agent.Event, cancel func()) {
+	defer func() { cancel() }()
 
 	ticker := time.NewTicker(streamInterval)
 	defer ticker.Stop()
-	st := &streamState{m: m, chatID: chatID, turnID: turnID, prompt: prompt, leading: true}
 	for {
 		select {
 		case <-m.ctx.Done():
@@ -72,12 +84,12 @@ func (m *Manager) relay(chatID store.ChatID, turnID, prompt string, events <-cha
 			// phone stopped reading, and was dropped.
 			cancel()
 			var missed []agent.Event
-			events, cancel, missed = m.rejoin(turnID, st.seq)
+			events, cancel, missed = m.rejoin(st.turnID, st.seq)
 			if len(missed) == 0 {
 				st.push(true)
 				return
 			}
-			m.log.Info("chatlive: caught up with a turn", "turn", turnID, "missed", len(missed))
+			m.log.Info("chatlive: caught up with a turn", "turn", st.turnID, "missed", len(missed))
 			for _, event := range withoutSettledApprovals(missed) {
 				if st.apply(event) {
 					return
@@ -139,7 +151,10 @@ type streamState struct {
 	m      *Manager
 	chatID store.ChatID
 	turnID string
-	prompt string
+
+	prompt      string
+	attachments []agent.Attachment
+
 	// seq is the last event applied: where to pick up after being dropped.
 	seq uint64
 
@@ -162,7 +177,8 @@ type streamState struct {
 }
 
 func (st *streamState) push(done bool) {
-	st.m.pushStream(st.chatID, st.turnID, st.prompt, st.text.String(), done, st.timing)
+	st.m.pushStream(st.chatID, Streaming{TurnID: st.turnID, Text: st.text.String(), Done: done,
+		Prompt: st.prompt, Attachments: st.attachments, streamTiming: st.timing})
 	st.dirty = false
 }
 
@@ -243,7 +259,9 @@ func (st *streamState) apply(event agent.Event) bool {
 		st.push(true)
 		// Its last tool calls go out now, not on the file tail's next poll.
 		m.Nudge(chatID)
-		m.attend(ended(chatID, turnID, st.timing.StopReason, event.Error, st.final.String(), true))
+		if !event.HandedOff {
+			m.attend(ended(chatID, turnID, st.timing.StopReason, event.Error, st.final.String(), true))
+		}
 		return true
 	}
 	return false
@@ -277,22 +295,15 @@ type streamSent struct {
 // pushStream sends a chat's text to its watchers and keeps it whole as the
 // room's state. It only grows within a turn, so a push sends what it gained;
 // a turn's first and last push, and one every fullEvery, send all of it.
-func (m *Manager) pushStream(chatID store.ChatID, turnID, prompt, text string, done bool, timing streamTiming) {
+func (m *Manager) pushStream(chatID store.ChatID, snapshot Streaming) {
 	// The recap is for the chat list and the voice agent; the chat never draws it.
-	text = turnsummary.Visible(text, done)
+	snapshot.Text = turnsummary.Visible(snapshot.Text, snapshot.Done)
+	snapshot.ChatID = string(chatID)
 	m.streamMu.Lock()
 	defer m.streamMu.Unlock()
 	now := m.now()
 	prev, ok := m.streamSent[chatID]
-	snapshot := Streaming{
-		ChatID:       string(chatID),
-		TurnID:       turnID,
-		Text:         text,
-		Prompt:       prompt,
-		Done:         done,
-		streamTiming: timing,
-	}
-	if ok && prev.turnID == turnID && !done && len(text) >= prev.bytes && now.Sub(prev.fullAt) < fullEvery {
+	if ok && prev.turnID == snapshot.TurnID && !snapshot.Done && len(snapshot.Text) >= prev.bytes && now.Sub(prev.fullAt) < fullEvery {
 		snapshot.delta, snapshot.from = true, prev.bytes
 	} else {
 		prev.fullAt = now
@@ -300,16 +311,16 @@ func (m *Manager) pushStream(chatID store.ChatID, turnID, prompt, text string, d
 	sent := m.emit.Publish(chatRoom(chatID), snapshot, func(cur emit.Event, ok bool) emit.Verdict {
 		// A closing snapshot for another turn than the room's must not clear
 		// the one that is.
-		if done && ok && cur.(Streaming).TurnID != turnID {
+		if snapshot.Done && ok && cur.(Streaming).TurnID != snapshot.TurnID {
 			return emit.Pass
 		}
 		return emit.Keep
 	})
 	switch {
-	case done:
+	case snapshot.Done:
 		delete(m.streamSent, chatID)
 	case sent:
-		m.streamSent[chatID] = streamSent{turnID: turnID, bytes: len(text), fullAt: prev.fullAt}
+		m.streamSent[chatID] = streamSent{turnID: snapshot.TurnID, bytes: len(snapshot.Text), fullAt: prev.fullAt}
 	}
 }
 

@@ -51,6 +51,8 @@ type TurnStatus struct {
 	// The device that sent the turn, empty for one no phone sent (a
 	// schedule, a plugin). Off the wire: its alerts go to that phone alone.
 	Device device.ID `json:"-"`
+	// Off the wire: chats.streaming carries them to the chat's watchers.
+	Attachments []Attachment `json:"-"`
 
 	SessionID          string  `json:"session_id,omitempty"`
 	ProviderStopReason *string `json:"provider_stop_reason,omitempty"`
@@ -230,6 +232,7 @@ func (m *Manager) noteSession(t *turn, sessionID, model string) {
 		}
 		return
 	}
+	first := t.status.SessionID == ""
 	t.status.SessionID = sessionID
 	old := t.status.ChatID
 	if t.req.SessionID == "" {
@@ -267,7 +270,9 @@ func (m *Manager) noteSession(t *turn, sessionID, model string) {
 		m.saveQueue(status.ChatID, newQueue)
 	}
 	m.queueMu.Unlock()
-	m.hooks.Session(status)
+	if first {
+		m.hooks.Session(status)
+	}
 	m.statusChanged(status, activity, time.Now())
 	for _, queued := range rekeyed {
 		m.statusChanged(queued, ChatQueued, time.Now())
@@ -431,6 +436,7 @@ func (m *Manager) newTurn(req TurnRequest, turnID string, queuedAt time.Time) *t
 			Parent:         req.Parent,
 			App:            req.App,
 			Device:         req.Device,
+			Attachments:    req.Attachments,
 		},
 	}
 }
@@ -576,6 +582,9 @@ func (m *Manager) EditQueued(turnID, prompt string) error {
 		return ErrNotQueued
 	}
 	t.req.Prompt = prompt
+	t.mu.Lock()
+	t.status.Prompt = prompt
+	t.mu.Unlock()
 	queue := m.queuedLocked(chatID)
 	m.mu.Unlock()
 	m.saveQueue(chatID, queue)
@@ -749,10 +758,17 @@ func (m *Manager) execute(t *turn, run func(context.Context, TurnRequest, TurnIO
 	t.mu.Lock()
 	t.status.State = StateRunning
 	t.status.StartedAt = &now
-	t.lastEvent = now
+	_, status, activity, at := t.appendLocked(Event{Kind: EventTurnStarted})
 	t.mu.Unlock()
 
-	t.publish(Event{Kind: EventTurnStarted})
+	// Send the prompt before "working", or watchers draw the reply under the
+	// last one. Older phones mistake a file-only prompt for a turn the agent
+	// started itself, so for that one "working" goes first.
+	if t.req.SessionID != "" && strings.TrimSpace(t.req.Prompt) != "" {
+		m.noteSession(t, t.req.SessionID, "")
+	} else {
+		t.onStatus(status, activity, at)
+	}
 
 	m.log.Info("turn started",
 		"turn", t.status.TurnID, "chat", t.req.ChatID, "agent", t.req.Agent, "cwd", t.req.Cwd)

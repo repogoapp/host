@@ -53,7 +53,7 @@ func attentionHarness(t *testing.T) (*Manager, *fakeTurns, *attentionSink) {
 // and the end carries what the turn said.
 func TestAttentionFollowsAnAppTurn(t *testing.T) {
 	m, turns, sink := attentionHarness(t)
-	m.StreamTurn("claude:s1", "turn-1", "")
+	m.StreamTurn("claude:s1", "turn-1", "", nil)
 
 	approval := &agent.Approval{CallID: "c1", Title: "Run ls", Kind: "execute",
 		Options: []agent.ApprovalOption{{OptionID: "allow", Name: "Allow", Kind: "allow_once"}}}
@@ -82,7 +82,7 @@ func TestAttentionFollowsAnAppTurn(t *testing.T) {
 // the turn's summary.
 func TestAttentionCarriesAMessageSentMidTurn(t *testing.T) {
 	m, turns, sink := attentionHarness(t)
-	m.StreamTurn("codex:s1", "turn-1", "")
+	m.StreamTurn("codex:s1", "turn-1", "", nil)
 	turns.ch <- agent.Event{Kind: agent.EventMessage, Text: "**Approve** the prompt."}
 	turns.ch <- agent.Event{Kind: agent.EventText, Text: "All done."}
 	turns.ch <- agent.Event{Kind: agent.EventTurnFinished}
@@ -108,7 +108,7 @@ func TestAttentionNamesHowATurnEnded(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, turns, sink := attentionHarness(t)
-			m.StreamTurn("claude:s1", "turn-1", "")
+			m.StreamTurn("claude:s1", "turn-1", "", nil)
 			turns.ch <- tc.event
 			got := sink.wait(t, 1)
 			if got[0].Kind != tc.kind || got[0].Error != tc.err {
@@ -118,11 +118,24 @@ func TestAttentionNamesHowATurnEnded(t *testing.T) {
 	}
 }
 
+// A turn that only passed its prompt to another app ends without an alert:
+// that app's answer is still to come.
+func TestHandedOffTurnDoesNotAlert(t *testing.T) {
+	m, _, sink := attentionHarness(t)
+	st := &streamState{m: m, chatID: "codex:s1", turnID: "turn-1"}
+	if !st.apply(agent.Event{Kind: agent.EventTurnFinished, HandedOff: true}) {
+		t.Fatal("the turn did not end")
+	}
+	if got := sink.all(); len(got) != 0 {
+		t.Errorf("attention = %+v, want none", got)
+	}
+}
+
 // A recap past the display cap still reaches the summary: the final message
 // is kept whole apart from the streamed text.
 func TestAttentionSummaryOutlivesTheDisplayCap(t *testing.T) {
 	m, turns, sink := attentionHarness(t)
-	m.StreamTurn("claude:s1", "turn-1", "")
+	m.StreamTurn("claude:s1", "turn-1", "", nil)
 	turns.ch <- agent.Event{Kind: agent.EventText, Text: strings.Repeat("a", maxStreamedChars) + "\n\n<recap>Recap at the end.</recap>"}
 	turns.ch <- agent.Event{Kind: agent.EventTurnFinished}
 	if got := sink.wait(t, 1); got[0].Summary != "Recap at the end." {

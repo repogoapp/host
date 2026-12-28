@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -165,6 +167,9 @@ func TestEditQueuedChangesAWaitingTurnAndRefusesAStartedOne(t *testing.T) {
 	last := saved.last().queued
 	if len(last) != 2 || last[0].TurnID != second.TurnID || last[0].Request.Prompt != "second, revised" {
 		t.Fatalf("queue after the edit = %+v, want the revised turn first", last)
+	}
+	if st, _ := m.Status(second.TurnID); st.Prompt != "second, revised" {
+		t.Fatalf("status prompt after the edit = %q: watchers are shown the old words", st.Prompt)
 	}
 	if err := m.EditQueued(first.TurnID, "too late"); !errors.Is(err, ErrNotQueued) {
 		t.Fatalf("editing the running turn: err = %v, want ErrNotQueued", err)
@@ -508,5 +513,82 @@ func TestLateSessionModelUpdatesTheStatus(t *testing.T) {
 	}
 	if second := <-statuses; second.SessionID != "s1" || second.Model != "claude-opus-5-5" {
 		t.Fatalf("second status %q model %q, want s1 with claude-opus-5-5", second.SessionID, second.Model)
+	}
+}
+
+// A send into a known chat reaches its watchers before the chat reads as
+// working; one with no words after it. Either is announced once, though the
+// agent names the session again as it opens.
+func TestSessionOrderForKnownChat(t *testing.T) {
+	file := []Attachment{{Name: "shot.png", MimeType: "image/png", Path: "/tmp/shot.png"}}
+	for name, tc := range map[string]struct{ prompt, want string }{
+		"words and a file": {"hi", "session working"},
+		"a file alone":     {"", "working session"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var heard []string
+			opened := make(chan struct{})
+			hooks := quiet()
+			hooks.Session = func(st TurnStatus) {
+				if st.Prompt != tc.prompt || len(st.Attachments) != 1 || st.StartedAt == nil {
+					t.Errorf("announced %+v, want the message of a started turn", st)
+				}
+				heard = append(heard, "session")
+			}
+			hooks.Status = func(st TurnStatus, status ChatStatus, _ time.Time) {
+				if status == ChatWorking && !slices.Contains(heard, "working") {
+					heard = append(heard, "working")
+				}
+				if st.Model != "" && st.State == StateRunning {
+					close(opened)
+				}
+			}
+			m := NewManager(discard(), hooks, lateModelAdapter{})
+			st, err := m.Send(TurnRequest{ChatID: "claude:s1", SessionID: "s1", Cwd: t.TempDir(),
+				Agent: KindClaude, Prompt: tc.prompt, Attachments: file})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer m.Stop(st.TurnID)
+			select {
+			case <-opened:
+			case <-time.After(testwait.Timeout):
+				t.Fatal("the agent never opened")
+			}
+			if got := strings.Join(heard, " "); got != tc.want {
+				t.Errorf("heard %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// endingAdapter ends its turn at once with result.
+type endingAdapter struct {
+	blockingAdapter
+	result Result
+}
+
+func (a endingAdapter) Send(context.Context, TurnRequest, TurnIO) (Result, error) {
+	return a.result, nil
+}
+
+func TestHandedOffResultMarksFinishedEvent(t *testing.T) {
+	for reason, want := range map[string]bool{StopHandedOff: true, "end_turn": false} {
+		m := NewManager(discard(), quiet(), endingAdapter{result: Result{StopReason: reason}})
+		st, err := m.Send(TurnRequest{ChatID: "claude:s1", SessionID: "s1", Cwd: t.TempDir(), Agent: KindClaude, Prompt: "hi"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		events, _, err := m.Subscribe(st.TurnID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var last Event
+		for e := range events {
+			last = e
+		}
+		if last.Kind != EventTurnFinished || last.HandedOff != want {
+			t.Errorf("%q ended with %+v, want handed off %t", reason, last, want)
+		}
 	}
 }

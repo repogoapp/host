@@ -135,6 +135,7 @@ Stateful, key `streaming`: the last one is handed to a device joining the room; 
 - `turn_id` string
 - `text` string
 - `prompt` string (omitted when empty)
+- `attachments` [object{Attachment}] (omitted when empty) (nullable)
 - `offset` int (omitted when empty) (nullable)
 - `done` bool
 - `started_at` int (omitted when empty)

@@ -2,6 +2,7 @@ package chatlive
 
 import (
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -48,7 +49,7 @@ func TestDisplayStreamsTerminalTurnAsSnapshots(t *testing.T) {
 		// this is about text.
 		got[i].streamTiming = streamTiming{}
 		got[i].Stamp = emit.Stamp{}
-		if got[i] != want[i] {
+		if !reflect.DeepEqual(got[i], want[i]) {
 			t.Errorf("push %d = %+v, want %+v", i, got[i], want[i])
 		}
 	}
@@ -123,7 +124,7 @@ func TestDisplayNewPromptClosesPrevious(t *testing.T) {
 func TestDisplayYieldsToLiveTurn(t *testing.T) {
 	m, _, cap, _ := streamHarness(t)
 	m.mu.Lock()
-	m.streaming["claude:s1"] = 1
+	m.streaming["claude:s1"] = make(chan struct{})
 	m.mu.Unlock()
 
 	m.Display(frame("m1", 0, true, "hook copy"))

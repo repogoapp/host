@@ -134,6 +134,90 @@ func TestManagedTurnsReachStatusStreamAndQueue(t *testing.T) {
 	}
 }
 
+// openingAdapter opens session s1 only once told to, as an agent whose process
+// has to start first, and runs until stopped.
+type openingAdapter struct{ open, opened chan struct{} }
+
+func (openingAdapter) Kind() agent.Kind { return agent.KindClaude }
+func (openingAdapter) Available() error { return nil }
+func (a openingAdapter) Send(ctx context.Context, _ agent.TurnRequest, io agent.TurnIO) (agent.Result, error) {
+	select {
+	case <-a.open:
+	case <-ctx.Done():
+		return agent.Result{}, ctx.Err()
+	}
+	io.Session("s1", "")
+	close(a.opened)
+	<-ctx.Done()
+	return agent.Result{}, ctx.Err()
+}
+
+// A message sent from one device reaches another watching the chat before the
+// chat reads as working, without waiting for the agent to open.
+func TestAnotherDevicesMessageArrivesBeforeTheWork(t *testing.T) {
+	a := openingAdapter{open: make(chan struct{}), opened: make(chan struct{})}
+	th := testhost.New(t, withAdapter(a))
+	if err := th.Services.Store.SetStatus("claude:s1", th.Root, agent.ChatCompleted, time.Now(), store.TurnObservation{}); err != nil {
+		t.Fatal(err)
+	}
+	got := make(pushes, 64)
+	th.Pushes.Attach("phone", got)
+	if _, err := th.Services.Live.Subscribe("phone", "claude:s1", 0, false); err != nil {
+		t.Fatal(err)
+	}
+	turn, err := th.Services.Runner.Send(agent.TurnRequest{ChatID: "claude:s1", SessionID: "s1", Cwd: th.Root, Agent: agent.KindClaude,
+		Prompt: "look", Attachments: []agent.Attachment{{Name: "shot.png", MimeType: "image/png", Path: "/tmp/shot.png"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		th.Services.Runner.Stop(turn.TurnID)
+		testwait.For(t, "the turn to settle", func() bool {
+			st, err := th.Services.Runner.Status(turn.TurnID)
+			return err != nil || st.EndedAt != nil
+		})
+	})
+
+	streaming, working := chatlive.Streaming{}.Method()+" ", chatlive.Changed{}.Method()+" "
+	starts := 0
+	deadline := time.After(testwait.Timeout)
+	for atWork := false; !atWork; {
+		select {
+		case p := <-got:
+			switch {
+			case strings.HasPrefix(p, streaming):
+				starts++
+				var s chatlive.Streaming
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(p, streaming)), &s); err != nil {
+					t.Fatal(err)
+				}
+				if s.TurnID != turn.TurnID || s.Prompt != "look" || len(s.Attachments) != 1 || s.StartedAt == 0 || s.Offset != nil {
+					t.Fatalf("start = %s", p)
+				}
+			case strings.HasPrefix(p, working) && strings.Contains(p, `"status":"working"`):
+				atWork = true
+			}
+		case <-deadline:
+			t.Fatal("the chat never read as working")
+		}
+	}
+	if starts != 1 {
+		t.Fatalf("%d starts before the chat read as working, want 1", starts)
+	}
+
+	close(a.open)
+	select {
+	case <-a.opened:
+	case <-time.After(testwait.Timeout):
+		t.Fatal("the agent never opened")
+	}
+	for len(got) > 0 {
+		if p := <-got; strings.HasPrefix(p, streaming) {
+			t.Fatalf("the agent opening sent the start again: %s", p)
+		}
+	}
+}
+
 // A hook the agent drops reaches the chat's status.
 func TestHookDropsReachStatus(t *testing.T) {
 	var state string
