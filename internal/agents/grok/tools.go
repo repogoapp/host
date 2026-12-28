@@ -355,6 +355,21 @@ func resolve(run chatwire.Labeler, call agent.ToolCall) agent.ToolCall {
 	return call
 }
 
+// mcpText is an MCP tool's own answer, out of the object grok reports it in;
+// any other result is as sent.
+func mcpText(out string) string {
+	var result struct {
+		Type   string `json:"type"`
+		Output struct {
+			Okay string `json:"OkayOutput"`
+		} `json:"output"`
+	}
+	if json.Unmarshal([]byte(out), &result) != nil || result.Type != "MCP" || result.Output.Okay == "" {
+		return out
+	}
+	return result.Output.Okay
+}
+
 // mcpName is an MCP tool's name as the shared labels read it,
 // mcp__<server>__<tool>, from grok's <server>__<tool>.
 func mcpName(tool string) (string, bool) {

@@ -326,7 +326,7 @@ func toolOutput(content, rawOutput json.RawMessage) string {
 		if json.Unmarshal(rawOutput, &s) == nil {
 			out = s
 		} else {
-			out = string(rawOutput)
+			out = mcpText(string(rawOutput))
 		}
 	}
 	if len(out) > outputLimit {

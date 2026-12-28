@@ -146,12 +146,15 @@ func TestMetadata(t *testing.T) {
 		call agent.ToolCall
 		want *toollabel.Metadata
 	}{
-		"the call":           {agent.ToolCall{Name: "mcp__repogo__chats_start", Input: start}, &toollabel.Metadata{Agent: "claude"}},
-		"its result":         {agent.ToolCall{Output: answer}, whole},
-		"both on one row":    {agent.ToolCall{Name: "mcp__repogo__chats_start", Input: start, Output: `{"turn_id":"t1","model_label":"Haiku 5.5"}`}, whole},
-		"a Codex code cell":  {agent.ToolCall{Output: "Script completed\nOutput:\n" + `{"content":[{"type":"text","text":` + strconv.Quote(answer) + `}]}`}, whole},
-		"a wait's chat":      {agent.ToolCall{Output: `{"turn_id":"t1","chat_id":"codex:s1","reply":"Done"}`}, &toollabel.Metadata{TurnID: "t1", ChatID: "codex:s1"}},
-		"a chat's own row":   {agent.ToolCall{Output: `{"agent":"claude","model_label":"Haiku 5.5"}`}, nil},
+		"the call":          {agent.ToolCall{Name: "mcp__repogo__chats_start", Input: start}, &toollabel.Metadata{Agent: "claude"}},
+		"its result":        {agent.ToolCall{Output: answer}, whole},
+		"both on one row":   {agent.ToolCall{Name: "mcp__repogo__chats_start", Input: start, Output: `{"turn_id":"t1","model_label":"Haiku 5.5"}`}, whole},
+		"a Codex code cell": {agent.ToolCall{Output: "Script completed\nOutput:\n" + `{"content":[{"type":"text","text":` + strconv.Quote(answer) + `}]}`}, whole},
+		"a wait's chat":     {agent.ToolCall{Output: `{"turn_id":"t1","chat_id":"codex:s1","reply":"Done"}`}, &toollabel.Metadata{TurnID: "t1", ChatID: "codex:s1"}},
+		"a chat's own row":  {agent.ToolCall{Output: `{"agent":"claude","model_label":"Haiku 5.5"}`}, nil},
+		"a code cell's list": {agent.ToolCall{Output: "Script completed\nOutput:\n" +
+			`[{"type":"text","text":"{\n  \"turn_id\": \"t1\",\n  \"model_label\": \"Haiku 5.5\"\n}"}]` + "\nstarted"},
+			&toollabel.Metadata{TurnID: "t1", ModelLabel: "Haiku 5.5"}},
 		"turn_id in prose":   {agent.ToolCall{Output: "the turn_id is t1"}, nil},
 		"a browser's answer": {agent.ToolCall{Output: `{"recordingId":"rec-1"}`}, nil},
 	} {

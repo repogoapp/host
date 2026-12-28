@@ -126,9 +126,12 @@ func New(deps agent.Dependencies) *Provider {
 		Adopt:       p.adoptable,
 		Tool:        tool,
 		ToolName:    toolName,
-		Usage:       promptUsage,
-		Shows:       shows,
-		Trust:       p.trust.check,
+		Output: func(_, _ string, _ json.RawMessage, sent string) (string, bool) {
+			return mcpText(sent), true
+		},
+		Usage: promptUsage,
+		Shows: shows,
+		Trust: p.trust.check,
 		// Its sign-in saved by `grok login`.
 		CallAuth: "cached_token",
 	})

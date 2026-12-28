@@ -119,6 +119,24 @@ func TestToolCallsReadAsRepoGosLabels(t *testing.T) {
 	}
 }
 
+// Grok reports an MCP tool's answer inside an object of its own; the answer
+// alone is what names a started chat's turn.
+func TestAnMCPAnswerIsReadOutOfGroksObject(t *testing.T) {
+	raw := `{"type":"MCP","tool_name":"chats_start","server_name":"repogo","output":{"OkayOutput":"{\n  \"turn_id\": \"t1\"\n}"}}`
+	want := "{\n  \"turn_id\": \"t1\"\n}"
+	if got := toolOutput(nil, json.RawMessage(raw)); got != want {
+		t.Errorf("from the log: %q", got)
+	}
+	if got := mcpText(raw); got != want {
+		t.Errorf("live: %q", got)
+	}
+	for _, other := range []string{"", "plain text", `{"type":"Bash","output":{"OkayOutput":"x"}}`, `{"type":"MCP","output":{}}`, raw[:60]} {
+		if got := mcpText(other); got != other {
+			t.Errorf("%q became %q", other, got)
+		}
+	}
+}
+
 // A search grok's servers ran says what it did only in its result, which
 // names its row and is its page's links.
 func TestServerSearchesAreReadFromTheirResult(t *testing.T) {

@@ -387,15 +387,13 @@ type answer struct {
 	toollabel.Metadata
 }
 
-// answered reads output's answer. A Codex code cell prints the tool's MCP
-// result after its own lines, so the result is read from the first `{`,
-// `content` and all.
+// answered reads output's answer. A Codex code cell prints lines of its own
+// around the tool's MCP result, so the result is read from the first `{`,
+// `content` and all. The cell may print only the `content` list, which is then
+// read from its `[`.
 func answered(output string) answer {
 	if !strings.Contains(output, "recordingId") && !strings.Contains(output, "turn_id") {
 		return answer{}
-	}
-	if i := strings.Index(output, "{"); i > 0 {
-		output = output[i:]
 	}
 	var result struct {
 		answer
@@ -403,7 +401,16 @@ func answered(output string) answer {
 			Text string `json:"text"`
 		} `json:"content"`
 	}
-	if json.Unmarshal([]byte(output), &result) != nil {
+	var into any = &result
+	start := strings.Index(output, "{")
+	if start < 0 {
+		return answer{}
+	}
+	if before := strings.TrimSpace(output[:start]); strings.HasSuffix(before, "[") {
+		start, into = strings.LastIndex(output[:start], "["), &result.Content
+	}
+	// A decoder stops at the end of the value, whatever the cell prints next.
+	if json.NewDecoder(strings.NewReader(output[start:])).Decode(into) != nil {
 		return answer{}
 	}
 	if result.TurnID == "" {
