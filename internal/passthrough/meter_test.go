@@ -165,17 +165,19 @@ func TestAnIdleStreamIsClosed(t *testing.T) {
 	const idle = 200 * time.Millisecond
 	s := startWith(t, options{relay: func(r *Relay) { r.Limits = Limits{Idle: idle} }})
 	c := s.rawPhone(t)
+	// Timed from before the request: the relay counts from the last bytes it
+	// carried, which is before the response is read here.
+	start := time.Now()
 	if err := get(c); err != nil {
 		t.Fatalf("first request: %v", err)
 	}
 	// Send nothing and wait on the stream: the relay should end it.
-	quiet := time.Now()
 	c.SetReadDeadline(time.Now().Add(5 * time.Second))
 	_, err := c.r.ReadByte()
 	if err == nil || isTimeout(err) {
 		t.Fatalf("a stream idle past the limit is still open: %v", err)
 	}
-	if waited := time.Since(quiet); waited < idle {
+	if waited := time.Since(start); waited < idle {
 		t.Fatalf("closed after %v, before the %v idle limit", waited, idle)
 	}
 }
