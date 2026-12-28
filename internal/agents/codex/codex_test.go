@@ -47,9 +47,11 @@ func TestCodexIgnoresInstructionsAndMirroredProse(t *testing.T) {
 	}
 }
 
-func TestCodexReleaseNamesWindowsBuilds(t *testing.T) {
+func TestCodexReleaseNamesTheTarget(t *testing.T) {
 	for sys, want := range map[[2]string][2]string{
 		{"darwin", "arm64"}:  {"codex-aarch64-apple-darwin.tar.gz", "codex-aarch64-apple-darwin"},
+		{"darwin", "amd64"}:  {"codex-x86_64-apple-darwin.tar.gz", "codex-x86_64-apple-darwin"},
+		{"linux", "arm64"}:   {"codex-aarch64-unknown-linux-musl.tar.gz", "codex-aarch64-unknown-linux-musl"},
 		{"linux", "amd64"}:   {"codex-x86_64-unknown-linux-musl.tar.gz", "codex-x86_64-unknown-linux-musl"},
 		{"windows", "amd64"}: {"codex-x86_64-pc-windows-msvc.exe.tar.gz", "codex-x86_64-pc-windows-msvc.exe"},
 		{"windows", "arm64"}: {"codex-aarch64-pc-windows-msvc.exe.tar.gz", "codex-aarch64-pc-windows-msvc.exe"},

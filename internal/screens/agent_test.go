@@ -83,14 +83,6 @@ func TestAgentsLeaveTheMacDisplayAlone(t *testing.T) {
 	}
 }
 
-// A foldable's screencap warns ahead of the picture; the PNG starts after.
-func TestScreencapSkipsAWarningAheadOfThePNG(t *testing.T) {
-	out := append([]byte("[Warning] Multiple displays were found, but no display id specified!\n"), pngSignature...)
-	if at := strings.Index(string(out), string(pngSignature)); at <= 0 || string(out[at:at+4]) != "\x89PNG" {
-		t.Fatalf("signature at %d", at)
-	}
-}
-
 // The phone's lift, button, typing or key forgets the last read; a finger's
 // move doesn't.
 func TestPhoneInputThatChangesTheScreenForgetsTheRead(t *testing.T) {

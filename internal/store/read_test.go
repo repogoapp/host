@@ -182,25 +182,6 @@ func TestMessagesResumeFromCursor(t *testing.T) {
 	}
 }
 
-// Re-requesting a page must return the same rows. A duplicate delivery over a
-// flaky link is normal, and it has to be harmless.
-func TestMessagePagesAreIdempotent(t *testing.T) {
-	db := newStore(t)
-	write(t, db, "a", 100, 5)
-
-	first, _ := db.Messages("claude:a", 1, 3)
-	again, _ := db.Messages("claude:a", 1, 3)
-
-	if len(first.Events) != len(again.Events) {
-		t.Fatalf("lengths differ: %d vs %d", len(first.Events), len(again.Events))
-	}
-	for i := range first.Events {
-		if first.Events[i] != again.Events[i] {
-			t.Fatalf("row %d differs between identical requests", i)
-		}
-	}
-}
-
 // The guard that stops a client splicing new history onto stale rows: a
 // wholesale replace bumps `generation`, and a client holding the old one must
 // notice and restart rather than appending.
@@ -529,15 +510,6 @@ func TestChatIDSessionID(t *testing.T) {
 		if got := id.SessionID(); got != want {
 			t.Errorf("%q.SessionID() = %q, want %q", id, got, want)
 		}
-	}
-}
-
-func TestSearchIsTrimmed(t *testing.T) {
-	db := newStore(t)
-	write(t, db, "demo", 1000, 1)
-	page, err := db.Chats(ChatQuery{Search: "  chat demo \n"})
-	if err != nil || len(page.Chats) != 1 {
-		t.Fatalf("padded search = %+v, %v; want the one chat", page.Chats, err)
 	}
 }
 

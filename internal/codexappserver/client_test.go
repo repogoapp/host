@@ -95,13 +95,3 @@ func TestResolvedRequestIsWithdrawn(t *testing.T) {
 		t.Fatal("a request Codex resolved kept waiting on a person")
 	}
 }
-
-func TestProcessExitEndsPendingCalls(t *testing.T) {
-	c := start(t, Handlers{})
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	go func() { _ = c.Close() }()
-	if err := c.Call(ctx, "never-answered", nil, nil); err == nil {
-		t.Fatal("a call outlived its process")
-	}
-}

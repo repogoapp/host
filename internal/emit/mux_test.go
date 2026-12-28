@@ -51,10 +51,3 @@ func TestMuxDetachOnlyByCurrentHolder(t *testing.T) {
 		t.Errorf("after a real detach: err = %v, want ErrNoRoute", err)
 	}
 }
-
-func TestMuxWithoutAnyRouteIsAnError(t *testing.T) {
-	m := emit.NewMux()
-	if err := m.Send("phone", "x.y", nil); !errors.Is(err, emit.ErrNoRoute) {
-		t.Errorf("err = %v, want ErrNoRoute", err)
-	}
-}

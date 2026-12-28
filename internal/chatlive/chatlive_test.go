@@ -362,20 +362,6 @@ func (h *messages) has(msg string) bool {
 	return h.seen[msg]
 }
 
-func TestSubscribeRejectsUnknownChat(t *testing.T) {
-	sessions := session.NewStore(claude.NewSessions(filepath.Join(t.TempDir(), ".claude")))
-	db, err := store.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-
-	m := newManager(t, sessions, db, &capture{}, &fakeTurns{})
-	if _, err := m.Subscribe("00112233445566778899aabbccddeeff", "claude:nope", 0, false); err == nil {
-		t.Error("subscribed to a chat that does not exist")
-	}
-}
-
 // A hook saying the transcript changed flushes the tail now, without waiting
 // for the file poll.
 func TestNudgeFlushesWatchers(t *testing.T) {

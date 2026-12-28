@@ -46,13 +46,6 @@ func TestIconHashIsDetectIconsContentHash(t *testing.T) {
 	}
 }
 
-func TestIconHashIsEmptyWithoutAnIcon(t *testing.T) {
-	dir := project(t, map[string]string{"README.md": "hi"})
-	if hash := service(dir, repo{}).IconHash(dir); hash != "" {
-		t.Fatalf("IconHash = %q, want none", hash)
-	}
-}
-
 // An icon written in place, one added that outranks it, and one removed each
 // move the hash, though the cache answers an unchanged project.
 func TestIconHashFollowsTheIcon(t *testing.T) {

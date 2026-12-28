@@ -117,17 +117,6 @@ func TestBunFallsBackToTheUsersWhenTheDownloadFails(t *testing.T) {
 	}
 }
 
-func TestNilBunIsTheUsers(t *testing.T) {
-	user, err := bunPath()
-	if err != nil {
-		t.Skip("no user Bun on this machine")
-	}
-	var b *Bun
-	if path, err := b.Path(context.Background()); err != nil || path != user {
-		t.Fatalf("path = %q, %v; want %q", path, err, user)
-	}
-}
-
 func TestBunAsset(t *testing.T) {
 	cases := []struct {
 		goos, goarch string

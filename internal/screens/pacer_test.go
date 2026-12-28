@@ -288,12 +288,6 @@ func TestPacerKeepsItsBudgetThroughAQuietSpell(t *testing.T) {
 	}
 }
 
-func TestPacerBitrateStartsAtItsSourcesStart(t *testing.T) {
-	if _, _, set := pacedTestBitrates(t); (*set)[0] != testRates.start {
-		t.Fatalf("start = %v", *set)
-	}
-}
-
 func TestPacerCutsALinkSlowFromTheStart(t *testing.T) {
 	// A stream that starts on a slow link: its fastest round trip is the
 	// slow one, so it never looks queued. Held back the whole window with

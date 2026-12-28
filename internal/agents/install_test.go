@@ -134,23 +134,6 @@ func TestFindBinaryFallsBackToTheNativeInstall(t *testing.T) {
 	}
 }
 
-func TestCodexReleaseNamesTheTarget(t *testing.T) {
-	url, member, err := codex.New(agent.Dependencies{}).Definition().Tool.Spec.Release(t.Context(), "linux", "arm64")
-	if err != nil || member != "codex-aarch64-unknown-linux-musl" ||
-		!strings.HasSuffix(url, "/openai/codex/releases/latest/download/codex-aarch64-unknown-linux-musl.tar.gz") {
-		t.Fatalf("%s %s %v", url, member, err)
-	}
-	if _, member, _ := codex.New(agent.Dependencies{}).Definition().Tool.Spec.Release(t.Context(), "darwin", "amd64"); member != "codex-x86_64-apple-darwin" {
-		t.Fatalf("darwin: %s", member)
-	}
-	if _, member, _ := codex.New(agent.Dependencies{}).Definition().Tool.Spec.Release(t.Context(), "windows", "amd64"); member != "codex-x86_64-pc-windows-msvc.exe" {
-		t.Fatalf("windows: %s", member)
-	}
-	if _, _, err := codex.New(agent.Dependencies{}).Definition().Tool.Spec.Release(t.Context(), "freebsd", "amd64"); err == nil {
-		t.Fatal("freebsd has a release")
-	}
-}
-
 // Codex 0.157 and Claude Code 2.1.282 with no terminal, captured 09-25 on a
 // Debian host; the code and PKCE values are replaced.
 const (

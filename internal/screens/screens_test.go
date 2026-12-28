@@ -1,8 +1,6 @@
 package screens
 
 import (
-	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -52,19 +50,6 @@ func TestAVDOSReadsTheIniTarget(t *testing.T) {
 	got := avdOS("Pixel_9")
 	if got.Name != "Android" || got.Version != "16" || got.APILevel == nil || *got.APILevel != 36 {
 		t.Fatalf("OS = %+v", got)
-	}
-}
-
-// Lists the real machine's screens; run with -v to see them.
-func TestListOnThisMachine(t *testing.T) {
-	if testing.Short() {
-		t.Skip("reads the machine's tools")
-	}
-	screens, err := List(context.Background())
-	out, _ := json.MarshalIndent(screens, "", "  ")
-	t.Logf("%s", out)
-	if err != nil {
-		t.Log(err)
 	}
 }
 
