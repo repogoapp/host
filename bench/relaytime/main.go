@@ -227,7 +227,7 @@ func localRelay(ctx context.Context, log *slog.Logger, o options) (phone, host s
 	roots := x509.NewCertPool()
 	roots.AddCert(leaf)
 	r := &passthrough.Relay{
-		Suffix: "." + localName, LinkName: localName,
+		Suffixes: []string{"." + localName}, LinkName: localName,
 		LinkTLS:     &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13},
 		DialTimeout: 10 * time.Second, MaxWaitingPerHost: 16, Log: log, EarlyHello: o.early,
 	}

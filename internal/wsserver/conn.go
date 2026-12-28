@@ -2,7 +2,6 @@ package wsserver
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -56,6 +55,10 @@ type conn struct {
 func newConn(srv *Server, ws *websocket.Conn) *conn {
 	return &conn{srv: srv, ws: wsconn.Wrap(ws)}
 }
+
+func (c *conn) who() rpc.Caller   { return c.caller }
+func (c *conn) passthrough() bool { return c.bind != nil }
+func (c *conn) drop()             { c.ws.CloseNow() }
 
 func (c *conn) run(ctx context.Context) {
 	defer c.ws.CloseNow()
@@ -182,11 +185,8 @@ func (c *conn) pairOnce(ctx context.Context) {
 		return
 	}
 	// Only the key that signed this hello may be paired on it.
-	var joiner struct {
-		DeviceID device.ID `json:"device_id"`
-	}
-	if json.Unmarshal(msg.Params, &joiner) != nil || joiner.DeviceID != c.caller.Device {
-		c.reply(ctx, jsonrpc.Fail(msg.ID, jsonrpc.CodeDenied, "a device may only pair its own key"))
+	if !pairsItself(msg, c.caller.Device) {
+		c.reply(ctx, jsonrpc.Fail(msg.ID, errPairsAnother.Code, errPairsAnother.Message))
 		return
 	}
 	c.reply(ctx, c.srv.cfg.Router.Dispatch(ctx, c.caller, msg))

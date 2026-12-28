@@ -222,7 +222,7 @@ func ChallengeMessage(nonce []byte, serverID string, wallMS uint64) ([]byte, err
 // (plan 533). It differs from challengeTag, so neither message reads as the other.
 const upgradeHelloTag = "repogo-upgrade-hello-v1"
 
-var errUpgradeHelloField = errkind.New(errkind.Invalid, "device: upgrade hello field too long")
+var errFieldTooLong = errkind.New(errkind.Invalid, "device: signed field too long")
 
 // UpgradeHelloMessage is what a phone signs, before BindTLS, to log in with
 // its upgrade request: no nonce, since the TLS exporter it is bound to is
@@ -230,7 +230,7 @@ var errUpgradeHelloField = errkind.New(errkind.Invalid, "device: upgrade hello f
 // phone itself and the endpoint, each length-framed.
 func UpgradeHelloMessage(host ID, deviceID, endpoint string) ([]byte, error) {
 	if len(host) > math.MaxUint16 || len(deviceID) > math.MaxUint16 || len(endpoint) > math.MaxUint16 {
-		return nil, errUpgradeHelloField
+		return nil, errFieldTooLong
 	}
 	msg := make([]byte, 0, len(upgradeHelloTag)+6+len(host)+len(deviceID)+len(endpoint))
 	msg = append(msg, upgradeHelloTag...)
@@ -239,6 +239,24 @@ func UpgradeHelloMessage(host ID, deviceID, endpoint string) ([]byte, error) {
 		msg = append(msg, field...)
 	}
 	return msg, nil
+}
+
+const callTag = "repogo-call-v1"
+
+// CallMessage is what a device signs to make one call over plain HTTPS: the
+// host it is for, itself, when, and the body's hash.
+func CallMessage(host, caller ID, sentMS int64, body []byte) ([]byte, error) {
+	if len(host) > math.MaxUint16 || len(caller) > math.MaxUint16 {
+		return nil, errFieldTooLong
+	}
+	msg := []byte(callTag)
+	for _, field := range []ID{host, caller} {
+		msg = binary.BigEndian.AppendUint16(msg, uint16(len(field)))
+		msg = append(msg, field...)
+	}
+	msg = binary.BigEndian.AppendUint64(msg, uint64(sentMS))
+	hash := sha256.Sum256(body)
+	return append(msg, hash[:]...), nil
 }
 
 // PushGrantMessage is what a phone signs to let one host push to one of its

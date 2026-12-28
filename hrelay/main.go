@@ -1,7 +1,9 @@
 // Command hrelay is RepoGo's relay: phones reach hosts by name under
 // *.h.repogo.app and it only pipes their TLS. It ends TLS only for its own
 // name, h.repogo.app, with a Let's Encrypt certificate, for host links, which
-// also carry the hosts' pushes to APNs.
+// also carry the hosts' pushes to APNs. HRELAY_WATCH_NAME is a second name
+// hosts are reached under, by the Apple Watch: its URLSession accepts a host's
+// pinned self-signed certificate on a .com name but never on a .app one.
 package main
 
 import (
@@ -42,8 +44,12 @@ func main() {
 		log.Error("fatal", "err", err)
 		os.Exit(1)
 	}
+	suffixes := []string{"." + name}
+	if watch := os.Getenv("HRELAY_WATCH_NAME"); watch != "" {
+		suffixes = append(suffixes, "."+watch)
+	}
 	relay := &passthrough.Relay{
-		Suffix:   "." + name,
+		Suffixes: suffixes,
 		LinkName: name,
 		LinkTLS:  linkTLS,
 		// Fly's proxy_proto handler sends the caller's address; a relay run by
@@ -70,7 +76,7 @@ func main() {
 		log.Error("fatal", "err", err)
 		os.Exit(1)
 	}
-	log.Info("hrelay listening", "addr", addr, "name", name, "proxy_protocol", relay.ProxyProtocol, "early_hello", relay.EarlyHello)
+	log.Info("hrelay listening", "addr", addr, "suffixes", suffixes, "proxy_protocol", relay.ProxyProtocol, "early_hello", relay.EarlyHello)
 	if err := relay.Serve(ctx, lis); err != nil {
 		log.Error("fatal", "err", err)
 		os.Exit(1)

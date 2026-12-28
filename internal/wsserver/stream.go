@@ -79,37 +79,41 @@ func (c *conn) serveStream(ctx context.Context) {
 	}, input)
 	c.srv.log.Info("wsserver: stream ended", "device", c.caller.Device, "err", err)
 	if err != nil && ctx.Err() == nil {
-		// The last text message, just before the socket closes: why the
-		// stream ended, and a code when the client can act on it (a
-		// StreamFunc error with a StreamCode method).
-		failed := screens.StreamFailed{Error: err.Error()}
-		var coded interface{ StreamCode() string }
-		if errors.As(err, &coded) {
-			code := screens.ScreenError(coded.StreamCode())
-			failed.Code = &code
-		}
-		if b, merr := json.Marshal(screens.StreamMessage{Type: "failed", Failed: &failed}); merr == nil {
+		if b, merr := json.Marshal(streamFailed(err)); merr == nil {
 			c.ws.Write(ctx, websocket.MessageText, b)
 		}
 	}
 	c.ws.Close()
 }
 
+// streamFailed is the last text message, just before a stream closes: why it
+// ended, and a code when the client can act on it (a StreamFunc error with a
+// StreamCode method).
+func streamFailed(err error) screens.StreamMessage {
+	failed := screens.StreamFailed{Error: err.Error()}
+	var coded interface{ StreamCode() string }
+	if errors.As(err, &coded) {
+		code := screens.ScreenError(coded.StreamCode())
+		failed.Code = &code
+	}
+	return screens.StreamMessage{Type: "failed", Failed: &failed}
+}
+
 // holdStream counts a stream socket among the device's open ones, so a
 // revocation closes it; false when a paired device was revoked during its
 // hello. A local caller (the token) has no pairing to lose.
-func (s *Server) holdStream(c *conn) bool {
+func (s *Server) holdStream(c link) bool {
 	s.mu.Lock()
 	s.open[c] = struct{}{}
 	s.mu.Unlock()
-	if c.caller.Scope != rpc.ScopeRemote {
+	if c.who().Scope != rpc.ScopeRemote {
 		return true
 	}
-	_, err := s.cfg.Devices.Peer(c.caller.Device)
+	_, err := s.cfg.Devices.Peer(c.who().Device)
 	return err == nil
 }
 
-func (s *Server) releaseStream(c *conn) {
+func (s *Server) releaseStream(c link) {
 	s.mu.Lock()
 	delete(s.open, c)
 	s.mu.Unlock()

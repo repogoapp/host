@@ -121,7 +121,7 @@ func StartRelay(t testing.TB, adjust ...func(*passthrough.Relay)) *Relay {
 	t.Helper()
 	cert, roots := selfSigned(t, RelayName)
 	r := &passthrough.Relay{
-		Suffix: "." + RelayName, LinkName: RelayName, DialTimeout: 5 * time.Second,
+		Suffixes: []string{"." + RelayName}, LinkName: RelayName, DialTimeout: 5 * time.Second,
 		LinkTLS: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13},
 		Log:     slog.New(slog.DiscardHandler),
 	}

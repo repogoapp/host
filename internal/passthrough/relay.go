@@ -31,10 +31,10 @@ import (
 )
 
 // Relay routes a phone's TLS stream to the host its server name names:
-// "<host id><Suffix>". The relay's own name, LinkName, ends TLS here instead,
+// "<host id>" and one of Suffixes. The relay's own name, LinkName, ends TLS here instead,
 // for hosts holding their link and answering dial notices.
 type Relay struct {
-	Suffix   string
+	Suffixes []string
 	LinkName string
 	LinkTLS  *tls.Config
 
@@ -220,15 +220,27 @@ func (r *Relay) handle(ctx context.Context, c net.Conn) {
 		return
 	}
 	stream := &replayConn{Conn: c, r: io.MultiReader(bytes.NewReader(hello), reader)}
-	switch {
-	case strings.EqualFold(name, r.LinkName):
+	if strings.EqualFold(name, r.LinkName) {
 		r.serveLink(ctx, stream, ip)
-	case strings.HasSuffix(strings.ToLower(name), strings.ToLower(r.Suffix)):
-		label := name[:len(name)-len(r.Suffix)]
-		r.servePhone(ctx, stream, hello, device.ID(strings.ToLower(label)))
-	default:
-		r.Log.Debug("passthrough: unknown server name", "name", name)
+		return
 	}
+	id, ok := r.hostNamed(name)
+	if !ok {
+		r.Log.Debug("passthrough: unknown server name", "name", name)
+		return
+	}
+	r.servePhone(ctx, stream, hello, id)
+}
+
+// hostNamed is the host a server name asks for, under any of Suffixes.
+func (r *Relay) hostNamed(name string) (device.ID, bool) {
+	name = strings.ToLower(name)
+	for _, suffix := range r.Suffixes {
+		if label, ok := strings.CutSuffix(name, strings.ToLower(suffix)); ok {
+			return device.ID(label), true
+		}
+	}
+	return "", false
 }
 
 // servePhone splices the phone to one of the named host's spares, or asks the

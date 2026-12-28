@@ -62,7 +62,7 @@ type Config struct {
 	// reach it over its socket.
 	Pushes *emit.Mux
 
-	// OnDisconnect runs when a device's last socket here closes.
+	// OnDisconnect runs when a device's last connection here closes.
 	OnDisconnect func(device.ID)
 
 	// Stream serves a /stream socket's media for a paired device, on every
@@ -84,11 +84,26 @@ type Server struct {
 	mu sync.Mutex
 	// remote is each ServeRemote running: the relay's, and the tailnet's.
 	remote map[*http.Server]struct{}
-	conns  map[device.ID]*conn
-	// open is every socket past its hello, a device's superseded ones included.
-	open map[*conn]struct{}
+	conns  map[device.ID]link
+	// open is every connection past its hello, a device's superseded ones included.
+	open map[link]struct{}
 	// failures counts each device id's failed passthrough hellos, for the log.
 	failures failures
+	// calls are the ones made over /rpc lately, each taken once.
+	calls madeCalls
+	// audio is each Apple Watch's open sound stream.
+	audio map[device.ID]*audio
+}
+
+// link is one client's open connection: a socket (conn), or an Apple Watch's
+// event stream (events), which carries only pushes, or its sound (audio).
+type link interface {
+	emit.Transport
+	who() rpc.Caller
+	// passthrough reports whether it came in on a ServeRemote listener.
+	passthrough() bool
+	// drop closes it at once.
+	drop()
 }
 
 // maxUnproven caps one listener's connections before their hello, so streams
@@ -109,32 +124,32 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Router == nil || cfg.Devices == nil || cfg.Pushes == nil || cfg.OnDisconnect == nil || cfg.HostInfo == nil {
 		return nil, errors.New("wsserver: router, devices, pushes, on-disconnect and host info are required")
 	}
-	s := &Server{cfg: cfg, log: cfg.Log, conns: map[device.ID]*conn{}, open: map[*conn]struct{}{}, remote: map[*http.Server]struct{}{},
+	s := &Server{cfg: cfg, log: cfg.Log, conns: map[device.ID]link{}, open: map[link]struct{}{}, audio: map[device.ID]*audio{}, remote: map[*http.Server]struct{}{},
 		failures: failures{now: time.Now}}
 	cfg.Devices.OnRevoke(s.revoked)
 	return s, nil
 }
 
-// Online reports whether a device has a socket here.
+// Online reports whether a device has a connection here.
 func (s *Server) Online(id device.ID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.conns[id] != nil
 }
 
-// revoked closes every socket a removed device holds; its calls end with them.
+// revoked closes every connection a removed device holds; its calls end with them.
 func (s *Server) revoked(r device.Revoked) {
 	id := r.Device.ID
 	s.mu.Lock()
-	var gone []*conn
+	var gone []link
 	for c := range s.open {
-		if c.caller.Device == id {
+		if c.who().Device == id {
 			gone = append(gone, c)
 		}
 	}
 	s.mu.Unlock()
 	for _, c := range gone {
-		c.ws.CloseNow()
+		c.drop()
 	}
 }
 
@@ -166,15 +181,15 @@ func (s *Server) Listen() (net.Addr, error) {
 // each phone reconnects and meets the new key.
 func (s *Server) CloseRemote() {
 	s.mu.Lock()
-	var remote []*conn
+	var remote []link
 	for c := range s.open {
-		if c.bind != nil {
+		if c.passthrough() {
 			remote = append(remote, c)
 		}
 	}
 	s.mu.Unlock()
 	for _, c := range remote {
-		c.ws.CloseNow()
+		c.drop()
 	}
 }
 
@@ -185,15 +200,25 @@ func (s *Server) CloseRemote() {
 // listener (the tailnet's, the LAN's) first, the relay when none answers.
 func (s *Server) ServeRemote(lis net.Listener, keys *tls.Config) error {
 	var unproven atomic.Int32
+	// Shutdown ends Serve, then waits for each request to: an event stream
+	// only does when told.
+	stopping, stop := context.WithCancel(context.Background())
+	defer stop()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) { s.handleRemoteWS(w, r, &unproven, false) })
+	mux.HandleFunc("POST /rpc", func(w http.ResponseWriter, r *http.Request) { s.handleRemoteCall(w, r, &unproven) })
+	mux.HandleFunc("POST /events", func(w http.ResponseWriter, r *http.Request) { s.handleRemoteEvents(w, r, &unproven, stopping) })
 	if s.cfg.Stream != nil {
 		mux.HandleFunc("/stream", func(w http.ResponseWriter, r *http.Request) { s.handleRemoteWS(w, r, &unproven, true) })
+		mux.HandleFunc("POST /audio", func(w http.ResponseWriter, r *http.Request) { s.handleRemoteAudio(w, r, &unproven, stopping) })
+		mux.HandleFunc("PUT /audio", s.handleRemoteMic)
 	}
 	lis = tls.NewListener(&capped{Listener: freezable(lis, s.log), open: make(chan struct{}, maxOpen)}, keys)
 	// Short, as the TLS handshake shares it: a phone sends its request at once.
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: remoteHelloTimeout, MaxHeaderBytes: maxRemoteHeaderBytes,
-		ErrorLog: slog.NewLogLogger(s.log.Handler(), slog.LevelDebug)}
+		// Between a Watch's calls; a socket has left the server's hands by then.
+		IdleTimeout: time.Minute,
+		ErrorLog:    slog.NewLogLogger(s.log.Handler(), slog.LevelDebug)}
 	s.mu.Lock()
 	s.remote[srv] = struct{}{}
 	s.mu.Unlock()
@@ -382,34 +407,36 @@ func (s *Server) acceptLocal(w http.ResponseWriter, r *http.Request) *websocket.
 	return c
 }
 
-// attach makes c the device's current socket and routes its pushes here. It
+// attach makes c the device's current connection and routes its pushes here. It
 // reports false for a device removed after its hello, which revoked missed.
-func (s *Server) attach(c *conn) bool {
+func (s *Server) attach(c link) bool {
+	id := c.who().Device
 	s.mu.Lock()
-	s.conns[c.caller.Device] = c
+	s.conns[id] = c
 	s.open[c] = struct{}{}
 	s.mu.Unlock()
-	s.cfg.Pushes.Attach(c.caller.Device, c)
-	if c.caller.Scope != rpc.ScopeRemote {
+	s.cfg.Pushes.Attach(id, c)
+	if c.who().Scope != rpc.ScopeRemote {
 		return true
 	}
-	_, err := s.cfg.Devices.Peer(c.caller.Device)
+	_, err := s.cfg.Devices.Peer(id)
 	return err == nil
 }
 
-// detach ignores a socket that closes after its successor attached, so the
+// detach ignores a connection that closes after its successor attached, so the
 // successor keeps its route and subscriptions.
-func (s *Server) detach(c *conn) {
-	s.cfg.Pushes.Detach(c.caller.Device, c)
+func (s *Server) detach(c link) {
+	id := c.who().Device
+	s.cfg.Pushes.Detach(id, c)
 	s.mu.Lock()
 	delete(s.open, c)
-	last := s.conns[c.caller.Device] == c
+	last := s.conns[id] == c
 	if last {
-		delete(s.conns, c.caller.Device)
+		delete(s.conns, id)
 	}
 	s.mu.Unlock()
 	if last {
-		s.cfg.OnDisconnect(c.caller.Device)
+		s.cfg.OnDisconnect(id)
 	}
 }
 
@@ -432,14 +459,17 @@ func isLoopbackHost(host string) bool {
 // hello while a pairing code is live: its key must sign the bound challenge
 // and hash to its id, as a paired device's must.
 func (s *Server) admitsStranger(h handshake.Hello, signed []byte) bool {
+	return s.strangerSigned(device.ID(h.DeviceID), h.PublicKey, signed, h.ChallengeSig)
+}
+
+func (s *Server) strangerSigned(id device.ID, key, signed, sig []byte) bool {
 	if s.cfg.Pairing == nil || !s.cfg.Pairing() {
 		return false
 	}
-	if _, err := s.cfg.Devices.Peer(device.ID(h.DeviceID)); err == nil {
+	if _, err := s.cfg.Devices.Peer(id); err == nil {
 		return false
 	}
-	return device.ValidPhoneKey(h.PublicKey) && device.IDFor(h.PublicKey) == device.ID(h.DeviceID) &&
-		device.VerifyPhone(h.PublicKey, signed, h.ChallengeSig)
+	return device.ValidPhoneKey(key) && device.IDFor(key) == id && device.VerifyPhone(key, signed, sig)
 }
 
 func (s *Server) tokenValid(got string) bool {

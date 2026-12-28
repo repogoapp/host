@@ -49,6 +49,9 @@ type remote struct {
 	devices *device.Store
 	pairer  *device.Pairer
 	root    string
+	pushes  *emit.Mux
+	// gone is each device whose last connection closed.
+	gone chan device.ID
 }
 
 func newRemote(t *testing.T) *remote { return newRemoteOn(t, nil) }
@@ -67,10 +70,11 @@ func newRemoteOn(t *testing.T, through func(host *device.Identity) net.Listener)
 	if err != nil {
 		t.Fatal(err)
 	}
+	pushes, gone := emit.NewMux(), make(chan device.ID, 64)
 	srv, err := wsserver.New(wsserver.Config{
 		Token: testhost.Token, ServerID: "testhost", Devices: th.Devices, Router: router,
-		Pushes: emit.NewMux(), OnDisconnect: func(device.ID) {}, Log: slog.New(slog.DiscardHandler),
-		Pairing: th.Config.Pairer.Accepting, Stream: echoStream,
+		Pushes: pushes, OnDisconnect: func(id device.ID) { gone <- id }, Log: slog.New(slog.DiscardHandler),
+		Pairing: th.Config.Pairer.Accepting, Stream: testStream,
 		HostInfo: func() handshake.HostInfo { return handshake.HostInfo{HostName: "testhost", DefaultName: "testhost"} },
 	})
 	if err != nil {
@@ -89,7 +93,7 @@ func newRemoteOn(t *testing.T, through func(host *device.Identity) net.Listener)
 	th.Config.Pairer.SetTLSPin(cert.Pin)
 	go srv.ServeRemote(lis, keys.Config())
 	t.Cleanup(func() { srv.Shutdown(context.Background()); lis.Close() })
-	return &remote{url: url, pin: cert.SPKI, cert: cert, keys: keys, srv: srv, devices: th.Devices, pairer: th.Config.Pairer, root: th.Root}
+	return &remote{url: url, pin: cert.SPKI, cert: cert, keys: keys, srv: srv, devices: th.Devices, pairer: th.Config.Pairer, root: th.Root, pushes: pushes, gone: gone}
 }
 
 func (r *remote) pair(t *testing.T) *device.Identity {
@@ -180,7 +184,7 @@ func TestRemoteRefusesAnUnpairedDevice(t *testing.T) {
 func TestRemoteThroughThePassthroughRelay(t *testing.T) {
 	relayCert, relayPool := testCert(t, "h.test")
 	relay := &passthrough.Relay{
-		Suffix: ".h.test", LinkName: "h.test", DialTimeout: 5 * time.Second, Log: slog.New(slog.DiscardHandler),
+		Suffixes: []string{".h.test"}, LinkName: "h.test", DialTimeout: 5 * time.Second, Log: slog.New(slog.DiscardHandler),
 		LinkTLS: &tls.Config{Certificates: []tls.Certificate{relayCert}},
 	}
 	relayLis, err := net.Listen("tcp", "127.0.0.1:0")

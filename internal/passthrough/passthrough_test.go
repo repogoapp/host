@@ -29,9 +29,10 @@ import (
 )
 
 const (
-	suffix   = ".h.test"
-	linkName = "h.test"
-	secret   = "plaintext only the host and phone see"
+	suffix      = ".h.test"
+	watchSuffix = ".watch.test"
+	linkName    = "h.test"
+	secret      = "plaintext only the host and phone see"
 )
 
 type stack struct {
@@ -65,7 +66,7 @@ func startWith(t *testing.T, o options) *stack {
 
 	relayCert, relayPool := selfSigned(t, linkName)
 	relay := &Relay{
-		Suffix: suffix, LinkName: linkName, DialTimeout: 5 * time.Second, MaxPerIP: 64, Log: log,
+		Suffixes: []string{suffix, watchSuffix}, LinkName: linkName, DialTimeout: 5 * time.Second, MaxPerIP: 64, Log: log,
 		LinkTLS: &tls.Config{Certificates: []tls.Certificate{relayCert}, MinVersion: tls.VersionTLS13},
 	}
 	if o.relay != nil {
@@ -136,6 +137,18 @@ func TestPhoneReachesHostAndRelaySeesOnlyCiphertext(t *testing.T) {
 	}
 	if s.tapped.saw(secret) {
 		t.Fatal("the plaintext crossed the relay")
+	}
+}
+
+func TestAHostAnswersUnderEverySuffix(t *testing.T) {
+	s := start(t)
+	resp, err := s.phone(string(s.host.ID)+watchSuffix, s.pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if _, err := s.phone(string(s.host.ID)+".elsewhere.test", s.pin); err == nil {
+		t.Fatal("reached the host under a name that isn't the relay's")
 	}
 }
 
