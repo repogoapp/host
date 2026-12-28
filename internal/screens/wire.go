@@ -57,9 +57,10 @@ const (
 	FormTablet   Form = "tablet"
 	FormFoldable Form = "foldable"
 	FormDesktop  Form = "desktop"
+	FormWatch    Form = "watch"
 )
 
-func (Form) Values() []string { return []string{"phone", "tablet", "foldable", "desktop"} }
+func (Form) Values() []string { return []string{"phone", "tablet", "foldable", "desktop", "watch"} }
 
 // Appearance is light or dark mode.
 type Appearance string
@@ -149,12 +150,14 @@ const (
 	// screens.desktop.* methods.
 	ControlText    Control = "text"
 	ControlDesktop Control = "desktop"
+	// ControlCrown is turning a watch's Digital Crown on /stream.
+	ControlCrown Control = "crown"
 )
 
 func (Control) Values() []string {
 	return []string{"appearance", "content_size", "contrast", "status_bar", "slow_animations",
 		"onscreen_keyboard", "pose", "rotate", "open_url", "location", "push", "shake",
-		"memory_warning", "screenshot", "record", "text", "desktop"}
+		"memory_warning", "screenshot", "record", "text", "desktop", "crown"}
 }
 
 // HardwareButton is a device button pressed over /stream.

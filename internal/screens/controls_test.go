@@ -209,6 +209,43 @@ func TestIOS27OffersTypingOnlyWithUniversalHID(t *testing.T) {
 	}
 }
 
+// A watch refuses simctl's settings and has a crown: its own controls, and
+// Home is the crown pressed, not SpringBoard opened.
+func TestAWatchOffersItsCrownAndNoPhoneSettings(t *testing.T) {
+	watch, _ := testController(Screen{Kind: KindSimulator, Platform: PlatformIOS, OS: OS{Name: "watchOS", Version: "27.3"}, Form: FormWatch})
+	phone, _ := testController(Screen{Kind: KindSimulator, Platform: PlatformIOS, OS: OS{Name: "iOS", Version: "27.3"}, Form: FormPhone})
+	for _, control := range []Control{ControlAppearance, ControlRotate, ControlStatusBar, ControlText} {
+		if slices.Contains(watch.controls(), control) {
+			t.Fatalf("a watch offers %s", control)
+		}
+	}
+	if !slices.Contains(watch.controls(), ControlCrown) || slices.Contains(phone.controls(), ControlCrown) {
+		t.Fatal("the crown is a watch's alone")
+	}
+	watch.native = 90
+	if got := *watch.turnsLocked(); got != 0 {
+		t.Fatalf("a watch is turned %d", got)
+	}
+	turn := StreamInput{Crown: &CrownInput{Delta: -12}}
+	if got := watch.translate(turn); len(got) != 1 || got[0].device.Crown != -12 {
+		t.Fatalf("a turn became %+v", got)
+	}
+	if got := phone.translate(turn); got != nil {
+		t.Fatalf("a phone took a turn: %+v", got)
+	}
+	if got := watch.translate(StreamInput{Crown: &CrownInput{Delta: maxCrown + 1}}); got != nil {
+		t.Fatalf("took too large a turn: %+v", got)
+	}
+	for button, want := range map[HardwareButton]string{ButtonHome: "crown", ButtonSide: "side"} {
+		if got := watch.button(button); len(got) != 1 || got[0].host != nil || got[0].device.Button != want {
+			t.Fatalf("%s became %+v", button, got)
+		}
+	}
+	if got := watch.button(ButtonVolumeUp); got != nil {
+		t.Fatalf("a watch took volume up: %+v", got)
+	}
+}
+
 // Moves fold into the latest; a press, a lift or a key is never dropped.
 func TestInputQueueFoldsMovesAndKeepsTransitions(t *testing.T) {
 	q := newInputQueue()

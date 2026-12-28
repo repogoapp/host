@@ -36,6 +36,9 @@ void simcap_touch(int phase, double x, double y);
 // side, 0x3f0 software keyboard), held hold_ms before release.
 void simcap_button(int source, int hold_ms);
 void simcap_hid(int page, int usage);
+// Turns a watch's Digital Crown: positive scrolls down, in the points a wheel
+// would. 0, or -1 where it can't.
+int simcap_crown(double delta);
 // A hardware button by its HID page and usage, through the simulator's
 // dtuhidd (Xcode 27), held hold_ms before release; 0 on success, negative
 // where the simulator has no dtuhidd.

@@ -47,6 +47,10 @@ func TestLastMatchFindsAPathWhereverItSits(t *testing.T) {
 			t.Errorf("at %d: %q", at, got)
 		}
 	}
+	watch := "/Build/Debug-watchsimulator/App.build/a.o"
+	if got := lastMatch(strings.NewReader(watch), int64(len(watch)), simProducts); got != "Debug" {
+		t.Errorf("a watch app: %q", got)
+	}
 	if got := lastMatch(strings.NewReader("nothing"), 7, simProducts); got != "" {
 		t.Errorf("no path: %q", got)
 	}

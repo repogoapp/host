@@ -49,7 +49,7 @@ type Screen struct {
 func (s Screen) Booted() bool { return s.State == StateBooted }
 
 // List returns every available device, iOS first, each platform sorted by
-// name then newest OS, then this Mac while Screen Sharing is on. An error
+// name then newest OS, watches after phones, then this Mac while Screen Sharing is on. An error
 // from one platform is returned alongside the other platforms' screens.
 func List(ctx context.Context) ([]Screen, error) {
 	var android []Screen
@@ -71,6 +71,10 @@ func List(ctx context.Context) ([]Screen, error) {
 
 func sortDevices(screens []Screen) {
 	sort.SliceStable(screens, func(i, j int) bool {
+		// "Apple Watch" would come ahead of every iPhone.
+		if a, b := screens[i].Form == FormWatch, screens[j].Form == FormWatch; a != b {
+			return b
+		}
 		if screens[i].Name != screens[j].Name {
 			return screens[i].Name < screens[j].Name
 		}

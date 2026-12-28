@@ -38,7 +38,7 @@ func (s *Service) Run(ctx context.Context, caller device.ID, p RunParams) (RunRe
 		return RunResult{}, err
 	}
 	apps := s.d.Apps(dir)
-	index := indexOn(apps, in.Screen.Platform, p.AppID)
+	index := indexOn(apps, platformOf(in.Screen), p.AppID)
 	if index < 0 {
 		return RunResult{}, ErrUnknownApp
 	}

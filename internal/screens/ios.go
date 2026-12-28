@@ -44,11 +44,16 @@ func parseSimctl(out []byte) ([]Screen, error) {
 	var screens []Screen
 	for runtimeID, sims := range list.Devices {
 		os := runtimeOS(runtimeID)
-		// watchOS, tvOS and visionOS simulators aren't screens the phone drives.
-		if os.Name != "iOS" {
+		// tvOS and visionOS simulators aren't screens the phone drives, and an
+		// older watch takes no touches through Universal HID.
+		if os.Name != "iOS" && (os.Name != "watchOS" || iosMajor(os.Version) < 26) {
 			continue
 		}
 		for _, s := range sims {
+			form := iosForm(s.Name)
+			if os.Name == "watchOS" {
+				form = FormWatch
+			}
 			screens = append(screens, Screen{
 				Kind:     KindSimulator,
 				Platform: PlatformIOS,
@@ -57,7 +62,7 @@ func parseSimctl(out []byte) ([]Screen, error) {
 				Model:    s.DeviceType[strings.LastIndex(s.DeviceType, ".")+1:],
 				OS:       os,
 				State:    simState(s.State),
-				Form:     iosForm(s.Name),
+				Form:     form,
 				data:     s.DataPath,
 			})
 		}
@@ -103,6 +108,8 @@ func iosForm(name string) Form {
 	switch {
 	case strings.HasPrefix(name, "iPad"):
 		return FormTablet
+	case strings.HasPrefix(name, "Apple Watch"):
+		return FormWatch
 	case strings.Contains(name, "Duo") || strings.Contains(name, "Fold"):
 		return FormFoldable
 	}
@@ -141,6 +148,10 @@ func (c *controller) readIOS(ctx context.Context) State {
 		return strings.TrimSpace(string(out))
 	}
 	var s State
+	// A watch's appearance, text size and contrast can't be read or set.
+	if c.d.Form == FormWatch {
+		return s
+	}
 	if v := Appearance(ui("appearance")); v == AppearanceLight || v == AppearanceDark {
 		s.Appearance = &v
 	}

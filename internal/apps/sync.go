@@ -158,7 +158,7 @@ func (s *Service) projectIDs() []string {
 	defer s.mu.Unlock()
 	var ids []string
 	for _, src := range s.projects {
-		ids = append(ids, idsOn(src.apps, screens.PlatformIOS, screens.PlatformAndroid)...)
+		ids = append(ids, idsOn(src.apps, screens.PlatformIOS, platformWatch, screens.PlatformAndroid)...)
 	}
 	slices.Sort(ids)
 	return slices.Compact(ids)
@@ -243,7 +243,7 @@ func (s *Service) compareLocked(in *Install, from string, builtAt int64) {
 	for _, path := range slices.Sorted(maps.Keys(s.projects)) {
 		src := s.projects[path]
 		i := slices.IndexFunc(src.apps, func(a project.App) bool {
-			return slices.Contains(a.IDs, in.AppID) && slices.Contains(a.Platforms, string(in.Platform))
+			return slices.Contains(a.IDs, in.AppID) && runsOn(a, in.Platform)
 		})
 		if i < 0 {
 			continue
@@ -299,7 +299,7 @@ func (s *Service) appsNow(sims []screens.SimApp, installs []Install) []App {
 	for path, src := range s.projects {
 		for _, a := range src.apps {
 			for _, platform := range []screens.Platform{screens.PlatformIOS, screens.PlatformAndroid} {
-				if !slices.Contains(a.Platforms, string(platform)) {
+				if !runsOn(a, platform) {
 					continue
 				}
 				code, main := s.code[codeKey(src.builds.CodeFolders(a))], ""
@@ -315,7 +315,7 @@ func (s *Service) appsNow(sims []screens.SimApp, installs []Install) []App {
 					}
 					app := add(key, a.Name, a.Icon)
 					from := Source{Path: path, Folder: a.Path, Name: a.Name, Kind: a.Kind, Main: id == main,
-						RootCommit: src.root, Code: code.hash, Configurations: how}
+						RunsOn: systemsOf(a, platform), RootCommit: src.root, Code: code.hash, Configurations: how}
 					if from.Main {
 						from.Container, from.Scheme = builtWith(src.builds, platform, id)
 					}

@@ -225,7 +225,7 @@ func init() {
 func Register(r *rpc.Router, d Deps) {
 	// list is every simulator and emulator here, iOS first; a platform
 	// without its tools lists none.
-	rpc.Add(r, "screens.list", list, rpc.MCP, rpc.Tool("This environment's iOS simulators and Android emulators, and its "+
+	rpc.Add(r, "screens.list", list, rpc.MCP, rpc.Tool("This environment's iPhone, iPad and Apple Watch simulators and Android emulators, and its "+
 		"display: each id, name, platform, OS, form and whether it's booted. Booted ones take the other screens_ tools."),
 		rpc.Read, rpc.LiveOn("screens.changed"))
 	// boot answers once the device is ready; an Android cold boot takes up to a minute.
@@ -279,7 +279,7 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "screens.key", d.key, rpc.MCP, rpc.Tool("Press a key on a simulator or emulator: "+
 		strings.Join(core.KeyNames(), ", ")+"."+toolScreen), rpc.Write)
 	rpc.Add(r, "screens.button", d.button, rpc.MCP, rpc.Tool("Press a hardware button on a simulator or emulator: home, "+
-		"back, recents, app_switcher, lock, siri, volume_up or volume_down, as the screen takes them (an error lists "+
+		"back, recents, app_switcher, lock, siri, side, volume_up or volume_down (a watch's home is its Digital Crown), as the screen takes them (an error lists "+
 		"which)."+toolScreen), rpc.Write)
 	rpc.Add(r, "screens.launch", d.launch, rpc.MCP, rpc.Tool("Open an app on a simulator or emulator, or bring it to the "+
 		"front, by its bundle ID (iOS, app.repogo) or package (Android, com.example.app). grant lists permissions to "+

@@ -336,7 +336,9 @@ func (c *controller) read(ctx context.Context) {
 	switch c.d.Platform {
 	case PlatformIOS:
 		s = c.readIOS(ctx)
-		c.readHeld(ctx)
+		if c.d.Form != FormWatch {
+			c.readHeld(ctx)
+		}
 	case PlatformAndroid:
 		s = c.readAndroid(ctx)
 	default:
@@ -357,6 +359,9 @@ func (c *controller) read(ctx context.Context) {
 func (c *controller) controls() []Control {
 	if c.d.Kind == KindDisplay {
 		return []Control{ControlText, ControlDesktop}
+	}
+	if c.d.Form == FormWatch {
+		return []Control{ControlOpenURL, ControlLocation, ControlPush, ControlScreenshot, ControlRecord, ControlCrown}
 	}
 	out := []Control{ControlAppearance, ControlContentSize, ControlContrast, ControlStatusBar,
 		ControlSlowAnimations, ControlRotate, ControlOpenURL, ControlLocation, ControlScreenshot, ControlRecord}
@@ -382,6 +387,8 @@ func (c *controller) buttons() []HardwareButton {
 		return []HardwareButton{}
 	case c.d.Platform == PlatformAndroid:
 		return []HardwareButton{ButtonHome, ButtonBack, ButtonRecents, ButtonLock, ButtonVolumeUp, ButtonVolumeDown}
+	case c.d.Form == FormWatch:
+		return []HardwareButton{ButtonHome, ButtonSide}
 	case iosMajor(c.d.OS.Version) < 27:
 		return []HardwareButton{ButtonHome, ButtonAppSwitcher, ButtonLock, ButtonSiri, ButtonVolumeUp, ButtonVolumeDown}
 	}
@@ -427,6 +434,9 @@ func (c *controller) turnsLocked() *int {
 	switch {
 	case c.d.Kind == KindDisplay:
 		return nil
+	case c.d.Form == FormWatch:
+		// Its panel says it's mounted sideways, but its picture is always upright.
+		return ptr(0)
 	case c.heldAt != nil:
 		return ptr(*c.heldAt)
 	case c.d.Platform == PlatformAndroid:

@@ -44,6 +44,9 @@ type Input struct {
 	Scroll  *Scroll  `json:"scroll,omitempty"`
 	Key     *Key     `json:"key,omitempty"`
 
+	// Crown turns a watch's Digital Crown.
+	Crown float64 `json:"crown,omitempty"`
+
 	// Credit is how many frames the encoder may make now, replacing the
 	// last credit: the host's pacer sends 1 when the phone can take
 	// another. Until the first, every frame is encoded.
@@ -84,7 +87,7 @@ func (in Input) Valid() bool {
 		if p := in.Pointer; p != nil {
 			return p.X >= 0 && p.X <= 1 && p.Y >= 0 && p.Y <= 1
 		}
-		return in.Button != "" || in.Action != "" || in.Scroll != nil || in.Key != nil || in.Credit > 0 || in.Bitrate > 0
+		return in.Button != "" || in.Action != "" || in.Scroll != nil || in.Key != nil || in.Crown != 0 || in.Credit > 0 || in.Bitrate > 0
 	}
 	return false
 }
@@ -168,6 +171,9 @@ var buttons = map[string]func(){
 	"siri":        func() { button(0x400002, 300) }, // a tap is ignored; a hold invokes it
 	"volume_up":   func() { hid(12, 233) },
 	"volume_down": func() { hid(12, 234) },
+	// A watch's: the Digital Crown has Home's usage.
+	"crown": func() { serviceButton(consumerPage, menuUsage, 50) },
+	"side":  func() { serviceButton(consumerPage, 149, 50) },
 }
 
 // ExitEncoderStalled is the exit status of a capture (simcap, screencap,
@@ -356,6 +362,9 @@ func play(in Input) error {
 		if usage, ok := usageFor(in.Key.Keysym); ok {
 			key(usage, in.Key.Down)
 		}
+	}
+	if in.Crown != 0 && !crown(in.Crown) {
+		return fmt.Errorf("this Xcode can't turn the Digital Crown")
 	}
 	switch in.Action {
 	case ActionRotate:

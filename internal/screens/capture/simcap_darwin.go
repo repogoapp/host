@@ -62,6 +62,8 @@ func touch(phase int, x, y float64) { C.simcap_touch(C.int(phase), C.double(x), 
 
 func button(source, holdMS int) { C.simcap_button(C.int(source), C.int(holdMS)) }
 
+func crown(delta float64) bool { return C.simcap_crown(C.double(delta)) == 0 }
+
 func hid(page, usage int) { C.simcap_hid(C.int(page), C.int(usage)) }
 
 func serviceButton(page, usage, holdMS int) bool {

@@ -28,7 +28,7 @@ const screensCommands = `Commands:
   swipe X1 Y1 X2 Y2 [--ms 300]  drag one finger
   type <text>                   type into the focused field
   key <name>                    return, delete, tab, arrows...; key alone lists all
-  button <name>                 home, back, recents, app_switcher, lock, volume_up, volume_down
+  button <name>                 home, back, recents, app_switcher, lock, side, volume_up, volume_down
   rotate left|right             turn a quarter
   fold closed|book|open|laptop  set a foldable's pose
   open-url <url>                open a link, or an app's URL scheme

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"slices"
@@ -175,6 +176,7 @@ type StreamInput struct {
 	Key        *KeyInput        `json:"key,omitempty"`
 	Pointer    *PointerInput    `json:"pointer,omitempty"`
 	Scroll     *ScrollInput     `json:"scroll,omitempty"`
+	Crown      *CrownInput      `json:"crown,omitempty"`
 	SpaceSwipe *SpaceSwipeInput `json:"space_swipe,omitempty"`
 	Keyframe   *KeyframeInput   `json:"keyframe,omitempty"`
 	Video      *VideoInput      `json:"video,omitempty"`
@@ -252,6 +254,15 @@ type ScrollInput struct {
 	DX int `json:"dx"`
 	DY int `json:"dy"`
 }
+
+// CrownInput turns a watch's Digital Crown by the points a wheel would
+// scroll: positive goes down the content.
+type CrownInput struct {
+	Delta float64 `json:"delta"`
+}
+
+// maxCrown bounds one turn: a fast wheel's step is under it.
+const maxCrown = 1000
 
 // SwipePhase is a space swipe's step.
 type SwipePhase string
@@ -477,7 +488,7 @@ func changesScreen(in StreamInput) bool {
 	if t := in.Touch; t != nil {
 		return t.Phase == TouchUp || t.Phase == TouchCancel
 	}
-	return in.Button != nil || in.Text != nil || in.Key != nil
+	return in.Button != nil || in.Text != nil || in.Key != nil || in.Crown != nil
 }
 
 // translate turns a phone's input into what the device takes.
@@ -527,6 +538,11 @@ func (c *controller) translate(in StreamInput) []item {
 		return dev(capture.Input{Pointer: &capture.Pointer{X: p.X, Y: p.Y, Buttons: buttons}})
 	case in.Scroll != nil:
 		return dev(capture.Input{Scroll: &capture.Scroll{DX: in.Scroll.DX, DY: in.Scroll.DY}})
+	case in.Crown != nil:
+		if c.d.Form != FormWatch || in.Crown.Delta == 0 || math.Abs(in.Crown.Delta) > maxCrown {
+			return nil
+		}
+		return dev(capture.Input{Crown: in.Crown.Delta})
 	case in.SpaceSwipe != nil && c.d.Kind == KindDisplay:
 		step := *in.SpaceSwipe
 		return []item{{host: func(ctx context.Context, device func(capture.Input) error) error {
@@ -555,6 +571,8 @@ func (c *controller) button(b HardwareButton) []item {
 			in.Value = ""
 		}
 		return []item{{device: in}}
+	case b == ButtonHome && c.d.Form == FormWatch:
+		return []item{{device: capture.Input{Button: "crown"}}}
 	case b == ButtonHome && c.d.Platform == PlatformIOS && iosMajor(c.d.OS.Version) >= 26:
 		// iOS 26 and later drop the Home button's HID press.
 		return []item{{host: func(ctx context.Context, _ func(capture.Input) error) error {

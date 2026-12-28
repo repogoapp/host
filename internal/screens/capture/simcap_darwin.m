@@ -754,10 +754,12 @@ typedef void *(*IndigoMouseFn)(CGPoint *, CGPoint *, uint32_t, int32_t, CGSize, 
 typedef void *(*IndigoButtonFn)(int32_t, int32_t, int32_t);
 typedef void *(*IndigoHIDFn)(uint32_t, uint32_t, uint32_t, uint32_t);
 typedef void *(*IndigoKeyFn)(uint32_t, uint32_t);
+typedef void *(*IndigoCrownFn)(double);
 static IndigoMouseFn gMouse;
 static IndigoButtonFn gButton;
 static IndigoHIDFn gArbitrary;
 static IndigoKeyFn gKey;
+static IndigoCrownFn gCrown;
 static NSObject *gHID;
 static NSObject *gDevice;
 static uint32_t gEdge;
@@ -777,6 +779,7 @@ static void setUpHID(NSObject *device) {
   gButton = (IndigoButtonFn)dlsym(RTLD_DEFAULT, "IndigoHIDMessageForButton");
   gArbitrary = (IndigoHIDFn)dlsym(RTLD_DEFAULT, "IndigoHIDMessageForHIDArbitrary");
   gKey = (IndigoKeyFn)dlsym(RTLD_DEFAULT, "IndigoHIDMessageForKeyboardArbitrary");
+  gCrown = (IndigoCrownFn)dlsym(RTLD_DEFAULT, "IndigoHIDMessageForDigitalCrownEvent");
   Class hidClass = NSClassFromString(@"_TtC12SimulatorKit24SimDeviceLegacyHIDClient");
   if (!gMouse || !hidClass) {
     fprintf(stderr, "simcap: no touch input (IndigoHIDMessageForMouseNSEvent %s, SimDeviceLegacyHIDClient %s)\n",
@@ -827,6 +830,12 @@ void simcap_button(int source, int hold_ms) {
   sendHID(gButton(source, 1, 0x33));
   if (hold_ms > 0) usleep((useconds_t)hold_ms * 1000);
   sendHID(gButton(source, 2, 0x33));
+}
+
+int simcap_crown(double delta) {
+  if (!gCrown || !gHID) return -1;
+  sendHID(gCrown(delta));
+  return 0;
 }
 
 // A hardware button by its HID page and usage, as DeviceKit's chrome.json
@@ -922,7 +931,10 @@ static void sendButtonState(xpc_connection_t link, int page, int usage, uint64_t
 static void openButtonLink(void) {
   gButtonQueue = dispatch_queue_create("app.repogo.simcap.buttons", dispatch_queue_attr_make_with_qos_class(
                                                                        DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
-  dispatch_async(gButtonQueue, ^{ buttonLink(); });
+  // Not at once: opening it keeps dtuhidd busy for half a second, and a
+  // simulator that asks about the new touchscreen meanwhile can get no answer.
+  // It then ignores every touch from it. A button pressed sooner opens the link.
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), gButtonQueue, ^{ buttonLink(); });
 }
 
 int simcap_service_button(int page, int usage, int hold_ms) {

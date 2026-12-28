@@ -118,7 +118,7 @@ func (s *Service) readCode(ctx context.Context) []string {
 		}
 		projects[dir] = src
 		for _, a := range src.apps {
-			if len(idsOn([]project.App{a}, screens.PlatformIOS, screens.PlatformAndroid)) == 0 {
+			if len(idsOn([]project.App{a}, screens.PlatformIOS, platformWatch, screens.PlatformAndroid)) == 0 {
 				continue
 			}
 			in := src.builds.CodeFolders(a)

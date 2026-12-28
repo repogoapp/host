@@ -18,6 +18,7 @@ func startInput(string, string, bool, *os.File) (stuck, err error) { return nil,
 func touch(int, float64, float64) {}
 func button(int, int)             {}
 func hid(int, int)                {}
+func crown(float64) bool          { return false }
 func key(int, bool)               {}
 func rotate(int) bool             { return false }
 func memoryWarning()              {}

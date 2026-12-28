@@ -59,6 +59,10 @@ type Source struct {
 	// Main is whether this ID is the one to offer on its platform, when it can be
 	// built. An App Clip's isn't.
 	Main bool `json:"main,omitempty"`
+	// RunsOn is the systems it runs on, of its platform's: ios and watchos, or
+	// android. A device takes it when its os.name in lower case is one. An older
+	// host leaves it out: then its platform is the only one.
+	RunsOn []string `json:"runs_on,omitempty"`
 	// RootCommit names the repository on every host, as a project's does. Absent
 	// until it's been read, outside git, and in a shallow clone.
 	RootCommit string `json:"root_commit,omitempty"`

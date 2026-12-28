@@ -190,7 +190,7 @@ func (c *simCache) bundle(ctx context.Context, app string) simBundle {
 
 // simProducts is the folder Xcode built a simulator app in, which the linker
 // leaves in the app's binary with the paths of what it linked.
-var simProducts = regexp.MustCompile(`/([A-Za-z0-9 _.]{1,40})-iphonesimulator/`)
+var simProducts = regexp.MustCompile(`/([A-Za-z0-9 _.]{1,40})-(?:iphone|watch)simulator/`)
 
 // binary is how an installed app was built, "" when its binary doesn't say,
 // and when, in ms. Xcode signs the binary again on every build that changes the app.

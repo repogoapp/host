@@ -85,6 +85,38 @@ func indexOn(apps []project.App, platform screens.Platform, id string) int {
 	})
 }
 
+// platformWatch is a watch app's platform as its project says it. A watch
+// simulator is an iOS screen of the watch form, so its apps are iOS ones.
+const platformWatch screens.Platform = "watchos"
+
+// platformOf is what an app must be built for to run on screen.
+func platformOf(screen screens.Screen) screens.Platform {
+	if screen.Form == screens.FormWatch {
+		return platformWatch
+	}
+	return screen.Platform
+}
+
+// systems is what a platform's screens run, as a project names them.
+var systems = map[screens.Platform][]screens.Platform{
+	screens.PlatformIOS:     {screens.PlatformIOS, platformWatch},
+	screens.PlatformAndroid: {screens.PlatformAndroid},
+}
+
+// systemsOf is the platform's systems an app runs on.
+func systemsOf(a project.App, platform screens.Platform) []string {
+	var on []string
+	for _, system := range systems[platform] {
+		if slices.Contains(a.Platforms, string(system)) {
+			on = append(on, string(system))
+		}
+	}
+	return on
+}
+
+// runsOn is whether an app is one of platform's: iOS's include its watches'.
+func runsOn(a project.App, platform screens.Platform) bool { return len(systemsOf(a, platform)) > 0 }
+
 func developerDir(xcode string) string { return filepath.Join(xcode, "Contents", "Developer") }
 
 // packagesEnv names the folder a packaged app is left in, under its run's ID.

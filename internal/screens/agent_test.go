@@ -102,6 +102,7 @@ func TestPhoneInputThatChangesTheScreenForgetsTheRead(t *testing.T) {
 		{StreamInput{Touch: &TouchInput{Phase: TouchUp}}, true},
 		{StreamInput{Button: &ButtonInput{Button: ButtonHome}}, true},
 		{StreamInput{Text: &TextInput{Text: "a"}}, true},
+		{StreamInput{Crown: &CrownInput{Delta: 1}}, true},
 		{StreamInput{Ping: &PingInput{}}, false},
 	} {
 		if got := changesScreen(tc.in); got != tc.want {
