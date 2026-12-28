@@ -56,7 +56,7 @@ function runExecutor() {
       journal = await RunJournal.openExisting(message.directory);
       if (journal.state.status === "pending" || !isDeepStrictEqual(journal.state.metadata, run)) throw new Error("The workflow journal does not match its execution identity.");
       const opened = journal;
-      const publish = () => { const state = opened.state; post({ type: "state", summary: summarize(run, state), detail: describe(state) }); };
+      const publish = () => { const state = opened.state; post({ type: "state", summary: summarize(run, state), detail: describe(state, Date.now()) }); };
       const remove = journal.onChange(publish);
       try {
         const execution = await tracked(false, tags => post({ type: "invalidated", tags }), () => runWorkflow(opened,

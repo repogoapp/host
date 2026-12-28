@@ -484,6 +484,19 @@ test("schedules run with only their plugins imported; a call opens the rest and 
   expect(await ticked.exists()).toBe(false);
 });
 
+test("a scheduled method reaches a plugin no schedule names, and only that one is imported", async () => {
+  const { client } = await start();
+  const caller = `import { definePlugin, method, z } from "@repogo/plugins";
+export default definePlugin({ methods: { tick: method(z.object({}), async (_, ctx) => {
+  await Promise.all([ctx.call("b.tick"), ctx.call("b.tick")]);
+}) } });
+`;
+  const { root, dir } = await checkout({ caller, b: markedApp("b"), c: markedApp("c") });
+  result(await client.request("crons", { dir, plugins: ["caller"], crons: [{ plugin: "caller", method: "tick", schedule: "* * * * * *" }] }));
+  expect(await until(() => Bun.file(join(root, "b-ticked")).exists())).toBe(true);
+  expect(await Bun.file(join(root, "c-imported")).exists()).toBe(false);
+});
+
 test("a schedule naming what the folder doesn't have says so, and the rest still run", async () => {
   const { client } = await start();
   const { root, dir } = await checkout({ ticker: tickerApp });
@@ -580,4 +593,29 @@ export default definePlugin({
   const answer = client.request("call", { dir, name: "slow.waits" });
   expect(result(await client.request("cancel", { call: 1 }))).toEqual({});
   expect(result(await answer)).toBe("aborted");
+});
+
+test("a write during a first read still refreshes its subscription", async () => {
+  const { client } = await start();
+  const { dir } = await checkout({ slow: `import { definePlugin, method, z } from "@repogo/plugins";
+    let first = true;
+    export default definePlugin({ namespace: "slow", generate: ["values"], kv: { values: z.string() }, methods: {
+      get: method({ description: "Get", effect: "read", inputSchema: z.object({}), outputSchema: z.string().nullable(),
+        execute: async (_, ctx) => {
+          const value = await ctx.kv.values.get("k");
+          if (first) { first = false; await ctx.host("pause"); }
+          return value;
+        } }),
+    } });` });
+  const paused = client.nextPush(push => push.method === "host") as Promise<HostCall>;
+  result(await client.request("subscribe", { dir, subscription: "fast", name: "slow.values.get", input: { key: "k" } }));
+  const first = client.request("subscribe", { dir, subscription: "slow", name: "slow.get" });
+  const call = await paused;
+  const updated = client.nextPush(push => push.method === "data" && push.params.subscription === "slow");
+  const flushed = client.nextPush(push => push.method === "data" && push.params.subscription === "fast");
+  result(await client.request("call", { dir, name: "slow.values.set", input: { key: "k", value: "new" } }));
+  await flushed;
+  client.answer({ id: call.id, result: null });
+  expect(result(await first).result).toBeNull();
+  expect((await updated).params).toMatchObject({ result: "new" });
 });

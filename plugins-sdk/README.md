@@ -1,15 +1,9 @@
 # @repogo/plugins
 
-A plugin is a set of functions, its methods, that runs on your environment,
-the machine the RepoGo host runs on. One method is called by everything:
-coding agents call it as a tool, the voice agent calls it when you ask, cards
-on your phone read it live and run it when you tap, and other plugins and
-crons call it too, with the same input and answer. A method can ask the user
-first (`approve`); when it asks depends on who calls it (see
-[Errors and approvals](#errors-and-approvals)). Its code can also ask for a
-choice or a filled-in form as it runs (`ctx.ask`, see
-[Asking the user](#asking-the-user)). A plugin also keeps its own
-data, and a method may opt into plain HTTP.
+A plugin runs on the machine that runs the RepoGo host. Cards, coding agents,
+the voice agent, schedules and other plugins call its methods. You can also
+expose selected methods over HTTP. Plugins run as you and can read files and
+run commands. Install only code you trust.
 
 - [Quick start](#quick-start)
 - [Where plugins live](#where-plugins-live)
@@ -39,50 +33,56 @@ export default definePlugin({
   description: "Notes for any project",
   namespace: "notes",
   collections: { notes: z.object({ text: z.string(), done: z.boolean().default(false) }) },
+  generate: ["notes"],
   methods: {
-    open: method(z.object({}), async (_, ctx) => ctx.collections.notes.list({ where: { done: false } }), {
-      effect: "read",
+    open: method({
       description: "Notes not done yet, newest first",
+      effect: "read",
+      inputSchema: z.object({ limit: z.number().int().min(1).max(100).default(20) }),
+      outputSchema: z.array(z.object({ id: z.string(), text: z.string() })),
+      execute: async ({ limit }, ctx) => {
+        const notes = await ctx.collections.notes.list({ where: { done: false }, limit });
+        return notes.map(({ id, text }) => ({ id, text: text.slice(0, 200) }));
+      },
     }),
-    clear: method(z.object({}), async (_, ctx) => {
-      for (const note of await ctx.collections.notes.list({ limit: 500 })) await ctx.collections.notes.delete(note.id);
-      return null;
-    }, { effect: "destructive", approve: "Delete every note?" }),
+    clear: method({
+      description: "Delete up to 500 of the newest notes",
+      effect: "destructive",
+      approve: "Delete up to 500 of the newest notes?",
+      inputSchema: z.object({}),
+      outputSchema: z.object({ deleted: z.number() }),
+      execute: async (_, ctx) => ({ deleted: await ctx.collections.notes.deleteMany({ limit: 500 }) }),
+    }),
   },
 });
 ```
 
-That's a whole plugin. The host loads it on its next look at the folder (within
-a minute; at once when something calls it), and it gets:
+On the next load, the host registers the plugin and creates its storage.
 
 - `notes.open` and `notes.clear`, the methods it wrote;
-- `notes.notes.list`, `.get`, `.create`, `.update` and `.delete`, generated for its collection;
+- `notes.notes.list`, `.get`, `.create`, `.update` and `.delete`, generated for the collection it names in `generate`;
 - a `data.db` in `~/.repogo/plugin-data/notes/`.
 
 Add the package to `~/.repogo/plugins/package.json` (`bun add @repogo/plugins`) for
 types and editor help. The host runs plugins with its own copy of this package,
-the version it shipped with, so a plugin always matches its host. Plugins run on
+so check its version before using new options. Plugins run on
 [Bun](https://bun.sh); install it on the environment.
 
 ## Where plugins live
-
-| Folder | For | `ctx.root` |
-| --- | --- | --- |
-| `~/.repogo/plugins/<name>/app.ts` | Every project | The project that called it |
 
 Plugins live only on the environment, in folders the user put there. A project
 can't ship plugin code: the host never imports a repo's `.repogo/plugins`, so
 cloning or opening a project never runs anything in it. A plugin about one
 project (its keys, its database, its plans) is still an environment plugin: it
-reads that project from `ctx.root`, and says so instead of acting when it's
-called from a project it doesn't fit.
+reads that project from `ctx.project.path`, and says so instead of acting when
+it's called from a project it doesn't fit. See [The calling project](#the-calling-project).
 
 A project ships no pages either: the app loads `.ui` and `.html` pages only
 from `~/.repogo/plugins`, so a cloned repo can't put its own page, and the
 script an `.html` page runs, in front of the user. A page about one project
 lives beside its plugin and takes the project as state (`?project=…`).
 
-A plugin's name is its folder's: lowercase letters, digits and hyphens. It's
+A plugin's name is its folder's: lowercase letters, digits and hyphens, starting with a letter. It's
 the id cards, crons and URLs call it by. What a device shows is its own:
 
 ```ts
@@ -92,7 +92,7 @@ export default definePlugin({
   // icon: { site: "vercel.com" }, // or a site's favicon as the tile
   // icon: { image: "icon.png" },  // or a picture: a file in its folder (PNG, JPEG or WebP, ≤ 64 KB) or an https URL
   description: "CI, push and GitHub for main", // under its name on a device, and to the agent
-  methods: { … },
+  methods: {},
 });
 ```
 
@@ -106,11 +106,11 @@ Renaming the title never breaks a call; renaming the folder does. An image
 file outside the folder, of another type or over 64 KB, or a URL that isn't
 https, is left out.
 
-The
-environment's plugins run together in one Worker, so a plugin's blocking code
+The environment's plugins run together in one Worker, so a plugin's blocking code
 stalls the others: use async APIs. Each loads on its own: one that fails to
 load (a throw at import, no default export, a destructive method without an
-`approve`, data without a `namespace`, a method named like a generated one, an
+`approve`, an option or field that doesn't exist, data without a `namespace` or
+`generate`, a method named like a generated one, an
 `app.ts` still importing after 10 s) is left out whole, and the rest load. Its
 calls and crons answer `The plugin <name> failed to load: …`, the `plugins`
 tool lists it with `load_error`, and its logs hold the error, until it's fixed.
@@ -130,31 +130,53 @@ A user-facing plugin needs both its saved page and a link from `~/.repogo/plugin
 
 ## Methods
 
-```ts
-method(input, run, { effect?, description?, output?, approve?, approveUpTo?, http? })
-cached(input, run, { fresh, shared?, timeout?, description?, output?, http? })
-stream(input, async function* run, { description? })
-```
+Use `method` for a single answer and `stream` for a series of items.
+Both require `description`, `inputSchema`, `outputSchema` and `execute`.
+Only `method` takes `effect` (required), `approve`, `cache` or `http`.
+Examples below assume you import the helpers you use from `@repogo/plugins`.
+Entries such as `tail: stream(…)` go inside `methods`.
 
-`input` is a zod schema; the call's input is checked against it and defaults
-filled in before `run` sees it. `run(input, ctx)` returns the result: anything
-JSON can carry.
+| Option | What |
+| --- | --- |
+| `description` | What it does, in a line. Agents choose a method by it |
+| `effect` | `"read"`, `"write"` or `"destructive"`, below. A stream is always a read |
+| `inputSchema` | A `z.object`. The call's input is checked against it, and defaults filled in, before `execute` sees it. Text such as `"30"` or `"true"` is taken where a number or a boolean is asked for |
+| `outputSchema` | What it answers, in anything JSON can carry. A stream's is each item |
+| `execute(input, ctx)` | Runs it and returns the result; a stream's yields items |
+| `project` | `"required"`, `"optional"` or omitted. See [The calling project](#the-calling-project) |
+| `strictOutput` | `true` makes a result that doesn't match an error |
+| `approve` | The question asked before it runs ([Errors and approvals](#errors-and-approvals)) |
+| `cache` | Keeps a slow read's answers |
+| `http` | Serves it over [plain HTTP](#serving-over-http) |
 
 | Effect | Does | Who runs it |
 | --- | --- | --- |
-| `read` | Only reads; writing throws | Cards on their own, and again whenever data it read changes |
-| `write` (the default) | Reads and writes | Only when someone acts: a tap, an agent, a cron, other code |
-| `destructive` | Writes what can't be undone; needs an `approve` | Only after the user answers its question |
-| `stream()` | A read that yields items as they happen | A card while it shows it |
+| `read` | SDK writes throw. Keep commands and API calls read-only too | Cards on their own, and again whenever data it read changes |
+| `write` | Reads and writes | Only when someone acts: a tap, an agent, a cron, other code |
+| `destructive` | Writes what can't be undone; needs an `approve` | Direct calls ask first. See the rules for `ctx.call` below |
 
 Mark every method that only reads `effect: "read"`: that's what lets a card
 show it and keep it current. Mark what can't be undone (a delete, a send, a
 deploy) `effect: "destructive"` with an `approve` question; a destructive method
 without one doesn't load. A method with an `approve` asks before it runs, from
 a tap or an agent ([Errors and approvals](#errors-and-approvals)), and never
-runs from a cron. Give each a `description`; agents read it to choose
-a method. `output`, a zod schema of the result, tells agents and cards its
-field names.
+runs from a cron.
+
+A matching answer is the value Zod parsed. A plain `z.object` fills defaults
+and removes extra fields. A mismatch returns the original value, including
+extra fields, and logs a warning once per method or stream per load. Neither
+a mismatch nor an error replaces a saved answer. Set `strictOutput: true`
+to throw `INTERNAL` on a mismatch or end a stream at that item. A write
+has already run by then. Avoid repeating it just to correct its output.
+
+A method with nothing to say returns nothing, and its `outputSchema` is
+`z.null()`. A schema JSON can't carry, such as `z.date()`, fails the load: answer a date as
+an ISO string or milliseconds. When the shape is another service's, name the
+fields you use rather than answering all of it; `z.looseObject` keeps the ones
+it doesn't name. `z.union` takes the first
+member that fits and drops the fields it doesn't name, so for answers that come
+in several shapes use `z.discriminatedUnion`, or one object with optional
+fields.
 
 A query that returns a list takes `limit`, with a default and a maximum in its
 schema, and returns only what a card or the voice agent shows of each item:
@@ -162,63 +184,69 @@ ids, titles, status. A `get` returns one in full, and long text (a body, a log)
 is cut short in the list. Answers stay small, so cards draw fast and an agent
 or the voice agent reads the whole of one.
 
-```ts
-open: method(z.object({ limit: z.number().int().min(1).max(100).default(20) }), async ({ limit }, ctx) =>
-  (await ctx.collections.notes.list({ where: { done: false }, limit })).map(({ id, text }) => ({ id, text: text.slice(0, 200) })),
-  { effect: "read", description: "Notes not done yet, newest first" }),
-```
-
-A **stream** sends each `yield` to the card as it happens, for as long as the
-card shows it. `ctx.signal` aborts when the card goes, so hand it to what you
+A **stream** yields items while its card is visible. The worker batches
+updates (100 ms by default), keeping the last 500 items in a batch. `ctx.signal` aborts when the card goes, so hand it to what you
 start. Give items an `id`. An agent calling a stream, or `ctx.call` on one,
 gets `{ items, done }`: what arrives within 5 seconds, at most 200 items, with
 `done` false when it was cut off.
 
 ```ts
-tail: stream(z.object({ file: z.string() }), async function* ({ file }, ctx) {
-  const tail = Bun.spawn(["tail", "-f", file], { signal: ctx.signal });
-  let partial = "";
-  for await (const chunk of tail.stdout.pipeThrough(new TextDecoderStream())) {
-    const lines = (partial + chunk).split("\n");
-    partial = lines.pop()!;
-    for (const line of lines) yield { id: crypto.randomUUID(), text: line };
-  }
+tail: stream({
+  description: "Follow the main run log",
+  inputSchema: z.object({}),
+  outputSchema: z.object({ id: z.string(), text: z.string() }),
+  execute: async function* (_, ctx) {
+    for await (const line of ctx.streams.runs.follow("main", { signal: ctx.signal })) {
+      yield { id: line.id, text: line.data.text };
+    }
+  },
 }),
 ```
 
-A **cached** query is for answers that are slow to get, such as a CLI's list
-or another service's API. It answers at once with what it saved last time.
-When that answer is older than `fresh`, `run` goes again in the background,
-and a card showing it redraws only if the answer changed. With nothing saved
-yet, the first call waits for `run`, and its error is the card's. A saved
-answer older than a day (or than `fresh`, if that's longer) isn't shown as
-current: the call waits for `run` too, and gets the saved answer only if `run`
-fails, so a method nobody has called in weeks never answers with weeks-old data.
+The example uses the `runs` store in [Streams](#streams). A method declared
+with `stream` can also yield from a subprocess or network request.
 
-```ts
-projects: cached(z.object({ limit: z.number().int().min(1).max(200).default(100) }),
-  async ({ limit }) => listProjects(limit),
-  { fresh: "1m", shared: true, description: "Every project the login can see" }),
-```
+### Cached reads
 
-- Answers are kept per method, input and project (`ctx.root`). `shared: true`
-  keeps one for every project, for answers that don't depend on it.
-- `run` is read-only, like any read's, and has `timeout` (a minute unless it says).
-- A background check that fails keeps the saved answer, goes to the plugin's
-  logs, and is tried again after another `fresh`.
-- Answers live in the namespace's `data.db`, so a plugin with a cached method
-  needs a `namespace`. An answer over 1 MB is returned but not saved, and one
-  nobody has asked for in 30 days is deleted.
+Add `cache: { fresh: "1m" }` to a slow read and give the plugin a `namespace`.
+Use it for external data. Cached reads track the saved answer, so writing to
+a store used by `execute` does not automatically refresh that answer.
+
+- A first call waits. Concurrent requests for the same key share the work.
+- After `fresh`, callers get the saved answer while a background check runs.
+  Cards refresh if the saved answer changes. There is no periodic fetch.
+- After a day or `fresh`, whichever is longer, callers wait again. If the
+  check throws, they get the saved answer. A failed check is logged and
+  delays the next check by `fresh` when there is a saved answer.
+- `timeout` defaults to `"1m"`. Pass `ctx.signal` to cancellable work.
+- Keys include the method, output schema and parsed input. With `project`,
+  each project and calls without a project have separate entries. Use
+  `shared: true` only for answers that are identical across projects.
+  Without `project` all projects share answers and `shared` must be omitted.
+- The cache lives in `data.db`. It skips answers whose serialized JSON exceeds
+  1,000,000 UTF-16 code units. A save removes entries last checked over 30 days ago.
 
 ### Serving over HTTP
 
-Cards, agents and crons reach every method. A method answers plain HTTP too
-when its `http` option names an address, with who may call it there. `method`
-and `cached` take it; a stream or a method with an `approve` is never served,
-since no one is there to watch or answer.
+A method answers plain HTTP
+when its `http` option names an address, with who may call it there. A stream
+or a method with an `approve` is never served, since no one is there to watch
+or answer.
 
 ```ts
-today: cached(z.object({}), async () => sales(), { fresh: "5m", http: { device: "none" } }),
+today: method({
+  description: "Today’s sales from the shop API",
+  effect: "read",
+  cache: { fresh: "5m" },
+  http: { device: "key" },
+  inputSchema: z.object({}),
+  outputSchema: z.object({ total: z.number() }),
+  execute: async (_, ctx) => {
+    const response = await fetch("https://shop.example/sales/today", { signal: ctx.signal });
+    if (!response.ok) throw new Error("Could not read sales");
+    return z.object({ total: z.number() }).parse(await response.json());
+  },
+}),
 ```
 
 | Address | Where | Reached at |
@@ -229,10 +257,9 @@ today: cached(z.object({}), async () => sales(), { fresh: "5m", http: { device: 
 | Access | Who may call |
 | --- | --- |
 | `key` | Only a caller sending the plugin's key as `Authorization: Bearer <key>`, which the host checks before the method runs |
-| `none` | Anyone who reaches the address. On `device` the network is the boundary; on `public` it's anyone with the URL, since a method doesn't see the request's headers to check a signature |
+| `open` | Anyone who reaches the address. On `device` the network is the boundary; on `public` it's anyone with the URL, since a method doesn't see the request's headers to check a signature |
 
-`http: true` is `{ public: "key" }`. An address a method doesn't name answers
-404, as do a method that doesn't exist and a missing or wrong key, so callers
+An address a method doesn't name answers 404, as do a method that doesn't exist and a missing or wrong key, so callers
 can't learn which plugins are installed.
 
 `repogo urls shop` lists each of a plugin's methods served over HTTP with its
@@ -247,10 +274,10 @@ reach keys, though anything that runs commands as you can run `repogo keys`,
 as it can read your plugins' own secrets. The method itself never sees the key.
 
 A POST's JSON body is the input as it is. A GET's query is the input, as
-strings, and only a `read` may be called that way:
+strings, converted where the schema asks for a number or a boolean, and only a `read` may be called that way:
 link previews and crawlers fetch any URL they're shown, so a write answers
 405 to a GET. The answer is the result as JSON, or `{ error, fields }` with
-400, 403 or 404 for a `MethodError` with those codes, in its own words. Any
+400 for `VALIDATION`, 403 for `FORBIDDEN` or 404 for `NOT_FOUND`. Any
 other error, such as a failed `fetch`, answers 500 `Internal server error`,
 since its text may hold a token or a path; the host logs the real one. The
 device address takes calls only from this machine and its containers'
@@ -261,7 +288,7 @@ A body that isn't JSON answers 400, as does one over 1 MB at the device
 address (413 at the public one), and the public address answers 429 to a
 caller sending too many. A plugin folder that fails to load answers 502. HEAD is a
 GET, and a query key given twice keeps its first value. HTTP calls have no
-project: `ctx.root` is the home folder. `ctx.caller` is `http` for a public call and `device`
+project, so a method with `project: "required"` can't have `http`. `ctx.caller` is `http` for a public call and `device`
 for one at the device address.
 
 When an HTTP caller hangs up, or the public address stops waiting after 60
@@ -270,7 +297,7 @@ stops. The public address runs at most 32 calls at once and answers 503 to
 another; a call counts until its method returns, so one that ignores the
 signal keeps its place until it's done.
 
-A method served over HTTP runs with all of `ctx`: one that starts an agent,
+An HTTP method has its normal permissions but no calling project. One that starts an agent,
 runs an action or calls another method lets its caller do the same. Every
 container on this machine reaches every method open to `device`, and so does
 every account and app on it. Open only what you'd show anyone who can reach
@@ -307,8 +334,9 @@ const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.ex
 
 ## Data
 
-A plugin declares its data in four kinds, each with a schema, and gets typed
-access in `ctx` and generated methods for agents and cards:
+Declare stores at the top level of `definePlugin`. The following examples
+pair each declaration with code for a write method. Store names are dynamic.
+Use the declared names in `ctx` and check them in tests.
 
 | Kind | Holds | `ctx` | On disk |
 | --- | --- | --- | --- |
@@ -317,22 +345,30 @@ access in `ctx` and generated methods for agents and cards:
 | `streams` | Append-only lines per key: a run's log, a job's output | `ctx.streams.<name>` | `streams/<name>/<key>/*.jsonl` |
 | `buckets` | Files, each with its meta | `ctx.buckets.<name>` | `buckets/<name>/<id>/` |
 
-Every write is checked against its schema, and every read and write is tracked,
-so a card showing a query refreshes when a write touches what it read: in this
-plugin, another plugin, or another project.
+SDK writes validate data. A card subscribed to an uncached read refreshes
+when an SDK write touches the data that read used.
 
 ### Namespaces
 
-`namespace` names where a plugin's data lives: the folder
+Use lowercase letters, digits, dots and hyphens in `namespace`, starting with a letter. It names where a plugin's data lives: the folder
 `~/.repogo/plugin-data/<namespace>/`, holding `data.db` and its streams' and
-buckets' files. A plugin with any collection, kv, stream, bucket, cached method
+buckets' files. A plugin with any collection, kv, stream, bucket, cached read
 or workflow must name one, or it fails to load. Plugins naming the same namespace share its
 data, in any project, so they must declare the same schemas.
+
+Choose distinct store names. The SDK replaces punctuation with underscores
+in SQLite table names, so `run-log` and `run_log` can refer to the same
+table. Avoid names reserved for SDK tables such as `cached_answers`.
+
+Use schemas that accept their own saved values unchanged. Collection updates
+and bucket metadata edits validate the merged record, including fields you
+didn't edit. A transform that appends `!` can change `a!` into `a!!` on an
+unrelated update. Do that conversion before writing instead.
 
 By convention a project's own data is `<project>.<name>` (`myproject.notes`),
 and data meant for every project a bare name (`todos`). That's only a
 convention: the same namespace is the same data. Data stays put when a project
-moves. A plugin without storage, cached methods or workflows needs no data folder.
+moves. A plugin without storage, cached reads or workflows needs no data folder.
 
 ### Collections
 
@@ -357,7 +393,7 @@ generated `list` cards and agents call takes `limit` (up to 500), `offset`,
 `offset` passes over that many first. `deleteMany` takes the same options and
 deletes exactly what `list` would return, in one transaction, returning how many.
 
-### Kv
+### KV
 
 ```ts
 kv: { state: z.object({ step: z.string() }) }
@@ -371,7 +407,7 @@ await ctx.kv.state.list({ prefix: "run-", limit: 100 });              // entries
 await ctx.kv.state.delete("run-42");
 ```
 
-The value's schema may be any zod type, not only an object. A key past its
+Use a JSON value, including a scalar if needed. Generated `get({ key })` returns the whole entry or null. The store’s `get(key)` returns its value or null. A key past its
 `ttl` reads as missing at once; a sweep every few seconds deletes it and
 refreshes cards. Setting a key again without a `ttl` keeps it until deleted.
 
@@ -392,20 +428,21 @@ can `tail` and grep them.
 ```ts
 await ctx.streams.runs.append("run-42", { level: "info", text: "built" }); // { id: "run-42:0", key, offset, at, data }
 await ctx.streams.runs.read("run-42", { from: 0, limit: 100 });
-for await (const line of ctx.streams.runs.follow("run-42", { signal: ctx.signal })) { /* … */ }
-await ctx.streams.runs.end("run-42");   // followers stop; appends fail
+await ctx.streams.runs.end("run-42");   // followers stop and appends fail
+for await (const line of ctx.streams.runs.follow("run-42", { signal: ctx.signal })) { console.log(line.data); }
 await ctx.streams.runs.keys();          // [{ key, lines, bytes, endedAt, updatedAt }], newest first
 await ctx.streams.runs.delete("run-42");
 ```
 
 `follow` replays the last 100 lines (or from `from`, or the last `last`), then
-yields each new one, until the key ends or the signal aborts. Keys are letters,
-digits, dots, dashes and underscores.
+yields each new one, until the key ends or the signal aborts. Keys start with a letter or digit and can include letters, digits, dots,
+dashes and underscores. The limit is 128 ASCII characters.
 
-A key is kept 7 days after its last line or its end, and past 50 MB its oldest
-files go. `retain` sets `{ age?, bytes? }` per stream, or `"forever"`. Offsets
-are never reused: after a crash between writing a line and recording it, the
-line is cut off before the next append.
+The defaults are seven days since the last append or end, and 50 MB per
+key. Trimming removes whole old segments and keeps the current segment.
+`retain: { age?, bytes? }` replaces both defaults. An omitted limit is off.
+Use `retain: "forever"` to disable both. Reads skip uncommitted lines.
+Deleting a key removes its history. Recreating it starts at offset zero.
 
 ### Buckets
 
@@ -438,6 +475,7 @@ own. Each file reads with a `status`:
 | `malformed` | Not a JSON object, or the folder doesn't hold exactly one file | Why |
 
 ```ts
+const bytes = await Bun.file("beach.jpg").bytes();
 const file = await ctx.buckets.photos.put({ name: "beach.jpg", body: bytes, folder: "2026", meta: { caption: "Sunset" } });
 // { id, name, folder, path, size, type, meta, status, problem, revision, createdAt, updatedAt }
 await ctx.buckets.photos.get(file.id);
@@ -445,7 +483,7 @@ await ctx.buckets.photos.list({ folder: "2026", status: "ok", limit: 100 }); // 
 await ctx.buckets.photos.search("sunset trip");                            // name, folder and meta; words as prefixes
 await ctx.buckets.photos.update(file.id, { tags: ["trip"], caption: null }, { revision: file.revision });
 await ctx.buckets.photos.move(file.id, { name: "sunset.jpg", folder: "best" });
-const text = await (await ctx.buckets.photos.file(file.id)).text();          // a BunFile
+const image = await ctx.buckets.photos.file(file.id); // a BunFile
 await ctx.buckets.photos.delete(file.id);
 ```
 
@@ -459,16 +497,20 @@ indexed with their `status` instead.
 
 A card's `<Upload>` lets the user take a photo, record a video, or pick
 photos or files on their phone, and hands them to one of your methods as
-`files`. Declare the field with `upload()`:
+`files`. Import `upload` from `@repogo/plugins` and declare a bucket such as `buckets: { receipts: z.object({}) }`.
 
 ```ts
-import { definePlugin, method, upload, z } from "@repogo/plugins";
-
-ingest: method(z.object({ files: z.array(upload()), month: z.string() }), async ({ files, month }, ctx) => {
-  for (const file of files) {
-    await ctx.buckets.receipts.put({ body: Bun.file(file.path), name: file.name, folder: month });
-  }
-  return { added: files.length };
+ingest: method({
+  description: "Keep receipts in a month's folder",
+  effect: "write",
+  inputSchema: z.object({ files: z.array(upload()), month: z.string() }),
+  outputSchema: z.object({ added: z.number() }),
+  execute: async ({ files, month }, ctx) => {
+    for (const file of files) {
+      await ctx.buckets.receipts.put({ body: Bun.file(file.path), name: file.name, folder: month });
+    }
+    return { added: files.length };
+  },
 }),
 ```
 
@@ -488,28 +530,35 @@ stands in for the host.
 
 ### Generated methods
 
-Every collection, kv, stream and bucket gets methods named
-`<plugin>.<name>.<method>`, so a plugin that only declares data can be read and
+Every collection, kv, stream and bucket a plugin names in `generate` gets
+methods named `<plugin>.<name>.<method>`, so a plugin that only declares data can be read and
 changed by agents and cards with no code of its own:
 
 | Kind | Queries | Mutations | Stream |
 | --- | --- | --- | --- |
 | Collection | `list`, `get` | `create`, `update`, `delete` (asks) | |
-| Kv | `get`, `list` | `set`, `delete` (asks) | |
+| KV | `get`, `list` | `set`, `delete` (asks) | |
 | Stream | `read`, `keys` | `append`, `end`, `delete` (asks) | `tail` |
 | Bucket | `list`, `search`, `get` | `put`, `update`, `move`, `delete` (asks) | |
 
+Call generated methods with objects. For example, a collection takes
+`create({ title })`, `update({ id, title })` and `get({ id })`. KV takes
+`set({ key, value, ttl? })`. Use `append({ key, data })` and
+`tail({ key, from?, last? })` on a stream. Bucket metadata changes use
+`update({ id, meta, revision? })`. Qualify the full name in `ctx.call`,
+for example `ctx.call("notes.notes.get", { id })`.
+
 A bucket's `put` takes `text`, or `from`, an absolute path to copy: a file in
 the calling project outside its dot folders, or one the call's `<Upload>`
-staged. Home is no project, so an HTTP call or a cron without one sends `text`. Bytes never travel in a call, and no call lifts a file from elsewhere
-on the environment (`~/.ssh`, another project) into a bucket. A plugin's own
-code may still `put({ body: Bun.file(path) })` from anywhere it reads. A method of your own with the same name as a
-generated one fails the plugin's load.
+staged. Without a calling project, use `text` or a staged upload. A plugin’s
+own code can still call `put({ body: Bun.file(path) })` for any file it can
+read. An explicit method with a generated method’s name fails the load.
 
-Data named in `private` gets none of these, so cards and agents reach it only
-through the plugin's own methods: `private: ["actions", "lines"]` for an audit
-log no tap can edit. It hides methods; it isn't a lock. Another plugin naming
-the same namespace and store can still read and write it.
+With a one-object method, stream or workflow, a plugin that declares stores
+must set `generate`. Use `[]` for none. Always set it on a new data-only
+plugin too. Omitting it there selects the older rules and exposes every
+store except those in `private`. A store left out of `generate` can still
+be used by code in another plugin that shares the namespace.
 
 ## Workflows
 
@@ -517,57 +566,74 @@ the same namespace and store can still read and write it.
 > to your plugins: their methods, statuses and options aren't settled yet.
 
 A workflow keeps progress across host restarts. Define it beside `methods`;
-`workflow(input, run, options)` follows the same shape as `method`:
+`workflow` takes the same required options as `method`, but no `effect`:
 
 ```ts
 import { definePlugin, workflow, z } from "@repogo/plugins";
 
 export default definePlugin({
   namespace: "myproject.reports",
-  workflows: {
-    report: workflow(z.object({ url: z.url() }), async ({ url }, ctx) => {
-      const report = await ctx.step.run("fetch", async ({ signal }) => {
-        const response = await fetch(url, { signal });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return { title: await response.text() };
-      }, { kind: "query", attempts: 3, timeout: "30s" });
-
-      await ctx.sleep("5m");
-
-      return await ctx.step.run("save", async () => {
-        await ctx.kv.reports.set("latest", report);
-        return report;
-      });
-    }, { timeout: "30d", maxOffline: "14d", retention: "30d" }), // the defaults
-  },
   kv: { reports: z.object({ title: z.string() }) },
+  generate: [],
+  workflows: {
+    report: workflow({
+      description: "Fetch a JSON report and keep its title",
+      inputSchema: z.object({ url: z.url() }),
+      outputSchema: z.object({ title: z.string() }),
+      timeout: "30d", maxOffline: "14d", retention: "30d", // the defaults
+      execute: async ({ url }, ctx) => {
+        const report = await ctx.step({
+          name: "fetch", effect: "read", attempts: 3, timeout: "30s",
+          execute: async ({ signal }) => {
+            const response = await fetch(url, { signal });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            return z.object({ title: z.string() }).parse(await response.json());
+          },
+        });
+
+        await ctx.sleep("5m");
+
+        return ctx.step({
+          name: "save", effect: "write",
+          execute: async () => {
+            await ctx.kv.reports.set("latest", report);
+            return report;
+          },
+        });
+      },
+    }),
+  },
 });
 ```
 
 For a plugin folder named `reports`, the host generates:
 
-- `reports.report.list({ limit?, status?, cursor? })`: bounded summaries (20 unless `limit` says, at most 100) and a next cursor. A status is `pending`, `running`, `waiting`, `attention`, `completed`, `failed`, `cancelled`, `expired`, `unknown` or `blocked`.
-- `reports.report.get({ id })`: one summary, input, result, error and the latest 20 operations (steps and sleeps).
+- `reports.report.list({ limit?, status?, path?, openFirst?, cursor? })`: bounded summaries (20 unless `limit` says, at most 100) and a next cursor, from every project, newest started first; `path` keeps to one, and `openFirst: true` puts unfinished runs first, then the last to end. Each has its project's folder as `path`, null for none, and `endedAt` once it ends. A status is `pending`, `running`, `waiting`, `attention`, `completed`, `failed`, `cancelled`, `expired`, `unknown` or `blocked`.
+- `reports.report.get({ id })`: one summary, input, result, error, the `actions` it accepts now (`cancel`, `retry`, `restart`) and the latest 20 operations (steps and sleeps), each with `startedAt` and `endedAt`.
 - `reports.report.start({ input, key? })`: persist and queue a run; returns its summary immediately.
 - `reports.report.cancel({ id })`: persist cancellation intent and abort active work.
-- `reports.report.cancelAll({ status? })`: cancel every unfinished run in the project, or only those in one status; returns `{ cancelled }`.
-- `reports.report.retry({ id })`: retry a safely failed query step.
+- `reports.report.cancelAll({ status?, all? })`: cancel every unfinished run, or only those in one status; returns `{ cancelled }`. For a workflow with `project`, it cancels the calling project's runs, or with `all: true` every project's.
+- `reports.report.retry({ id })`: retry a safely failed read step.
 - `reports.report.restart({ id })`: start a run that needs attention over from the beginning, on the current code.
 
 These use the existing plugin methods, `ctx.call`, cards and subscriptions.
-The namespace is required. `approve` on the workflow asks before its start;
-it does not preapprove later host actions. An unattended workflow refuses
-plugin methods that ask. The calling project and caller
-are preserved. A start `key` deduplicates within that project, plugin and
-workflow while its run is retained; reusing it with different input fails.
+Only `start` can require a project. Any project can read or act on a run
+by id. The namespace is required. `approve` on the workflow asks before its start,
+filled from the run's input, and a plain question comes before a restart;
+it does not preapprove later host actions. A result that doesn't match the
+`outputSchema` fails the run. An unattended workflow refuses
+plugin methods that ask. The caller is preserved, and
+with `project` on the workflow so is the project it was started from. A start
+`key` answers the run already started with it while that run is retained, and
+fails with different input. With `project`, each project has its own keys.
 
 Await each step and use a unique, stable name. Keep effects inside step callbacks:
 the handler runs from the beginning after recovery, and completed callbacks
 return their recorded JSON instead of running again. Steps are sequential;
 nesting, overlap and reusing a name fail the run. Return JSON, including an
 explicit `null` for a step with no result. Large payloads belong in buckets;
-a journal record is limited to 1 MiB, a run journal to 64 MiB. `get` omits
-input or final results above 16 KiB and sets their truncation flags.
+a journal record is limited to 1 MiB, a run journal to 64 MiB. `get` returns null for an input or result whose serialized JSON exceeds
+16,384 UTF-16 code units. Check `inputTruncated` and `resultTruncated`.
 
 Use `await ctx.sleep("5m")` between steps for a durable wait. No ID is needed:
 the runner identifies each sleep by its position among the workflow's operations.
@@ -586,33 +652,32 @@ resumes only when available and within those limits. `list`/`get` show
 `waiting` with `nextAttemptAt` as the wake time, and detail rows identify sleeps
 with `kind: "sleep"`. Terminal runs have no pending wake time.
 
-`attempts` counts the first invocation and defaults to 1. Only steps declared
-`kind: "query"` may automatically retry; they cannot write SDK data or call
-mutations. Within query steps, use `ctx.mcp` for read-aware host access;
-generic `ctx.host`, notifications and agent starts are refused. A step's `kind`
-defaults to `"mutation"`, and `attempts` is at most 100. Query backoff,
-`backoff: { initial, factor, max }`, defaults to full jitter with initial `2s`,
-factor 2 and maximum `1m`. Import `NonRetryable` and throw it for a permanent failure.
-Step `timeout` defaults to `5m`. The callback receives `signal`, `attempt`,
+`attempts` counts the first invocation, defaults to 1 and is at most 100. Only
+steps with `effect: "read"` may automatically retry; they cannot write SDK data
+or call methods that do. Within read steps, use `ctx.mcp` for read-aware host
+access; generic `ctx.host`, notifications and agent starts are refused. A read
+step's `backoff: { initial, factor, max }` defaults to full jitter with initial `2s`,
+factor 2 and maximum `1m`. Steps save JSON. Only the final workflow result has an `outputSchema`. Import `NonRetryable` and throw it for a permanent failure.
+Step `timeout` defaults to `5m`. `execute` receives `signal`, `attempt`,
 `attempts`, `runId`, `stepId` and an `idempotencyKey` stable across its attempts.
 Pass its signal to fetch or subprocess APIs. A timeout aborts cooperatively;
 a callback must settle before another attempt can begin.
 
-Mutation steps get one attempt. An interrupted or timed-out mutation becomes
+Write steps get one attempt. An interrupted or timed-out write becomes
 `unknown`: its external effect may have happened, and it is never automatically
 repeated. Reconcile that effect before starting new work. Cancellation cannot
 roll back remote effects. Manual retry only extends the budget of a failed
-query, keeps its completed prefix and original lifetime, and rejects cancelled,
+read, keeps its completed prefix and original lifetime, and rejects cancelled,
 expired, unknown, permanent-failure and invalid-result runs.
 
 ### When you edit a workflow
 
-A run always executes the plugin's current code, loaded from its folder as a
-method call is; nothing is frozen at start. When a run resumes after an edit,
-its finished steps still return their recorded results, so:
+An edit does not cancel an active executor. Each new executor loads the
+current code and replays recorded operations.
 
-- An edit that keeps the recorded steps in the same order, such as a fix
-  inside a step or a new step at the end, carries on with the new code.
+- Keep finished steps in order with the same names and policies. You can
+  change a callback or append a step. Existing results are reused. Changing
+  a recorded step’s retry or timeout policy can fail replay.
 - An edit the recorded steps can't follow, such as a renamed, removed or
   reordered step, stops the run in `attention`: not finished, and not run
   again on its own. Its `error` says which step it expected. `restart` starts
@@ -664,26 +729,27 @@ itself. Each line names a plugin, one of its methods and a schedule:
 | Field | What |
 | --- | --- |
 | `plugin`, `method` | The plugin's folder name and one of the methods it wrote (not a generated or workflow one), called with `{}` as a tap would |
-| `project` | The project the run gets as `ctx.root`, an absolute path or one starting `~/`; left out, the home folder. The plugin is always the environment's |
+| `project` | The folder of the project it runs for, absolute or starting `~/`; needed for a method with `project: "required"`. The host also accepts `path`. If both names are present their values must agree |
 | `schedule` | A cron: five fields (minute hour day-of-month month day-of-week), or six with seconds first (`*/5 * * * * *`); each `*`, a number, a range, a list or a step |
 | `timezone` | Defaults to the environment's |
 | `enabled` | `false` keeps the line without running it |
 
-The host reads the file every minute, and again when the agent's `plugins` tool
-lists what's there, so an edit shows at once. A folder opened only for its
-schedules imports just the plugins they name; the others beside them don't run.
-A line removed or disabled is never started again; a run already going finishes.
+The host reads the file every minute and when the agent lists plugins.
+A worker opened only for schedules imports just the plugins they name, and
+any other plugin the first time one of them calls it with `ctx.call`.
 
-A job still running isn't started again, a time the environment slept through
-is skipped, and nothing is retried. A line naming something missing, a stream, a
-method that needs input or asks first, a bad schedule, or the same method twice
-says why in `plugins` (each line's `error`), and the others run. A file that
-isn't valid JSON pauses every line until it's fixed. Each line also shows
-`nextRunAt`, `lastRunAt`, `lastError`, `lastDurationMs` and `runs`; `ctx.plugins()`
-has the same for a plugin's own, and a query reading them re-runs around each run.
+Use numbers for months and weekdays. Sunday is 0 or 7. If both day fields
+are restricted, either may match. The scheduler skips overlapping runs and
+runs more than two minutes late. It never retries a failed call or replays
+a backlog.
 
-Schedule something only when the user asks for it. A cron's `ctx.root` is its
-line's project, or the home folder without one. Plugins share a thread: code
+Invalid JSON or unknown fields pause the file. A bad schedule, an invalid
+method or a duplicate method for the same project has its own `error` in
+`plugins`. Other valid entries can still run. Each job reports `nextRunAt`,
+`lastRunAt`, `lastError`, `lastDurationMs` and `runs`. A read that checks
+`ctx.plugins()` subscribes to changes when a job starts or ends.
+
+Schedule something only when the user asks for it. Plugins share a thread: code
 that blocks it holds up every other cron, and the host's log names the crons
 that were running when it happened.
 
@@ -703,44 +769,89 @@ belongs in the plugin's own data, not its log.
 
 ## The context
 
-Every method, handler and cron gets `ctx`:
+Every method and handler gets `ctx`:
 
 | Field | What |
 | --- | --- |
 | `plugin` | The plugin's name |
 | `caller` | Who started the call: `card`, `agent`, `cron`, `code`, or a request at the public (`http`) or device (`device`) address |
-| `root` | The calling project's checkout |
+| `project` | The calling project, `{ path }`; only in a method with `project`, see below |
 | `collections`, `kv`, `streams`, `buckets` | The plugin's data |
 | `call(method, input)` | Runs a method of a plugin in the same folder; `"open"` is this plugin's own |
 | `plugins()` | The plugins in the same folder, with their methods |
-| `host(method, params)` | Runs one of the host's methods that agents may call, and `actions.*` (`git.status`, `chats.list`, `actions.run`, …); others fail with `FORBIDDEN`, and so does a host write called from a read. One that doesn't exist fails with `INTERNAL`. It's how a host read reaches a card, which can't call the host's methods itself |
-| `mcp(server, tool, input)` | Runs a tool of an MCP server the user connected in RepoGo and switched on for the calling project; see below |
+| `host(method, params)` | Runs a host method available to plugins (`git.status`, `chats.list`, `actions.run`, …); others fail with `FORBIDDEN`, and so does a host write called from a read. One that doesn't exist fails with `INTERNAL`. It's how a host read reaches a card, which can't call the host's methods itself |
+| `mcp(server, tool, input)` | Runs a tool of an MCP server the user connected in RepoGo and switched on for the calling project; only in a method with `project`, see below |
 | `notify({ title, body, page?, url?, collapse?, priority? })` | Alerts every paired phone; a tap opens `url` (an `https` or `itms-services` link) if set, else `page`, and alerts sharing `collapse` replace each other. `priority: "high"` is for what the user must act on soon (a site down): Time Sensitive on iOS, breaking through Focus, and the "Needs you" channel on Android |
 | `activity({ id, title, body?, page?, symbol?, tint?, label?, compactLabel?, progress?, timer?, status? })` | Shows or updates a Live Activity on every paired phone; see below |
-| `ask({ title, options?, card?, timeout? })`, `choose(title, options)`, `approve(title)` | Asks the user on their phones and waits: the option picked and the card's state, the option's `id`, or true for Allow; see [Asking the user](#asking-the-user) |
+| `ask({ title, options?, card?, timeout? })` | Asks the user on their phones and waits: the option picked and the card's state; see [Asking the user](#asking-the-user) |
 | `agent(prompt, { agent, project?, title?, timeout?, permissionMode? })` | Starts a chat with `prompt` and waits for the agent's whole answer: `{ chatId, text }`; see below |
-| `emit(event, payload)` | Sends `<plugin>.<event>` to handlers |
 | `signal` | Aborts when a stream's card goes, or when an HTTP caller leaves before a read or write answers |
-| `log(...)` | The same as `console.log` |
 
-A query doesn't re-run when what a `ctx.host` method read changes.
+A card does not automatically refresh when data read by `ctx.host` changes.
+`ctx.plugins()` returns the loaded plugins. Method details have `inputSchema`
+and `outputSchema`, `strictOutput` and cache durations in milliseconds.
+The raw manifest spells open HTTP access `"none"`. Use `"open"` in a new
+method definition.
 
-### An agent's answer
+### The calling project
 
-`ctx.agent` hands a question to Claude or Codex and answers with what it said,
-so a cron can watch, investigate and notify with the finding:
+Every plugin serves every project. A method that works on the one it was called
+from says so with `project`, and then finds it in `ctx.project`:
 
 ```ts
-watch: method(z.object({}), async (_, ctx) => {
-  const down = await failing(ctx);
-  if (!down.length) return null;
-  const { text, chatId } = await ctx.agent(`Say in two sentences why ${down[0]} is down.`, { agent: "claude" });
-  await ctx.notify({ title: `${down[0]} is down`, body: text, page: `chat:${chatId}`, priority: "high" });
-  return text;
+folder: method({
+  description: "Show the calling project folder",
+  project: "required",
+  effect: "read",
+  inputSchema: z.object({}),
+  outputSchema: z.object({ path: z.string() }),
+  execute: (_, ctx) => ctx.project,
 }),
 ```
 
-The chat runs in `project` (the calling project unless said), under the
+| `project` | `ctx.project` | `ctx.mcp` | `ctx.agent` | Called with no project |
+| --- | --- | --- | --- | --- |
+| `"required"` | `{ path }` | Yes | Runs there unless told where | Refused before it runs |
+| `"optional"` | `{ path }`, or null | Fails when null | Needs its own `project` when null | Runs |
+| Left out | Not there | Not there | Needs its own `project` | Runs |
+
+A chat, a page and a schedule's line may each have a project; an HTTP call and
+an app at the plugin's own MCP address have none. Home isn't one. The host
+fills the project in, so it's never an input: it decides which MCP servers and
+files a call reaches, which isn't the caller's to choose. A plugin that also
+takes a project by name has an input of its own for that.
+
+`ctx.call` passes the project on only from a method that has the setting, so
+what a method calls works the same from a schedule as from a chat. Handlers in
+`on` get none. `ctx.notify`, `ctx.activity` and `ctx.ask` need no setting.
+
+The folder may be a worktree's, which goes away, so don't keep it as an id. In a
+helper of your own, `Context` is what every method has, `Context<"required">`
+and `Context<"optional">` what those have.
+
+### An agent's answer
+
+`ctx.agent` asks an installed agent and waits for its reply. Use an agent
+name from `agents.list`. Here a project check looks for a failed build marker.
+
+```ts
+watch: method({
+  description: "Investigate a failed build",
+  effect: "write",
+  project: "required",
+  inputSchema: z.object({ agent: z.string() }),
+  outputSchema: z.string().nullable(),
+  execute: async ({ agent }, ctx) => {
+    if (!await Bun.file(`${ctx.project.path}/build.failed`).exists()) return null;
+    const { text, chatId } = await ctx.agent("Explain why the build failed.", { agent });
+    ctx.notify({ title: "Build failed", body: text, page: `chat:${chatId}`, priority: "high" });
+    return text;
+  },
+}),
+```
+
+To schedule this example, give `agent` a default so the method accepts `{}`.
+The chat uses the calling project unless you supply a folder in the agent options. It is under the
 calling chat when an agent called the plugin. It waits up to `timeout`
 (10 minutes unless said) and then throws, naming the chat, which keeps
 running. The same two host methods are there by hand: `ctx.host("chats.start", …)`
@@ -755,18 +866,17 @@ it, a field left out takes its default, and `status: "done"` or `"failed"`
 ends it with that state, left up for 15 minutes:
 
 ```ts
-deploy: method(z.object({ project: z.string() }), async ({ project }, ctx) => {
-  const steps = ["Build", "Test", "Deploy", "Verify"];
-  const page = `~/.repogo/plugins/deploys/pages/index.ui?project=${project}`;
-  const show = (current: number, body: string) =>
-    ctx.activity({ id: `deploy:${project}`, title: `Deploying ${project}`, body, page,
-      symbol: "shippingbox", progress: { kind: "steps", steps, current } });
-  await show(0, "Building");
-  // …
-  await ctx.activity({ id: `deploy:${project}`, title: `${project} is live`, body: "web.app", page,
-    status: "done", symbol: "globe", tint: "blue", label: "Live",
-    progress: { kind: "steps", steps, current: steps.length } });
-}),
+// In the execute of a write that deploys `project`:
+const steps = ["Build", "Test", "Deploy", "Verify"];
+const page = `~/.repogo/plugins/deploys/pages/index.ui?project=${project}`;
+const show = (current: number, body: string) =>
+  ctx.activity({ id: `deploy:${project}`, title: `Deploying ${project}`, body, page,
+    symbol: "shippingbox", progress: { kind: "steps", steps, current } });
+await show(0, "Building");
+// …
+await ctx.activity({ id: `deploy:${project}`, title: `${project} is live`, body: "web.app", page,
+  status: "done", symbol: "globe", tint: "blue", label: "Live",
+  progress: { kind: "steps", steps, current: steps.length } });
 ```
 
 | Field | Unless said |
@@ -783,29 +893,39 @@ deploy: method(z.object({ project: z.string() }), async ({ project }, ctx) => {
 - The phones get the latest state at most every 5 seconds; a start and an end go at once.
 - A state that comes to more than Apple's 4 KB as a push is refused.
 - A plugin shows at most two at once; one left without an update for an hour stops counting.
-- A query can't call it, as it can't write.
+- A read can't call it, as it can't write.
 - The text reaches Apple and RepoGo's relay as is, as a `notify` alert's does: keep secrets out of it.
 
 ### MCP servers
 
-`ctx.mcp` reaches the MCP servers the user connected in RepoGo, by the key
-cards name them with, using the user's own sign-in, so a plugin needs no key
-or CLI of its own. It answers the tool's structured content, else its text
-(parsed when it's JSON):
+Use `ctx.mcp` with the server key shown in RepoGo. It uses the connected
+account and returns the tool’s structured content, or its text if there is
+none. It parses text that contains JSON.
+
+For example, suppose a server named `shop` offers a `list_customers` tool.
+Check the response before reading it. `ctx.mcp` returns `unknown`.
 
 ```ts
-customers: method(z.object({}), async (_, ctx) => {
-  const list = await ctx.mcp("stripe", "stripe_api_read", { stripe_api_operation_id: "GetCustomers", /* … */ });
-  return list.data.map((c) => ({ id: c.id, email: c.email }));
-}, { effect: "read" }),
+const customers = z.array(z.object({ id: z.string(), email: z.string().nullable() }));
+const listCustomers = method({
+  description: "The newest customers",
+  project: "required",
+  effect: "read",
+  inputSchema: z.object({ limit: z.number().int().min(1).max(100).default(20) }),
+  outputSchema: customers,
+  execute: async ({ limit }, ctx) => {
+    const list = await ctx.mcp("shop", "list_customers", { limit });
+    return z.object({ data: customers }).parse(list).data;
+  },
+});
 ```
 
 A read may run only the server's read-only tools, as a card's `Data` may. A
 tool marked destructive runs only from a method with an `approve`, or one
 called from it with `ctx.call`: the user's answer to that question is its
 yes. A refusal throws `FORBIDDEN`; a tool's own error throws `INTERNAL` with
-its message. Only servers switched on for `ctx.root` answer, so a cron of an
-environment plugin, whose root is the home folder, reaches none.
+its message. Only servers switched on for the calling project answer, so the
+method has `project`, and a cron's line names one.
 
 ## Events
 
@@ -821,19 +941,20 @@ on: {
 | Source | Events |
 | --- | --- |
 | Collection | `<name>.created` (the record), `<name>.updated` (`{ before, after }`), `<name>.deleted` (the record) |
-| Kv | `<name>.created`, `<name>.updated`, `<name>.deleted` (the entry) |
-| Bucket | `<name>.created`, `<name>.changed` (the file's bytes), `<name>.metaChanged`, `<name>.deleted` (the file) |
-| Any method | `<method>` (`{ input, result }`) |
+| KV | `<name>.created`, `<name>.updated`, `<name>.deleted` (the entry) |
+| Bucket | `<name>.created`, `<name>.changed` (file content changed), `<name>.metaChanged`, `<name>.deleted` (the file) |
+| Successful non-stream method | `<method>` (`{ input, result }`) |
+
+Names leave out the plugin's own, and one nothing sends fails the load.
 
 Changes to a bucket's folder made by hand emit too, once the host sees them;
-streams emit none. A plugin's `on` hears only its own events, and runs inside
-the call that emitted them, so a slow handler delays that call's answer.
+streams emit none. Shared KV stores and buckets can also notify other plugins
+using the same store in the worker. A slow handler can delay a call.
 Events run in memory: none is retried, and a handler that throws is logged.
 
 ## Serving as an MCP server
 
-A plugin can be an MCP server of its own, for apps outside RepoGo such as
-Claude or Cursor. Set `mcp`, with optional instructions for the app:
+Set `mcp` to serve a plugin to connected apps. You can include instructions.
 
 ```ts
 export default definePlugin({
@@ -846,24 +967,22 @@ export default definePlugin({
 Its address is `https://h-<host id>.repogo.dev/mcp/<plugin>` (`plugins.get`
 answers it as `mcp_url`). An app added there signs in through RepoGo, and the
 phone shows that it wants this plugin only; the app's access reaches nothing
-else. Each method and generated method is a tool, named without the plugin
-(`tasks_list`), with its input as the schema. A `read` is marked read-only and
-a `destructive` method destructive, so the app asks before those. A method
-with `approve` runs unasked only when the app's permission level is past its
-`approveUpTo`; otherwise RepoGo asks the user on their phone and the call waits
-for the answer. A stream answers what arrives in its first seconds. It is
+else. Each method and generated method is a tool, but for one with
+`project: "required"`, since the app calls from no project. It is named without the plugin
+(`tasks_list`), with its input as the schema. Reads carry a read-only hint. Methods with an approval question carry a destructive hint. A method
+with `approve` asks the user on their phone, and the call waits for the answer. A stream answers what arrives in its first seconds. It is
 served only while the user has Connected Apps switched on for the environment.
 
 ## How cards and agents reach a plugin
 
 **Agents** use two tools. `plugins` lists every plugin with a line per method
-(its effect, whether it asks first, and its input's fields, optional ones ending
-in `?`), and every line of `~/.repogo/crons.json` with how it's going.
+(its effect, whether it asks first, its input's fields, optional ones ending
+in `?`, and what it answers, a list in brackets), and every line of `~/.repogo/crons.json` with how it's going.
 `plugins` with `plugin` set answers that plugin in full: each method's input
-and output JSON Schema, `approve` and `approveUpTo`, its `storage` (each bucket's and stream's
+and output JSON Schema, `approve`, its `storage` (each bucket's and stream's
 folder), the pages that show its methods, and the cron lines naming it.
-`plugin_call` runs one. Inspect a method's schema before naming it in a card.
-Verify a read's fields with a read-only call. Do not execute writes just to
+`plugin_call` runs one. Inspect a method's schemas before naming it in a card:
+the output's are the fields a card reads. Do not execute writes just to
 check a card; run them only when the user's task calls for that action.
 
 **Cards** name methods as `plugin:<plugin>.<method>`. A `Data` element runs a
@@ -890,8 +1009,8 @@ by the enclosing card:
 
 ### Saving from a switch
 
-Prefer SDK storage for plugin-owned data. A storage declaration generates
-methods; ordinary saves do not need a custom write method. For example:
+Prefer SDK storage for plugin-owned data. A store named in
+`generate` gets methods; ordinary saves do not need a custom write method. For example:
 
 ```ts
 // ~/.repogo/plugins/preferences/app.ts
@@ -900,6 +1019,7 @@ import { definePlugin, z } from "@repogo/plugins";
 export default definePlugin({
   namespace: "myproject.preferences",
   kv: { flags: z.boolean() },
+  generate: ["flags"],
 });
 ```
 
@@ -958,7 +1078,7 @@ ones:
 | Attribute | Does |
 | --- | --- |
 | `data-load`, `data-name` | Reads a method and keeps it live; the name its answer is read by, which is required. At most 16 loads a page |
-| `data-input` | The input of a load or an action, as JSON. `{{…}}` inside quotes is text; outside them it goes in as the value it is |
+| `data-input` | The input of a load or an action, as JSON. `{{…}}` inside quotes is text; outside them it goes in as the value it is, as a number, `true` or `false`, or a list needs: `{"q":"{{q}}","days":{{days}}}` |
 | `data-when`, `data-debounce`, `data-keep` | As on a card's `Data` |
 | `data-loading`, `data-empty`, `data-failed="problem"` | Shown in that phase of the load around them |
 | `<template data-each="path" data-as="row">` | Repeats its content per element. `data-key` is `id` unless said |
@@ -977,9 +1097,10 @@ which has no chat to act on.
 
 ```js
 const stop = repogo.load("plugin:notes.search", { query: "" }, (notes, error) => draw(notes, error));
-const { result, error } = await repogo.call("plugin:notes.stats", { days: 7 });
+const answer = await repogo.call("plugin:notes.stats", { days: 7 });
+if ("error" in answer) console.error(answer.error.message);
 button.onclick = () => repogo.call("plugin:notes.archive", { id });
-button.onclick = () => repogo.action("copy:Done");
+copyButton.onclick = () => repogo.action("copy:Done");
 repogo.onTheme((theme) => { /* the app's colors, now and on each change */ });
 ```
 
@@ -1011,35 +1132,21 @@ is filled from the call's input, so it can say what it acts on:
 
 - **A tap on a card or an HTML page** always asks it first, in the app.
 - **An agent's `plugin_call`** asks it in the chat, as a tool approval, and runs
-  the method only on the user's yes. `approveUpTo` names the least strict chat
-  mode that still asks; the method asks in that mode and every stricter one,
-  and runs unasked in the rest. The modes, strictest first, are
-  `approval-required`, `auto-accept-edits` and `full-access`; unset is
-  `full-access`, so it asks in every mode. A chat whose mode the host can't
-  tell asks.
-- **An app outside RepoGo** follows `approveUpTo` too, by the permission level
-  the user gave it, and the question goes to the user's phone.
+  the method only on the user's yes, in every permission mode.
+- **An app outside RepoGo** asks it on the user's phone.
 - **The voice agent** asks before every call that isn't a `read`, with or
   without an `approve`.
 - **Plan mode:** an agent's call to any method that isn't a `read` is refused,
   with or without an `approve`.
-- **Code:** `ctx.call` from plugin code skips it, and an unattended workflow
-  or cron refuses methods that ask.
+- **Code:** `ctx.call` from plugin code skips it, but a workflow or a cron, with
+  no one there to answer, refuses methods that ask, however deep the call.
+  Put `approve` on the method called directly. A nested question does not
+  grant approval for destructive MCP tools. A cron can use `ctx.ask` for a
+  choice inside a write method.
 
 `approve` is one line and a yes or no. For your own buttons, or for something
 the user fills in, ask from the code with `ctx.ask`
 ([Asking the user](#asking-the-user)).
-
-```ts
-upload: method(Build, run, {
-  effect: "destructive",
-  approve: "Upload build {{buildNumber}}?",              // asks in every mode
-}),
-rename: method(Rename, run, {
-  approve: "Rename {{name}}?",
-  approveUpTo: "auto-accept-edits",                       // full access runs it unasked
-}),
-```
 
 In full access an agent can run commands without asking, so there the
 question catches a careless call rather than stopping a determined one.
@@ -1059,8 +1166,7 @@ const answer = await ctx.ask({
 });
 // { option: "create", state: { name: "Studio", region: "us-east" }, cancel: false }
 
-const pick = await ctx.choose("1.0.8 is ready", [{ id: "submit", label: "Submit" }]);  // the option's id
-const ok = await ctx.approve("Redeploy main?");                                         // true only for Allow
+const { cancel } = await ctx.ask({ title: "Redeploy main?" });  // false only for Allow
 ```
 
 - **`options`** are the buttons, in order: the first without a `role` is the
@@ -1107,8 +1213,9 @@ const ok = await ctx.approve("Redeploy main?");                                 
   call, a schedule or a webhook has no such device: every phone is asked.
 - **A question ends with the host.** It is saved, so it is answered once and
   kept as history for 30 days, but a host restart ends it as a cancel: the
-  call that waited is gone. In a workflow, ask inside `ctx.step.run`, so the answer is saved and
-  a restart asks again instead of losing it.
+  call that waited is gone. In a workflow ask inside a write step and return
+  the answer as JSON. Replay reuses a completed step. Interruption before
+  the result is saved can leave the write’s outcome unknown.
 - **An HTTP caller rarely waits.** A webhook should answer its caller and
   start a workflow that asks.
 
@@ -1119,30 +1226,77 @@ temporary folder; `host` and `mcp` stand in for the host's methods and the
 user's MCP servers:
 
 ```ts
+import { expect, test } from "bun:test";
 import { testRuntime } from "@repogo/plugins/testing";
 import notes from "./app";
 
-const app = await testRuntime({ notes });                 // { root?, mcp?, host? } as a second argument
-await app.call("notes.notes.create", { text: "hi" });
-await app.call("notes.clear", {}, { confirmed: false }); // throws CONFIRM, as an unanswered tap
-app.setCrons([{ plugin: "notes", method: "open", schedule: "* * * * *" }]); // a crons.json line, with root for project
-await app.tickCrons(Date.now() + 60_000);                // runs whatever is due by then
-app.notices;                                             // every ctx.notify so far
-app.logs;                                                // every console line so far, with its method and caller
-app.manifest();                                          // the plugins and methods, as the host lists them
-await app.close();
+test("notes clear needs approval", async () => {
+  const app = await testRuntime({ notes });
+  try {
+    await app.call("notes.notes.create", { text: "hi" });
+    await expect(app.call("notes.clear", {}, { confirmed: false }))
+      .rejects.toMatchObject({ code: "CONFIRM" });
+    expect(await app.call("notes.open")).toHaveLength(1);
+    expect(await app.call("notes.clear", {}, { confirmed: true })).toEqual({ deleted: 1 });
+  } finally {
+    await app.close();
+  }
+});
 ```
 
-`call` takes `{ confirmed?, caller?, root?, chat?, files? }`; leaving
+`project` is a folder to call from; without it, calls have no project. `call`
+takes `{ confirmed?, caller?, project?, chat?, files? }`; leaving
 `confirmed` out runs a method with an `approve` without asking, as `ctx.call` does.
+
+Use `app.setCrons([{ plugin: "notes", method: "open", schedule: "* * * * *" }])`
+and `await app.tickCrons(Date.now() + 60_000)` to test a schedule. Test entries
+use `root` for the project. Inspect `app.notices`, `app.logs` and `app.manifest()`.
 
 `ctx.ask` reaches the host as `approvals.ask`, so `host` answers for the user.
 `decision` is `allowed`, `denied`, `expired`, `cancelled` or `busy`:
 
 ```ts
+import { testRuntime } from "@repogo/plugins/testing";
+import lab from "./app";
+
 const app = await testRuntime({ lab }, {
   host: (method) => method === "approvals.ask"
     ? { decision: "allowed", option: "create", state: { name: "Studio" } }
     : null,
 });
+try {
+  // Call your method here and check its result.
+} finally {
+  await app.close();
+}
 ```
+
+## Plugins written before 0.2
+
+The positional forms still run. A positional method defaults to a write,
+and its output schema describes the answer without parsing it. Its optional
+`approveUpTo` can skip an agent’s question in more permissive chat modes.
+A tap still asks. New definitions use one object.
+
+| Before | Now |
+| --- | --- |
+| `method(input, run, { output, … })` | `method({ inputSchema: input, outputSchema: output, execute: run, … })`, with `description` and `effect` |
+| `cached(input, run, { fresh, shared, timeout })` | `method({ effect: "read", cache: { fresh, shared, timeout }, … })` |
+| `stream(input, run)`, `workflow(input, run, options)` | `stream({ … })`, `workflow({ … })` |
+| `ctx.step.run(name, run, { kind: "query" })` | `ctx.step({ name, effect: "read", execute: run })`; `"mutation"` is `"write"` |
+| `private: ["audit"]` | `generate`, naming the others |
+| `http: true`, `"none"` | `http: { public: "key" }`, `"open"` |
+| `ctx.choose(title, options)`, `ctx.approve(title)` | `ctx.ask({ title, options })` |
+| `ctx.log(…)` | `console.log(…)` |
+| `ctx.emit(event, payload)` | Call the method the handler would run |
+| `ctx.root` | `project: "required"` or `"optional"`, then `ctx.project.path` |
+| `cache`'s `shared: true` | Nothing, unless the method has `project` |
+| `approveUpTo` | None: an `approve` asks in every mode |
+
+A workflow in the older form counts as `project: "optional"`. Calls entirely
+in the positional form keep their implicit MCP confirmation when a nested
+method declares `approve`. Put the question on the entry method when migrating.
+
+`remotePlugin` is unchanged. A plugin may mix both forms; the first one-object method, stream, workflow
+or `generate`, brings the new rules for the whole plugin: `generate` in place of
+`private`, and no field or event that doesn't exist.

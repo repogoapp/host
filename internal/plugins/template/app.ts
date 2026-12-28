@@ -7,9 +7,13 @@ export default definePlugin({
   icon: { name: "puzzle", color: "blue" },
   description: "__title__",
   methods: {
-    status: method(z.object({}), async (_, ctx) => ({ ok: true, project: ctx.root }), {
+    status: method({
+      description: "Whether __title__ is working, and the project it was called from",
+      project: "optional",
       effect: "read",
-      description: "Whether __title__ is working, for the project that called it",
+      inputSchema: z.object({}),
+      outputSchema: z.object({ ok: z.boolean(), project: z.string().nullable() }),
+      execute: (_, ctx) => ({ ok: true, project: ctx.project?.path ?? null }),
     }),
   },
 });

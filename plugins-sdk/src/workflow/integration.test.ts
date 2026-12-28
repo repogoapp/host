@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -75,6 +76,36 @@ test("an edit mid-run continues on the new code where the recorded steps still m
   expect(((await runtime.call("reports.report.get", { id: next.id })).result as any).result).toEqual({ name: "second", version: "B", sibling: "B" });
 }, 15000);
 
+test("a workflow written as one object saves its steps' effects, and fails on a result its outputSchema doesn't take", async () => {
+  const f = await fixture();
+  await writeFile(join(f.dir, "reports", "app.ts"), `import { definePlugin, workflow, z } from "@repogo/plugins";
+const report = { description: "Report", inputSchema: z.object({}), outputSchema: z.object({ total: z.number() }) };
+export default definePlugin({ namespace: "fixture.reports", workflows: {
+  good: workflow({ ...report, execute: async (_, ctx) => {
+    const total = await ctx.step({ name: "count", effect: "read", execute: () => 2 });
+    await ctx.step({ name: "save", effect: "write", execute: () => null });
+    return { total, extra: true } as { total: number };
+  } }),
+  bad: workflow({ ...report, execute: () => ({ total: "2" }) as any }),
+  root: workflow({ ...report, project: "optional", execute: (_, ctx) => (ctx as any).root }),
+} });`);
+  const { service, runtime } = await open(f);
+  service.start();
+  const run = async (name: string) => {
+    const { id } = (await runtime.call(`reports.${name}.start`, { input: {} })).result as RunSummary;
+    const get = async () => (await runtime.call(`reports.${name}.get`, { id })).result as any;
+    const ended = until(service, id, summary => ["completed", "failed"].includes(summary.status));
+    const now = await get();
+    return ["completed", "failed"].includes(now.status) ? now : (await ended, get());
+  };
+  expect(await run("good")).toMatchObject({ status: "completed", result: { total: 2 }, steps: [{ status: "completed" }, { status: "completed" }] });
+  const saved = await Promise.all([...new Bun.Glob("**/*.jsonl").scanSync(f.dataDir)].map(path => readFile(join(f.dataDir, path), "utf8")));
+  expect(saved.join("")).toContain('"kind":"query"');
+  expect(saved.join("")).toContain('"kind":"mutation"');
+  expect(await run("bad")).toMatchObject({ status: "failed", error: { message: expect.stringContaining("doesn't match its outputSchema: /total expected number") } });
+  expect(await run("root")).toMatchObject({ status: "failed", error: { message: expect.stringContaining("ctx.root is ctx.project.path") } });
+}, 15000);
+
 test("a service restart resumes a waiting run", async () => {
   const f = await fixture();
   let service = await WorkflowService.open(f.dataDir, callbacks);
@@ -88,11 +119,11 @@ test("a service restart resumes a waiting run", async () => {
   closing.push(async () => { runtime.close(); await service.close(); });
   const completed = until(service, start.id, summary => summary.status === "completed");
   service.start(); await completed;
-  const result = await service.request({ operation: "get", dir: f.dir, root: f.root, plugin: "reports", namespace: "fixture.reports", workflow: "report", input: { id: start.id } }) as any;
+  const result = await service.request({ operation: "get", dir: f.dir, root: f.root, plugin: "reports", namespace: "fixture.reports", workflow: "report", perProject: true, input: { id: start.id } }) as any;
   expect(result.result).toEqual({ name: "restart", version: "A", sibling: "A" });
 }, 15000);
 
-const target = (f: Awaited<ReturnType<typeof fixture>>, id: string) => ({ dir: f.dir, root: f.root, plugin: "reports", namespace: "fixture.reports", workflow: "report", input: { id } });
+const target = (f: Awaited<ReturnType<typeof fixture>>, id: string) => ({ dir: f.dir, root: f.root, plugin: "reports", namespace: "fixture.reports", workflow: "report", perProject: true, input: { id } });
 
 test("catalog loss recovers completed runs from their journals", async () => {
   const f = await fixture();
@@ -210,12 +241,31 @@ export default definePlugin({ namespace: "fixture.reports", workflows: {
   const { runtime, service } = await open(f);
   const start = (await runtime.call("reports.report.start", { input: { name: "cancel" } })).result as RunSummary;
   const running = until(service, start.id, s => s.currentStep === "wait"); service.start(); await running;
+  // Refused at once: waiting for the step would hold up every other run.
+  await expect(runtime.call("reports.report.retry", { id: start.id })).rejects.toThrow("still going");
   const cancelled = until(service, start.id, s => s.status === "cancelled");
   await runtime.call("reports.report.cancel", { id: start.id }); await cancelled;
   expect((await runtime.call("reports.report.get", { id: start.id })).result).toMatchObject({ status: "cancelled", cancelRequested: true });
   await expect(runtime.call("reports.report.retry", { id: start.id })).rejects.toThrow("safely failed query");
 }, 15000);
 
+
+test("a retried run says it's waiting, not that its step failed", async () => {
+  const f = await fixture();
+  await writeFile(join(f.dir, "reports", "app.ts"), `import { definePlugin, workflow, z } from "@repogo/plugins";
+export default definePlugin({ namespace: "fixture.reports", workflows: {
+  report: workflow(z.object({}), async (_, ctx) => ctx.step.run("read", async () => { throw new Error("no"); }, { kind: "query" })),
+} });`);
+  const { runtime, service } = await open(f);
+  const { id } = (await runtime.call("reports.report.start", { input: {} })).result as RunSummary;
+  const failed = until(service, id, s => s.status === "failed");
+  await service.tick(); await failed;
+  await runtime.call("reports.report.retry", { id });
+  await service.tick();
+  const detail = (await runtime.call("reports.report.get", { id })).result as any;
+  // Read before the new process has said anything of its own.
+  expect(detail).toMatchObject({ status: "waiting", actions: ["cancel"], steps: [{ id: "read", status: "waiting" }] });
+}, 15000);
 
 test("the file-backed developer helper runs public lifecycle methods", async () => {
   const f = await fixture();
@@ -367,6 +417,22 @@ test("sleeping workflows do not exhaust executor slots and another run can finis
   }
 }, 15000);
 
+test("openFirst lists an old run that isn't finished before newer ones that are", async () => {
+  const f = await fixture(); const { runtime } = await open(f);
+  const runs: string[] = [];
+  for (const name of ["old", "newer", "newest"]) {
+    runs.push(((await runtime.call("reports.report.start", { input: { name } })).result as RunSummary).id);
+    await Bun.sleep(2);
+  }
+  const [old, newer, newest] = runs;
+  for (const id of [newest, newer]) { await runtime.call("reports.report.cancel", { id }); await Bun.sleep(2); }
+  const page = async (input: object) => (await runtime.call("reports.report.list", input)).result as { items: RunSummary[]; cursor: string | null };
+  expect((await page({})).items.map(run => run.id)).toEqual([newest!, newer!, old!]);
+  const first = await page({ openFirst: true, limit: 1 });
+  expect(first.items.map(run => run.id)).toEqual([old!]);
+  expect((await page({ openFirst: true, cursor: first.cursor })).items.map(run => run.id)).toEqual([newer!, newest!]);
+});
+
 test("public cancellation stops a sleeping run without dispatching its next step", async () => {
   const f = await sleepingFixture("1h");
   const { runtime, service } = await open(f);
@@ -397,4 +463,108 @@ test("the scheduler expires a sleeping run at its earlier run deadline", async (
   expect(result.status).toBe("expired"); expect(result.nextAttemptAt).toBeNull();
   expect(result.steps.find((step: any) => step.kind === "sleep").nextAttemptAt).toBeNull();
   expect(result.steps.some((step: any) => step.id === "second")).toBe(false);
+});
+
+const scoped = (project: string) => `import { definePlugin, workflow, z } from "@repogo/plugins";
+export default definePlugin({ namespace: "fixture.reports", workflows: {
+  report: workflow({ description: "Report", ${project} inputSchema: z.object({ name: z.string() }), outputSchema: z.any(), execute: async (_, ctx) => {
+    const first = await ctx.step({ name: "first", effect: "read", execute: () => ${project ? "ctx.project?.path ?? null" : "typeof ctx.caller"} });
+    await ctx.sleep("1h");
+    return first;
+  } }),
+} });`;
+async function twoProjects(project: string) {
+  const f = await fixture();
+  await writeFile(join(f.dir, "reports", "app.ts"), scoped(project));
+  const [web, api] = [join(f.root, "web"), join(f.root, "api")];
+  const { service, runtime } = await open(f);
+  const call = async (method: string, input: unknown, root?: string) => (await runtime.call(`reports.report.${method}`, input, { root })).result as any;
+  return { f, service, web, api, call };
+}
+
+test("a workflow with no project has one set of runs, wherever they were started", async () => {
+  const { web, api, call } = await twoProjects("");
+  const run = await call("start", { input: { name: "a" }, key: "2.1" }, web);
+  expect(run).toMatchObject({ path: null, endedAt: null });
+  expect((await call("start", { input: { name: "a" }, key: "2.1" }, api)).id).toBe(run.id);
+  expect((await call("list", {}, api)).items).toHaveLength(1);
+  expect(await call("cancelAll", {}, api)).toEqual({ cancelled: 1 });
+}, 15000);
+
+test("a workflow on a project shows every project's runs, and keeps key and cancelAll to the caller's", async () => {
+  const { service, web, api, call } = await twoProjects('project: "optional",');
+  const start = { input: { name: "a" }, key: "latest" };
+  const ofWeb = await call("start", start, web);
+  const ofAPI = await call("start", start, api);
+  const ofNone = await call("start", start);
+  expect([ofWeb.path, ofAPI.path, ofNone.path]).toEqual([web, api, null]);
+  expect(new Set([ofWeb.id, ofAPI.id, ofNone.id]).size).toBe(3);
+  expect((await call("start", start, web)).id).toBe(ofWeb.id);
+  const waiting = [ofWeb, ofAPI, ofNone].map(run => until(service, run.id, s => s.status === "waiting"));
+  await service.tick(); await Promise.all(waiting);
+
+  expect((await call("list", {}, web)).items).toHaveLength(3);
+  expect((await call("list", { path: api }, web)).items.map((run: RunSummary) => run.id)).toEqual([ofAPI.id]);
+  const detail = await call("get", { id: ofAPI.id }, web);
+  expect(detail).toMatchObject({ path: api, actions: ["cancel"], steps: [{ id: "first", status: "completed" }, { kind: "sleep", endedAt: null }] });
+  expect(Date.parse(detail.steps[0].endedAt)).toBeGreaterThanOrEqual(Date.parse(detail.steps[0].startedAt));
+
+  expect(await call("cancelAll", {}, web)).toEqual({ cancelled: 1 });
+  expect(await call("get", { id: ofWeb.id }, api)).toMatchObject({ status: "cancelled", actions: [], endedAt: expect.any(String), steps: [{ status: "completed" }, { kind: "sleep", status: "cancelled", endedAt: expect.any(String) }] });
+  expect(await call("cancelAll", { all: true }, web)).toEqual({ cancelled: 2 });
+}, 15000);
+
+test("a workflow that needs a project starts only in one, and its run keeps it", async () => {
+  const { service, web, api, call } = await twoProjects('project: "required",');
+  await expect(call("start", { input: { name: "a" } })).rejects.toThrow("reports.report.start works on a project");
+  const run = await call("start", { input: { name: "a" } }, web);
+  const waiting = until(service, run.id, s => s.status === "waiting");
+  await service.tick(); await waiting;
+  await call("cancel", { id: run.id }, api);
+  const lines = await readFile(join((await call("get", { id: run.id })).path, "..", "data", "fixture.reports", "workflows", run.id, "events.jsonl"), "utf8");
+  expect(lines).toContain(`"result":${JSON.stringify(web)}`);
+}, 15000);
+
+test("a run saved by an older host still lists, with its project and its end", async () => {
+  const f = await fixture();
+  const first = await open(f);
+  const run = (await first.runtime.call("reports.report.start", { input: { name: "old" } })).result as RunSummary;
+  await first.runtime.call("reports.report.cancel", { id: run.id });
+  await closing.pop()!();
+  const database = new Database(join(f.dataDir, ".workflows", "catalog.db"));
+  database.run("update runs set summary = json_remove(summary, '$.path', '$.endedAt')");
+  database.close();
+  const { runtime } = await open(f);
+  const listed = ((await runtime.call("reports.report.list", {})).result as any).items[0];
+  expect(listed).toMatchObject({ id: run.id, path: f.root, status: "cancelled", endedAt: expect.any(String) });
+}, 15000);
+
+test("a run can be cancelled before its executor publishes a first step", async () => {
+  const f = await fixture();
+  const { runtime, service } = await open(f);
+  const { id } = (await runtime.call("reports.report.start", { input: { name: "first" } })).result as RunSummary;
+  await service.tick();
+  expect((await runtime.call("reports.report.get", { id })).result).toMatchObject({ actions: ["cancel"] });
+});
+
+test("a cancellation queued with dispatch prevents work from starting", async () => {
+  const f = await sleepingFixture("1h");
+  const { runtime, service } = await open(f);
+  const { id } = (await runtime.call("reports.report.start", { input: { name: "stop" } })).result as RunSummary;
+  const targetRun = target(f, id);
+  const [, result] = await Promise.all([service.tick(), service.request({ ...targetRun, operation: "cancel" })]);
+  expect(result).toMatchObject({ id });
+  expect((await runtime.call("reports.report.get", { id })).result).toMatchObject({ cancelRequested: true });
+});
+
+test("a crash after recording cancellation cannot leave a sleep waiting", async () => {
+  const f = await fixture();
+  const { runtime, service } = await open(f);
+  const { id } = (await runtime.call("reports.report.start", { input: { name: "sleep" } })).result as RunSummary;
+  const journal = await RunJournal.openExisting(join(f.dataDir, "fixture.reports", "workflows", id));
+  await journal.append({ type: "sleep.scheduled", sleepId: "@sleep:1", durationMs: 3600000 });
+  await journal.append({ type: "run.cancelRequested" });
+  await journal.close();
+  await service.tick();
+  expect((await runtime.call("reports.report.get", { id })).result).toMatchObject({ status: "cancelled", actions: [] });
 });

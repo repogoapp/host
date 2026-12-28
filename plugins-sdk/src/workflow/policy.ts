@@ -21,7 +21,7 @@ export const StepPolicySchema = z.object({
 export type StepPolicy = z.infer<typeof StepPolicySchema>;
 
 export function durationMs(value: Duration): number {
-  return DurationMsSchema.parse(Math.ceil(parseDuration(value)));
+  return DurationMsSchema.parse(parseDuration(value));
 }
 
 export function stepPolicy(options: StepOptions = {}): StepPolicy {

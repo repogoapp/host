@@ -3,7 +3,7 @@ import { parseDuration, type Duration } from "./duration";
 import { Store, tableName, type StoreOptions } from "./store";
 import { assertWritable, recordRead, recordWrite } from "./tracking";
 
-/** One key and its value, as `get` sees it and the generated methods send it. */
+/** One key and its value, as entry() sees it and the generated methods send it. */
 export type KvEntry<T> = { key: string; value: T; expiresAt: string | null; createdAt: string; updatedAt: string };
 
 /** `ttl`: how long the key lives; setting a key without one keeps it until deleted. */

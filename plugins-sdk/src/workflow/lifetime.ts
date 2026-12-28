@@ -56,11 +56,6 @@ export class RunLifetime {
     }
   }
 
-  async flush(): Promise<void> {
-    await this.pending;
-    if (this.failure) throw this.failure.error;
-  }
-
   async close(): Promise<void> {
     if (!this.closed) {
       this.check();
@@ -70,6 +65,7 @@ export class RunLifetime {
       this.signal?.removeEventListener("abort", this.cancel);
       this.suspend?.removeEventListener("abort", this.pause);
     }
-    await this.flush();
+    await this.pending;
+    if (this.failure) throw this.failure.error;
   }
 }

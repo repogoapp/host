@@ -26,7 +26,7 @@ export const EventInputSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("run.cancelled") }).strict(),
   z.object({ type: z.literal("run.expired"), reason: z.string().min(1) }).strict(),
   z.object({ type: z.literal("run.unknown"), error: Failure }).strict(),
-  // The code no longer matches the recorded steps; the run waits for Restart or Cancel.
+  // When code and recorded steps differ, the run waits for Restart or Cancel.
   z.object({ type: z.literal("run.attention"), error: Failure }).strict(),
   z.object({ type: z.literal("run.restarted") }).strict(),
 ]);

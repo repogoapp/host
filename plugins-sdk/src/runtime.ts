@@ -1,10 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync } from "node:fs";
 import { mkdir, readdir } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { Bucket } from "./buckets";
-import { AnswerCache, cacheKey } from "./cache";
+import { AnswerCache, cacheKey, type CacheOptions, Unsaved } from "./cache";
 import { Collection } from "./collections";
 import { checkTimezone, nextDue, parseSchedule, type Schedule } from "./cron";
 import { Database } from "./database";
@@ -14,15 +15,20 @@ import type { Activity, AgentOptions, AgentReply, Ask, AskAnswer, Caller, Contex
 import type { Effect, HTTPAddresses, PermissionMode, PluginDefinition } from "./define";
 import { MethodError, toCallError } from "./errors";
 import { EventBus } from "./events";
-import { bucketMethods, kvMethods, streamMethods, type Generated } from "./generated";
+import { checkFields, generatedStores, schemaJSON } from "./check";
+import { bucketMethods, collectionMethods, kvMethods, streamMethods, type Generated } from "./generated";
+import { isOld, oldCalls, oldGenerate, type OldContext } from "./legacy";
+import { readInput } from "./input";
+import { checkedItems, outputCheck } from "./output";
 import { Kv } from "./kv";
+import { needsProject, projectAt, undeclared, type ProjectScope, type ProjectUse } from "./project";
 import { logContext, record, runWith, type LogContext } from "./logs";
 import type { Store, StoreKind, StoreOptions } from "./store";
 import { defaultRetain, Stream } from "./streams";
 import { currentAccess, recordRead, tracked, assertWritable } from "./tracking";
-import { workflowMethods, workflowSettings } from "./workflow/register";
+import { workflowMethods } from "./workflow/register";
 import type { WorkflowBridge } from "./workflow/contracts";
-import { workflowContext, type WorkflowContext } from "./workflow/definition";
+import { extended, workflowContext } from "./workflow/definition";
 import { attemptScope, workflowScope } from "./workflow/scope";
 import { callFiles, type UploadedFile } from "./uploads";
 
@@ -33,11 +39,17 @@ export type RegisteredMethod = {
   stream?: true;
   description?: string;
   approve?: string;
+  /** The fields `approve` names, when they aren't the input's own. */
+  asksAbout?: (input: any) => unknown;
   approveUpTo?: PermissionMode;
   http?: HTTPAddresses;
   input: z.ZodType;
   output?: z.ZodType;
-  /** `raw` is the input as sent, before defaults filled it in. */
+  strictOutput?: boolean;
+  cache?: CacheOptions;
+  /** Whether it uses the caller's project; null, it doesn't, and unset, it doesn't say, as the older form can't. */
+  project?: ProjectUse | null;
+  /** Takes `parsed` and `raw`, as `readInput` answers them. */
   run: (input: unknown, raw: unknown) => Promise<unknown>;
 };
 
@@ -72,7 +84,7 @@ type CronJob = {
   /** The plugin, method, schedule, zone and root: an entry the host sends again keeps its job, and its state. */
   signature: string;
   plugin: string;
-  /** The project the run gets as `ctx.root`; none keeps the Worker's own. */
+  /** The folder of the project it runs in, when its line names one. */
   root?: string;
   /** `<plugin>.<method>`. */
   method: string;
@@ -126,10 +138,12 @@ export class Runtime {
   static loadTimeoutMs = 10_000;
   /** Plugins whose app.ts failed to load, with why; calls to them answer it. */
   readonly failed = new Map<string, string>();
+  /** Plugins a schedules-only Worker left out, each with its import once something calls it. */
+  private unloaded = new Map<string, Promise<void> | null>();
   readonly crons: CronJob[] = [];
-  private contexts = new Map<string, Context>();
+  private contexts = new Map<string, { ctx: Context; oldCtx: OldContext }>();
   private databases = new Map<string, Database>();
-  /** Each namespace's saved answers of `cached` methods. */
+  /** Cached reads in each namespace share a database. */
   private answerCaches = new Map<string, AnswerCache>();
   /** Every kv, stream and bucket by tag, shared by the plugins that name it, with its schema's JSON. */
   private stores = new Map<string, { store: Store; schema: string }>();
@@ -144,8 +158,10 @@ export class Runtime {
     private workflows?: WorkflowBridge,
   ) {}
 
-  /** The caller's project while a call runs, for plugins that serve every project. */
+  /** The outermost caller's folder while a call runs. */
   private callRoot = new AsyncLocalStorage<string>();
+  /** The innermost method that says whether it uses the project, and the one it was given. */
+  private callProject = new AsyncLocalStorage<ProjectScope>();
   /** A running stream's or cancelable call's signal, `ctx.signal` to the code it runs. */
   private callSignal = new AsyncLocalStorage<AbortSignal>();
   /** Who started the outermost call, `ctx.caller` to the code it runs. */
@@ -158,7 +174,7 @@ export class Runtime {
   private cronsTag = `crons.${crypto.randomUUID()}`;
 
   /**
-   * `root` is the project's checkout, `ctx.root` to its plugins; the working
+   * `root` is where a call with no folder of its own runs; the working
    * directory when left out. Without `host`, `ctx.host` fails.
    */
   static async open(options: { dataDir: string; root?: string; host?: HostCaller; workflows?: WorkflowBridge }) {
@@ -166,28 +182,39 @@ export class Runtime {
     return new Runtime(options.dataDir, options.root ?? process.cwd(), options.host, options.workflows);
   }
 
-  /** `only` names the plugins to import, for a Worker that runs schedules: their neighbours' code never runs. */
+  /** `only` names the plugins to import, for a Worker that runs schedules: their neighbours' code waits until one calls it. */
   async loadDir(pluginsDir: string, only: string[] | null = null) {
     this.pluginsDir = pluginsDir;
     const entries = await readdir(pluginsDir, { withFileTypes: true });
     for (const entry of entries) {
       if (!entry.isDirectory() || !pluginName.test(entry.name)) continue;
-      if (only && !only.includes(entry.name)) continue;
       // A folder with no app.ts has no code to load: pages or data only.
       if (!existsSync(join(pluginsDir, entry.name, "app.ts"))) continue;
-      // One plugin failing to load leaves it out with its error; the rest still load.
-      try {
-        // Lines written while the module loads are the plugin's, with no run behind them.
-        const module = await logContext.run({ plugin: entry.name }, () =>
-          withinLoadTime(import(join(pluginsDir, entry.name, "app.ts")), Runtime.loadTimeoutMs));
-        if (!module.default) throw new Error("app.ts has no default export: end it with export default definePlugin({ … })");
-        await this.add(entry.name, module.default);
-      } catch (error) {
-        const message = toCallError(error).message;
-        this.failed.set(entry.name, message);
-        record("error", [`${entry.name} failed to load:`, error], { plugin: entry.name });
-      }
+      if (only && !only.includes(entry.name)) this.unloaded.set(entry.name, null);
+      else await this.load(entry.name);
     }
+  }
+
+  /** One plugin failing to load leaves it out with its error; the rest still load. */
+  private async load(name: string) {
+    try {
+      // Lines written while the module loads are the plugin's, with no run behind them.
+      const module = await logContext.run({ plugin: name }, () =>
+        withinLoadTime(import(join(this.pluginsDir!, name, "app.ts")), Runtime.loadTimeoutMs));
+      if (!module.default) throw new Error("app.ts has no default export: end it with export default definePlugin({ … })");
+      await this.add(name, module.default);
+    } catch (error) {
+      const message = toCallError(error).message;
+      this.failed.set(name, message);
+      record("error", [`${name} failed to load:`, error], { plugin: name });
+    }
+  }
+
+  /** Imports a plugin `loadDir` left out, once however many calls wait on it. */
+  private async loadCalled(name: string) {
+    const work = this.unloaded.get(name) ?? this.load(name);
+    this.unloaded.set(name, work);
+    await work;
   }
 
   /** Adds a plugin whole or not at all: a throw partway takes back what it registered. */
@@ -212,30 +239,29 @@ export class Runtime {
   }
 
   private async install(name: string, plugin: PluginDefinition) {
-    if (!pluginName.test(name)) throw new Error(`plugin names are lowercase letters, digits and hyphens: ${name}`);
+    if (!pluginName.test(name)) throw new Error(`plugin names are lowercase letters, digits and hyphens, starting with a letter: ${name}`);
     const collections: Context["collections"] = {};
     const buckets: Context["buckets"] = {};
     const kv: Context["kv"] = {};
     const streams: Context["streams"] = {};
     const declared = Object.entries(plugin.collections ?? {});
     const stores = [...declared.map(([n]) => n), ...[plugin.kv, plugin.streams, plugin.buckets].flatMap((group) => Object.keys(group ?? {}))];
-    const hidden = new Set(plugin.private ?? []);
-    for (const store of hidden) {
-      if (!stores.includes(store)) throw new Error(`plugin ${name} lists ${store} as private, but keeps no collection, kv, stream or bucket by that name`);
-    }
+    const old = isOld(plugin);
+    if (!old) checkFields(name, plugin);
+    const generated = new Set(old ? oldGenerate(name, plugin, stores) : generatedStores(name, plugin, stores));
     // Only data needs a file; plugins naming the same namespace share it on purpose.
     const hasCache = Object.values(plugin.methods ?? {}).some((method) => method.cache);
-    const hasData = hasCache || Object.keys(plugin.workflows ?? {}).length > 0 || declared.length > 0 || [plugin.buckets, plugin.kv, plugin.streams].some((stores) => Object.keys(stores ?? {}).length > 0);
+    const hasData = hasCache || stores.length > 0 || Object.keys(plugin.workflows ?? {}).length > 0;
     // Named by hand, so where data goes is never a folder name's accident.
     const namespace = plugin.namespace ?? "";
     if (hasData && !namespace) throw new Error(`plugin ${name} keeps data, so it needs a namespace: "<project>.${name}" for one project's, "${name}" to share it`);
-    if (namespace && !namespaceName.test(namespace)) throw new Error(`a plugin's namespace is lowercase letters, digits, dots and hyphens: ${namespace}`);
+    if (namespace && !namespaceName.test(namespace)) throw new Error(`a plugin's namespace is lowercase letters, digits, dots and hyphens, starting with a letter: ${namespace}`);
     const file = hasData ? await this.database(namespace) : null;
     for (const [collectionName, schema] of declared) {
       const collection = new Collection(file!, this.events, name, namespace, collectionName, schema);
       await collection.setup();
       collections[collectionName] = collection;
-      if (!hidden.has(collectionName)) this.registerCrud(name, collectionName, collection, schema);
+      if (generated.has(collectionName)) this.registerGenerated(name, collectionName, collectionMethods(collectionName, collection, schema));
     }
     const options: StoreOptions = {
       database: file!, events: this.events, namespace, dir: join(this.dataDir, namespace),
@@ -244,50 +270,51 @@ export class Runtime {
     for (const [storeName, schema] of Object.entries(plugin.kv ?? {})) {
       const store = await this.store(name, "kv", storeName, schema, () => new Kv(options, storeName, schema));
       kv[storeName] = store;
-      if (!hidden.has(storeName)) this.registerGenerated(name, storeName, kvMethods(storeName, store, schema));
+      if (generated.has(storeName)) this.registerGenerated(name, storeName, kvMethods(storeName, store, schema));
     }
     for (const [storeName, definition] of Object.entries(plugin.streams ?? {})) {
       const { item, retain } = "item" in definition ? definition : { item: definition, retain: defaultRetain };
       const store = await this.store(name, "streams", storeName, item, () => new Stream(options, storeName, item, retain), retain);
       streams[storeName] = store;
-      if (!hidden.has(storeName)) this.registerGenerated(name, storeName, streamMethods(storeName, store, item));
+      if (generated.has(storeName)) this.registerGenerated(name, storeName, streamMethods(storeName, store, item));
     }
     for (const [storeName, schema] of Object.entries(plugin.buckets ?? {})) {
       const store = await this.store(name, "buckets", storeName, schema, () => new Bucket(options, storeName, schema));
       buckets[storeName] = store;
-      if (!hidden.has(storeName)) this.registerGenerated(name, storeName, bucketMethods(storeName, store, schema, () => this.callRoot.getStore() ?? this.root));
+      if (generated.has(storeName)) this.registerGenerated(name, storeName, bucketMethods(storeName, store, schema, () => this.givenFolder()));
     }
 
     const runtime = this;
     const access = (): HostAccess => ({ readOnly: currentAccess()?.readOnly ?? false, confirmed: runtime.callConfirmed.getStore() ?? false, device: runtime.callDevice.getStore() });
-    const ctx: Context = {
+    const folder = () => runtime.callRoot.getStore() ?? runtime.root;
+    // Called from a method that says whether it uses the project, the older form gets what that method was given.
+    const callerFolder = () => runtime.givenFolder();
+    const mcp = (project: () => string) => async (server: string, tool: string, input?: unknown) => {
+      if (!runtime.host) throw new MethodError("INTERNAL", "ctx.mcp runs only under the RepoGo host.");
+      const answer = await runtime.host(name, "mcp.call", {
+        project: project(),
+        server,
+        tool,
+        input: input ?? {},
+        read: currentAccess()?.readOnly ?? false,
+        confirmed: runtime.callConfirmed.getStore() ?? false,
+      }, access()) as MCPAnswer;
+      if (answer.error) throw mcpFailure(server, tool, answer.error);
+      return answer.result ?? null;
+    };
+    const base = {
       plugin: name,
       get caller() { return runtime.callCaller.getStore() ?? "code"; },
-      get root() { return runtime.callRoot.getStore() ?? runtime.root; },
-      get signal() { return attemptScope.getStore()?.signal ?? runtime.callSignal.getStore() ?? never; },
+      get signal() { return runtime.signal; },
       collections,
       buckets,
       kv,
       streams,
       call: async (method, input) => (await this.call(method.includes(".") ? method : `${name}.${method}`, input)).result,
-      emit: (event, payload) => this.events.emit(`${name}.${event}`, payload),
       host: async (method, params) => {
         if (workflowScope.getStore()) assertWritable("host methods");
         if (!runtime.host) throw new MethodError("INTERNAL", "ctx.host runs only under the RepoGo host.");
         return runtime.host(name, method, params ?? {}, access());
-      },
-      mcp: async (server, tool, input) => {
-        if (!runtime.host) throw new MethodError("INTERNAL", "ctx.mcp runs only under the RepoGo host.");
-        const answer = await runtime.host(name, "mcp.call", {
-          project: ctx.root,
-          server,
-          tool,
-          input: input ?? {},
-          read: currentAccess()?.readOnly ?? false,
-          confirmed: runtime.callConfirmed.getStore() ?? false,
-        }, access()) as MCPAnswer;
-        if (answer.error) throw mcpFailure(server, tool, answer.error);
-        return answer.result ?? null;
       },
       plugins: () => {
         recordRead(this.cronsTag);
@@ -295,13 +322,13 @@ export class Runtime {
       },
       notify: (notice) => {
         assertWritable("notifications");
-        const sent = { ...notice, plugin: name, root: runtime.callRoot.getStore() ?? runtime.root };
+        const sent = { ...notice, plugin: name, root: folder() };
         for (const listener of runtime.noticeListeners) listener(sent);
       },
       activity: async (activity) => {
         assertWritable("activities");
         if (!runtime.host) throw new MethodError("INTERNAL", "ctx.activity runs only under the RepoGo host.");
-        await runtime.host(name, "activities.set", activityParams(activity, ctx.root), access());
+        await runtime.host(name, "activities.set", activityParams(activity, folder()), access());
       },
       ask: async (question) => {
         assertWritable("questions");
@@ -315,17 +342,45 @@ export class Runtime {
           timeout_ms: question.timeout === undefined ? undefined : parseDuration(question.timeout),
         }, access()) as HostAnswer);
       },
-      choose: async (title, options, more) => (await ctx.ask({ title, options, ...more })).option,
-      approve: async (title, more) => !(await ctx.ask({ title, ...more })).cancel,
-      agent: (prompt, options) => this.agent(name, ctx, prompt, options ?? {}),
-      // The console is captured under the running plugin, so this adds nothing to it.
-      log: (...args) => console.log(...args),
+    } satisfies Omit<Context, "agent">;
+    // One object serves every method, so what a method may use is checked as it's read.
+    const used = (what: string) => {
+      const scope = runtime.callProject.getStore();
+      if (!scope?.use) throw undeclared(scope?.name ?? name, what);
+      return scope;
     };
+    const given = (what: string) => {
+      const { name, path } = used(what);
+      if (path === null) throw needsProject(`${name}'s ${what}`);
+      return path;
+    };
+    const ctx: Context<"optional"> = Object.defineProperties(extended(base, {
+      mcp: mcp(() => given("ctx.mcp")),
+      agent: (prompt: string, options: AgentOptions) => runtime.agent(name, () => given("ctx.agent without a project"), prompt, options ?? {}),
+    }), {
+      // Not listed among its fields, so spreading ctx doesn't read them.
+      project: { get: () => { const { path } = used("ctx.project"); return path === null ? null : { path }; } },
+      root: { get: () => { throw new MethodError("INTERNAL", `ctx.root is ctx.project.path, in a method with project: "required" or "optional"`); } },
+    }) as Context<"optional">;
+    const oldCtx: OldContext = extended(base, {
+      get root() { return callerFolder(); },
+      mcp: mcp(callerFolder),
+      agent: (prompt: string, options: AgentOptions) => runtime.agent(name, callerFolder, prompt, options ?? {}),
+      ...oldCalls((question) => base.ask(question), (event, payload) => runtime.events.emit(`${name}.${event}`, payload)),
+    });
 
     const cache = hasCache ? await this.answerCache(namespace, file!) : null;
     for (const [methodName, method] of Object.entries(plugin.methods ?? {})) {
       const fullName = `${name}.${methodName}`;
       const options = method.cache;
+      const check = method.checked && method.output ? outputCheck(fullName, method.output, method.checked.strict, options && ((value) => new Unsaved(value))) : null;
+      const answer = async (input: unknown) => {
+        const result = await method.run(input, method.checked ? ctx : oldCtx);
+        if (!check) return result;
+        return method.stream && isAsyncIterable(result) ? checkedItems(result, check) : check(result);
+      };
+      // A saved answer is only as good as the check it passed, so a changed one starts over.
+      const savedAs = options && check ? `${fullName}@${Bun.hash(JSON.stringify([schemaJSON(method.output!, "output"), method.checked, options.shared])).toString(36)}` : fullName;
       this.register({
         name: fullName,
         plugin: name,
@@ -337,22 +392,28 @@ export class Runtime {
         http: method.http,
         input: method.input,
         output: method.output,
+        strictOutput: method.checked?.strict,
+        cache: options,
+        project: method.checked ? method.project ?? null : undefined,
         run: options && cache
-          ? async (input) => cache.read(cacheKey(fullName, options.shared ? null : ctx.root, input), options, () => method.run(input, ctx))
-          : async (input) => method.run(input, ctx),
+          ? (input) => cache.read(cacheKey(savedAs, options.shared ? null : callerFolder(), input), options,
+            (signal) => this.callSignal.run(AbortSignal.any([this.signal, signal]), () => answer(input)))
+          : answer,
       });
     }
 
-    this.contexts.set(name, ctx);
+    this.contexts.set(name, { ctx, oldCtx });
     for (const [workflowName, definition] of Object.entries(plugin.workflows ?? {})) {
       if (!/^[a-z][a-zA-Z0-9_-]*$/.test(workflowName)) throw new Error(`Invalid workflow name ${workflowName}.`);
-      workflowSettings(definition);
-      for (const method of workflowMethods(name, namespace, workflowName, definition, ctx, this.workflows, () => this.pluginsDir)) this.register(method);
+      for (const method of workflowMethods(name, namespace, workflowName, definition, definition.checked ? ctx : oldCtx, this.workflows, () => this.pluginsDir)) this.register(method);
     }
 
+    if (!old) this.checkEvents(name, plugin);
     // Last, as nothing after it throws: a handler can't be taken back.
     for (const [event, handler] of Object.entries(plugin.on ?? {})) {
-      this.events.on(`${name}.${event}`, (e) => logContext.run(this.logContextFor(name), () => handler(e.payload, ctx)));
+      this.events.on(`${name}.${event}`, (e) => logContext.run(this.logContextFor(name), () => old
+        ? handler(e.payload, oldCtx)
+        : this.callProject.run({ name: `${name}'s handler for ${event}`, use: null, path: null }, () => handler(e.payload, ctx))));
     }
     this.plugins.set(name, plugin);
   }
@@ -360,25 +421,32 @@ export class Runtime {
   async executeWorkflow(plugin: string, name: string, input: unknown, context: import("./workflow/runner").RunContext & { root: string; runId: string; caller: Caller }): Promise<unknown> {
     const definition = this.plugins.get(plugin)?.workflows?.[name];
     if (!definition) throw new MethodError("NOT_FOUND", `No workflow ${plugin}.${name}.`);
-    const ctx = this.contexts.get(plugin)!;
-    return workflowScope.run(true, () => this.callCaller.run(context.caller, () => this.callRoot.run(context.root, () => this.callSignal.run(context.signal, () => runWith(
+    const { ctx, oldCtx } = this.contexts.get(plugin)!;
+    const project = definition.checked ? definition.project ?? null : undefined;
+    return workflowScope.run(context.signal, () => this.callCaller.run(context.caller, () => this.callRoot.run(context.root, () => runWith(
       { plugin, method: `${plugin}.${name}`, caller: context.caller, callId: context.runId }, async () => {
-        const result = await definition.run(definition.input.parse(input), workflowContext(ctx, context));
+        const result = await this.inProject(this.projectFor({ name: `${plugin}.${name}`, project }), () =>
+          definition.run(definition.input.parse(input), workflowContext(definition.checked ? ctx : oldCtx, context)));
+        if (definition.checked) return outputCheck(`${plugin}.${name}`, definition.output!, true)(result);
         return definition.output ? definition.output.parse(result) : result;
       },
-    )))));
+    ))));
   }
 
-  /**
-   * Calls a method and reports what it read and wrote. `expect: "read"` is how
-   * a card runs a method on its own: it refuses anything that might write, and
-   * so does everything the read calls.
-   */
-  /**
-   * `confirmed` is false for a tap the user hasn't answered; `ctx.call` leaves it out.
-   * `root` (the caller's project, for the environment's own plugins) and `caller`
-   * pass on to the code the method calls.
-   */
+  private get signal() {
+    return this.callSignal.getStore() ?? attemptScope.getStore()?.signal ?? workflowScope.getStore() ?? never;
+  }
+
+  private lookup(name: string) {
+    const method = this.methods.get(name);
+    if (method) return method;
+    const plugin = name.split(".")[0];
+    const why = this.failed.get(plugin);
+    if (why) throw new MethodError("INTERNAL", `The plugin ${plugin} failed to load: ${why}`);
+    throw new MethodError("NOT_FOUND", `There is no method ${name}.`);
+  }
+
+  /** A card's automatic reads and every method they reach must be read-only. */
   async call(name: string, input: unknown = {}, options: { expect?: "read"; confirmed?: boolean; root?: string; caller?: Caller; chat?: string; device?: string; files?: UploadedFile[]; signal?: AbortSignal } = {}): Promise<CallResult> {
     // `ctx.signal` for this call and the calls it makes: aborted when the caller leaves.
     if (options.signal) {
@@ -404,13 +472,9 @@ export class Runtime {
       const { device, ...rest } = options;
       return this.callDevice.run(device, () => this.call(name, input, rest));
     }
-    const method = this.methods.get(name);
-    if (!method) {
-      const plugin = name.split(".")[0];
-      const why = this.failed.get(plugin);
-      if (why) throw new MethodError("INTERNAL", `The plugin ${plugin} failed to load: ${why}`);
-      throw new MethodError("NOT_FOUND", `There is no method ${name}.`);
-    }
+    const owner = name.split(".")[0]!;
+    if (this.unloaded.has(owner)) await this.loadCalled(owner);
+    const method = this.lookup(name);
     // Lines the method writes carry it, under the outermost call's id.
     const where = this.logContextFor(method.plugin, name, options.chat);
     if (!logContext.getStore()) return runWith(where, () => this.call(name, input, options));
@@ -418,17 +482,22 @@ export class Runtime {
     if ((options.expect === "read" || currentAccess()?.readOnly) && method.effect !== "read") {
       throw new MethodError("FORBIDDEN", `${name} changes data, so it only runs when the user acts.`);
     }
-    const raw = input ?? {};
-    const parsed = method.input.parse(raw);
+    const { raw, parsed } = readInput(method.input, input);
+    const scope = this.projectFor(method);
     // Asked after the input is read, so the question can name what it acts on.
-    if (method.approve && (options.confirmed === false || workflowScope.getStore())) throw new MethodError("CONFIRM", fillQuestion(method.approve, parsed));
-    if (method.stream) return { result: await this.sample(name, input), reads: [], invalidates: [] };
-    // Past the check above, a method with an approve has the user's yes.
-    const confirmed = this.callConfirmed.getStore() ?? false;
+    // No one is there to answer a workflow or a cron, however deep the call.
+    if (method.approve && (options.confirmed === false || workflowScope.getStore() || this.callCaller.getStore() === "cron")) {
+      throw new MethodError("CONFIRM", fillQuestion(method.approve, method.asksAbout?.(parsed) ?? parsed));
+    }
+    if (method.stream) return { result: await this.sample(method, parsed, raw, scope), reads: [], invalidates: [] };
+    // A skipped question is not approval. Positional calls keep their implicit
+    // confirmation only while the entire chain uses the positional form.
+    const positional = !scope && !this.callProject.getStore();
+    const confirmed = this.callConfirmed.getStore() || (!!method.approve && (positional || options.confirmed === true));
     // A read is read-only however it's called, and so is everything it calls.
     const run = await tracked(method.effect === "read", (tags) => this.notifyInvalidated(tags), () =>
-      this.callConfirmed.run(confirmed || method.approve !== undefined, async () => {
-        const result = await method.run(parsed, raw);
+      this.callConfirmed.run(confirmed, async () => {
+        const result = await this.inProject(scope, () => method.run(parsed, raw));
         await this.events.emit(name, { input: parsed, result });
         return result;
       }));
@@ -448,50 +517,74 @@ export class Runtime {
    * returns, throws or `signal` aborts. Bad input throws here, before it starts.
    */
   stream(name: string, input: unknown, options: { root?: string; caller?: Caller; signal: AbortSignal }, onItem: (item: unknown) => void): Promise<void> {
-    const method = this.methods.get(name);
-    if (!method) {
-      const plugin = name.split(".")[0];
-      const why = this.failed.get(plugin);
-      if (why) throw new MethodError("INTERNAL", `The plugin ${plugin} failed to load: ${why}`);
-      throw new MethodError("NOT_FOUND", `There is no method ${name}.`);
-    }
+    const method = this.lookup(name);
     if (!method.stream) throw new MethodError("VALIDATION", `${name} is not a stream.`);
-    const raw = input ?? {};
-    const parsed = method.input.parse(raw);
-    const root = options.root ?? this.callRoot.getStore() ?? this.root;
-    const caller = options.caller ?? this.callCaller.getStore() ?? "code";
-    const where = this.logContextFor(method.plugin, name);
-    return this.callRoot.run(root, () => this.callCaller.run(caller, () => this.callSignal.run(options.signal, () => runWith(where, async () => {
+    const { raw, parsed } = readInput(method.input, input);
+    const scope = this.projectFor(method, options.root);
+    const run = () => this.runStream(method, parsed, raw, scope, options.signal, onItem);
+    const rooted = () => options.root ? this.callRoot.run(options.root, run) : run();
+    return options.caller ? this.callCaller.run(options.caller, rooted) : rooted();
+  }
+
+  private runStream(method: RegisteredMethod, parsed: unknown, raw: unknown, scope: ProjectScope | undefined, signal: AbortSignal, onItem: (item: unknown) => void) {
+    const where = this.logContextFor(method.plugin, method.name);
+    return this.callSignal.run(signal, () => runWith(where, async () => {
+      if (signal.aborted) return;
       // Read-only like a query: a stream a card starts on its own may not write.
-      const run = await tracked(true, (tags) => this.notifyInvalidated(tags), async () => {
+      const run = await tracked(true, (tags) => this.notifyInvalidated(tags), () => this.inProject(scope, async () => {
         const items = await method.run(parsed, raw);
-        if (!isAsyncIterable(items)) throw new MethodError("INTERNAL", `${name} is a stream but returned no async iterable.`);
+        if (!isAsyncIterable(items)) throw new MethodError("INTERNAL", `${method.name} is a stream but returned no async iterable.`);
         for await (const item of items) {
-          if (options.signal.aborted) break;
+          if (signal.aborted) break;
           onItem(item);
         }
-      });
-      if (!run.ok && !options.signal.aborted) {
+      }));
+      if (!run.ok && !signal.aborted) {
         record("error", [run.error]);
         throw run.error;
       }
-    }))));
+    }));
+  }
+
+  /**
+   * The project a method gets: its caller's, when it says it uses one. A method
+   * that doesn't say passes none on, so what it calls works the same from a
+   * schedule as from a chat.
+   */
+  private projectFor({ name, project }: Pick<RegisteredMethod, "name" | "project">, root = this.callRoot.getStore()): ProjectScope | undefined {
+    if (project === undefined) return undefined;
+    const outer = this.callProject.getStore();
+    const path = project ? (outer ? outer.path : projectAt(root)) : null;
+    if (project === "required" && path === null) throw needsProject(name);
+    return { name, use: project, path };
+  }
+
+  private inProject<T>(scope: ProjectScope | undefined, run: () => T): T {
+    return scope ? this.callProject.run(scope, run) : run();
+  }
+
+  /** The folder the caller has to give: home when it says it has none, as a bucket's `put` refuses. */
+  private givenFolder() {
+    const outer = this.callProject.getStore();
+    return outer ? outer.path ?? homedir() : this.callRoot.getStore() ?? this.root;
   }
 
   /** A stream called once, by an agent or by code: what arrives within `sampleMs`, at most `sampleLimit` items. */
-  private async sample(name: string, input: unknown) {
+  private async sample(method: RegisteredMethod, parsed: unknown, raw: unknown, scope: ProjectScope | undefined) {
     const items: unknown[] = [];
     const stop = new AbortController();
+    const signal = AbortSignal.any([this.signal, stop.signal]);
+    if (signal.aborted) return { items, done: false };
     const timer = setTimeout(() => stop.abort(), sampleMs);
     try {
-      const stopped = new Promise<void>((resolve) => stop.signal.addEventListener("abort", () => resolve()));
-      const ended = this.stream(name, input, { signal: stop.signal }, (item) => {
+      const stopped = new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      const ended = this.runStream(method, parsed, raw, scope, signal, (item) => {
         items.push(item);
         if (items.length >= sampleLimit) stop.abort();
       });
       await Promise.race([ended, stopped]);
       // Done is the stream ending on its own, not being cut off here.
-      return { items, done: !stop.signal.aborted };
+      return { items, done: !signal.aborted };
     } finally {
       clearTimeout(timer);
       stop.abort();
@@ -551,6 +644,7 @@ export class Runtime {
     if (!method.input.safeParse({}).success) throw new Error(`${name} needs input; a cron calls it with {}`);
     const parsed = parseSchedule(entry.schedule);
     try { checkTimezone(timezone); } catch { throw new Error(`"${timezone}" isn't a time zone`); }
+    if (method.project === "required" && !projectAt(entry.root)) throw new Error(`${name} works on a project, so its line needs one: "project": "~/code/app"`);
     const nextRunAt = nextDue(parsed, Date.now(), timezone);
     if (nextRunAt === null) throw new Error(`"${entry.schedule}" is never due`);
     return {
@@ -607,12 +701,12 @@ export class Runtime {
   }
 
   /** Starts a chat for the plugin and waits for the agent's answer. */
-  private async agent(plugin: string, ctx: Context, prompt: string, options: AgentOptions): Promise<AgentReply> {
+  private async agent(plugin: string, folder: () => string, prompt: string, options: AgentOptions): Promise<AgentReply> {
     assertWritable("agents");
     if (!this.host) throw new MethodError("INTERNAL", "ctx.agent runs only under the RepoGo host.");
     if (!options.agent) throw new MethodError("VALIDATION", "ctx.agent needs the agent to run: { agent: \"claude\" } or \"codex\".");
     const started = (await this.host(plugin, "chats.start", {
-      cwd: options.project ?? ctx.root,
+      cwd: options.project ?? folder(),
       agent: options.agent,
       title: options.title ?? "",
       turn: { prompt, config: options.permissionMode ? { permission_mode: options.permissionMode } : {}, attachments: [] },
@@ -649,9 +743,13 @@ export class Runtime {
           approve: method.approve ?? null,
           approveUpTo: method.approve ? method.approveUpTo ?? "full-access" : null,
           http: method.http ?? null,
-          input: z.toJSONSchema(method.input, { io: "input", unrepresentable: "any" }),
-          output: method.output ? z.toJSONSchema(method.output, { io: "output", unrepresentable: "any" }) : null,
+          inputSchema: schemaJSON(method.input, "input"),
+          outputSchema: method.output ? schemaJSON(method.output, "output") : null,
+          strictOutput: method.strictOutput ?? false,
+          cache: method.cache ?? null,
+          project: method.project ?? null,
         })),
+      workflows: Object.entries(plugin.workflows ?? {}).map(([name, definition]) => ({ name, description: definition.description ?? null })),
       crons: this.crons.filter((job) => job.plugin === name).map(cronState),
       storage: {
         buckets: this.storesOf(name, "buckets").map((store) => ({ name: store.name, path: (store as Bucket<any>).path })),
@@ -709,7 +807,7 @@ export class Runtime {
   // One store per tag, set up when the first plugin names it; a second plugin
   // naming it shares it, and must declare the same schema (and retention).
   private async store<T extends Store>(plugin: string, kind: StoreKind, name: string, schema: z.ZodType, make: () => T, extra?: unknown): Promise<T> {
-    const signature = JSON.stringify([z.toJSONSchema(schema, { unrepresentable: "any" }), extra ?? null]);
+    const signature = JSON.stringify([schemaJSON(schema, "output"), extra ?? null]);
     const made = make();
     const found = this.stores.get(made.tag);
     if (found && found.schema !== signature) {
@@ -732,9 +830,25 @@ export class Runtime {
     for (const listener of this.invalidationListeners) listener(tags);
   }
 
+  /** A handler for an event nothing sends would never run, so it fails the load. */
+  private checkEvents(plugin: string, definition: PluginDefinition) {
+    const prefix = `${plugin}.`;
+    const events = new Set([...this.methods.values()].filter((method) => method.plugin === plugin && !method.stream).map((method) => method.name.slice(prefix.length)));
+    const changes = (stores: object | undefined, names: string[]) => {
+      for (const store of Object.keys(stores ?? {})) for (const change of names) events.add(`${store}.${change}`);
+    };
+    changes({ ...definition.collections, ...definition.kv }, ["created", "updated", "deleted"]);
+    changes(definition.buckets, ["created", "changed", "metaChanged", "deleted"]);
+    for (const event of Object.keys(definition.on ?? {})) {
+      if (events.has(event)) continue;
+      const own = event.startsWith(prefix) && events.has(event.slice(prefix.length)) ? `; leave out the plugin's name: "${event.slice(prefix.length)}"` : "";
+      throw new Error(`plugin ${plugin} has a handler for "${event}", which nothing sends${own}`);
+    }
+  }
+
   private register(method: RegisteredMethod) {
     if (this.methods.has(method.name)) throw new Error(`${method.name} is defined twice; rename the method or the data`);
-    // What can't be undone always asks: no card, agent or code runs it unasked.
+    // Generated and positional methods also need a question for destructive calls.
     if (method.effect === "destructive" && !method.approve) {
       throw new Error(`${method.name} is destructive, so it needs an approve question, such as { approve: "Delete {{id}}?" }`);
     }
@@ -745,48 +859,9 @@ export class Runtime {
     for (const [method, { run, ...spec }] of Object.entries(methods)) {
       this.register({
         name: `${plugin}.${name}.${method}`, plugin, ...spec,
-        run: async (input) => run(input, this.callSignal.getStore() ?? never),
+        run: async (input, raw) => run(input, this.signal, raw),
       });
     }
-  }
-
-  // Every collection gets list/get/create/update/delete, so a data-only plugin
-  // needs no methods to be read and changed by the agent and by cards.
-  private registerCrud(plugin: string, name: string, collection: Collection<any>, schema: z.ZodObject) {
-    const prefix = `${plugin}.${name}`;
-    const id = z.object({ id: z.string() });
-    const record = schema.extend({ id: z.string(), createdAt: z.string(), updatedAt: z.string() });
-    const crud = (
-      method: string,
-      effect: Effect,
-      input: z.ZodType,
-      output: z.ZodType,
-      description: string,
-      run: (input: any, raw: any) => unknown,
-      approve?: string,
-    ) => this.register({
-      name: `${prefix}.${method}`, plugin, effect, description, approve, input, output,
-      run: async (value, raw) => run(value, raw),
-    });
-
-    crud("list", "read", z.object({
-      limit: z.number().int().positive().max(500).optional(),
-      offset: z.number().int().min(0).optional(),
-      orderBy: z.string().optional(),
-      order: z.enum(["asc", "desc"]).optional(),
-    }), z.array(record), `List ${name} records, newest first unless orderBy says`, (input) => collection.list(input));
-    crud("get", "read", id, record.nullable(), `Get one ${name} record by id, or null`, (input) => collection.get(input.id));
-    crud("create", "write", schema, record, `Create a ${name} record`, (input) => collection.create(input));
-    // Only the fields the caller sent change: a default never overwrites a field left out.
-    crud("update", "write", id.extend(schema.partial().shape), record, `Update fields on a ${name} record`,
-      ({ id, ...fields }, raw) =>
-        collection.update(id, Object.fromEntries(Object.entries(fields).filter(([key]) => Object.hasOwn(raw ?? {}, key)))),
-    );
-    // A delete can't be undone, so a card asks first.
-    crud("delete", "destructive", id, z.null(), `Delete a ${name} record by id`, async (input) => {
-      await collection.delete(input.id);
-      return null;
-    }, "Delete this record?");
   }
 }
 

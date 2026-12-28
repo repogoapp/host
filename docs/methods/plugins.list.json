@@ -25,6 +25,8 @@
           "stream": true,
           "asks": true,
           "input": "input",
+          "output": "output",
+          "project": "project",
           "description": "description",
           "http": [
             "http"

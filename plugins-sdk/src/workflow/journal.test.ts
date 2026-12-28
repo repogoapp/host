@@ -70,7 +70,7 @@ test("snapshots and returned events cannot mutate the journal's state", async ()
   const journal = await recover(storage);
   const event = await journal.append(started);
   const snapshot = journal.state;
-  snapshot.steps.fetch = { status: "failed", attempt: 99, limit: 100, policy: journalPolicy, result: null, error: null, nextAttemptAt: null };
+  snapshot.steps.fetch = { status: "failed", attempt: 99, limit: 100, policy: journalPolicy, result: null, error: null, nextAttemptAt: null, startedAt: event.at, endedAt: null };
   snapshot.workflow = "other";
   if (event.type === "run.started") event.workflow = "changed";
   expect(journal.state.workflow).toBe("report");

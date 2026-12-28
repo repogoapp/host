@@ -25,9 +25,9 @@ var pluginsTool = tool{
 	Description: "List the environment's plugins (~/.repogo/plugins), which every project can use, " +
 		"each with its `errors` in the last hour, the `page` that shows it, " +
 		"and a line per method: `effect` (read, write or destructive), `stream` for a read that sends items, " +
-		"`asks` when it has an approve question, `http` the addresses it answers plain HTTP at, and `input`, its fields " +
-		"with optional ones ending in `?`; and `crons`, each line of ~/.repogo/crons.json with its error or next and last run. " +
-		"With `plugin`, that plugin in full: its folder, each method's input and output JSON Schema, `approve`, `approveUpTo` and `urls`, its storage, " +
+		"`asks` when it has an approve question, `http` the addresses it answers plain HTTP at, `input`, its fields " +
+		"with optional ones ending in `?`, and `output`, what it answers the same way, a list in brackets (a stream's is each item's), and `project`, required or optional, when it works on the project you call from; and `crons`, each line of ~/.repogo/crons.json with its error or next and last run. " +
+		"With `plugin`, that plugin in full: its folder, each method as its definition names it (`inputSchema` and `outputSchema` as JSON Schema, `strictOutput`, `cache` in ms, `http`, `approve`, `project`), with its `urls`, its `workflows`, its storage, " +
 		"whether its HTTP `key` is made, its own page files (`screens`), the pages that show its methods (`target` to open with page: and the `params` to add) and the cron lines naming it. " +
 		"Call this, and with the plugin's name for its schemas, before plugin_call; again after writing or changing a plugin or crons.json.",
 	InputSchema: map[string]any{
@@ -78,7 +78,10 @@ func pluginsTools(service *plugins.Service, turn agent.RunningTurn, name string,
 	}
 	// Planning changes nothing: only reads run, asked or not.
 	if turn.Config.Mode == "plan" {
-		if m, ok, err := service.Method(turn.Ctx, turn.Cwd, p.Method); err == nil && ok && m.Effect != "read" {
+		if m, ok, err := service.Method(turn.Ctx, turn.Cwd, p.Method); err != nil || !ok {
+			// Unlisted, so whether it writes can't be told.
+			return failed("RepoGo: this chat is in plan mode, so plugin_call runs only reads, and " + p.Method + " can't be checked: " + unlisted(err))
+		} else if m.Effect != "read" {
 			return failed("RepoGo: this chat is in plan mode, so plugin_call runs only reads, and " + p.Method + " is a " + m.Effect +
 				". Put it in the plan; it can run once the user leaves plan mode.")
 		}
@@ -242,4 +245,12 @@ func pluginResult(answer outcome.Answer, err error) toolResult {
 		return result
 	}
 	return succeeded(answer.Result)
+}
+
+// unlisted says why a method's effect isn't known.
+func unlisted(err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	return "no plugin lists it. The plugins tool shows what there is."
 }

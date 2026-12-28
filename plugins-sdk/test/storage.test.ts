@@ -394,3 +394,55 @@ async function contextOf(runtime: Runtime, plugin = "flows"): Promise<Context> {
 function withContext<T extends PluginDefinition>(plugin: T): T {
   return { ...plugin, methods: { ...plugin.methods, ctx: method(z.object({}), (_, ctx) => ctx, { effect: "read" }) } };
 }
+
+test("only one simultaneous bucket edit can use a revision", async () => {
+  const bucket = (await contextOf(await open({ flows }))).buckets.photos;
+  const { id, revision } = await bucket.put({ name: "a.txt", body: "a" });
+  const edits = await Promise.allSettled(["first", "second"].map(caption => bucket.update(id, { caption }, { revision })));
+  expect(edits.map(edit => edit.status)).toEqual(["fulfilled", "rejected"]);
+  expect(await bucket.get(id)).toMatchObject({ revision: revision + 1, meta: { caption: "first" } });
+});
+
+test("a bucket revision detects a file change before the next scan", async () => {
+  const bucket = (await contextOf(await open({ flows }))).buckets.photos;
+  const { id, revision, path } = await bucket.put({ name: "a.txt", body: "a" });
+  await writeFile(path, "edited");
+  await expect(bucket.move(id, { folder: "done" }, { revision })).rejects.toMatchObject({ code: "VALIDATION" });
+});
+
+test("a stream ignores a torn line and replaces an uncommitted segment on rollover", async () => {
+  const runs = (await contextOf(await open({ flows }))).streams.runs;
+  await runs.append("job", { text: "a".repeat(600_000) });
+  const folder = join(runs.path, "job");
+  await appendFile(join(folder, "000000000000.jsonl"), '{"offset":1');
+  expect(await runs.read("job")).toHaveLength(1);
+  await writeFile(join(folder, "000000000001.jsonl"), '{"offset":1,"data":{"text":"torn"}}\n');
+  await runs.append("job", { text: "b".repeat(600_000) });
+  expect((await runs.read("job")).map(line => line.offset)).toEqual([0, 1]);
+});
+
+test("a follower stops replaying buffered lines on abort", async () => {
+  const runs = (await contextOf(await open({ flows }))).streams.runs;
+  for (const text of ["one", "two"]) await runs.append("job", { text });
+  const stop = new AbortController();
+  const lines = runs.follow("job", { signal: stop.signal });
+  expect((await lines.next()).done).toBe(false);
+  stop.abort();
+  expect((await lines.next()).done).toBe(true);
+});
+
+test("generated store writes do not transform a value already transformed", async () => {
+  const text = z.string().transform(s => s + "!");
+  const runtime = await open({ data: {
+    namespace: "data", generate: ["rows", "labels", "logs", "files"],
+    collections: { rows: z.object({ text }) }, kv: { labels: text },
+    streams: { logs: text }, buckets: { files: z.object({ text }) },
+  } });
+  const call = async (method: string, input: object) => (await runtime.call("data." + method, input)).result as any;
+  const row = await call("rows.create", { text: "a" });
+  const update = await call("rows.update", { id: row.id, text: "b" });
+  const label = await call("labels.set", { key: "k", value: "c" });
+  const line = await call("logs.append", { key: "k", data: "d" });
+  const file = await call("files.put", { name: "a.txt", text: "body", meta: { text: "e" } });
+  expect([row.text, update.text, label.value, line.data, file.meta.text]).toEqual(["a!", "b!", "c!", "d!", "e!"]);
+});

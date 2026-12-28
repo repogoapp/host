@@ -12,9 +12,12 @@ export type StepState = {
   result: JSONValue;
   error: JournalFailure | null;
   nextAttemptAt: string | null;
+  /** When its first attempt started. */
+  startedAt: string;
+  endedAt: string | null;
 };
 
-export type SleepState = { status: "waiting" | "completed"; durationMs: number; wakeAt: string };
+export type SleepState = { status: "waiting" | "completed"; durationMs: number; wakeAt: string; startedAt: string; endedAt: string | null };
 
 export type RunState = {
   version: 2;
@@ -54,16 +57,12 @@ export function applyEvent(state: RunState, event: JournalEvent): RunState {
     return { ...next, metadata: event.location ? { ...event.location, workflow: event.workflow, input: event.input, timeoutMs: event.timeoutMs, createdAt: event.at } : null, status: "running", workflow: event.workflow, input: event.input, timeoutMs: event.timeoutMs, deadlineAt: deadlineFrom(event.at, event.timeoutMs) };
   }
   if (event.type === "run.retryRequested") {
-    const step = Object.hasOwn(state.steps, event.stepId) ? state.steps[event.stepId]! : null;
-    if (state.status !== "failed" || state.cancelRequested || !step || step.status !== "failed" || step.policy.kind !== "query" ||
-      !["STEP", "TIMEOUT", "INTERRUPTED"].includes(step.error?.code ?? "") ||
-      Object.values(state.sleeps).some(sleep => sleep.status !== "completed") ||
-      Object.entries(state.steps).some(([id, value]) => id !== event.stepId && value.status !== "completed")) refuse("Only a safely failed query step can be retried.");
-    if (state.deadlineAt && Date.parse(event.at) >= Date.parse(state.deadlineAt)) refuse("The workflow lifetime has ended.");
-    const limit = step!.attempt + step!.policy.attempts;
-    if (limit > 10000) refuse("The run's attempt limit is exhausted.");
+    const refusal = retryRefusal(state, event.stepId, event.at);
+    if (refusal) refuse(refusal);
+    const step = state.steps[event.stepId]!;
+    const limit = step.attempt + step.policy.attempts;
     return { ...next, endedAt: null, status: "waiting", error: null, currentStep: event.stepId, steps: { ...state.steps,
-      [event.stepId]: { ...step!, status: "waiting", limit, nextAttemptAt: event.at },
+      [event.stepId]: { ...step, status: "waiting", limit, nextAttemptAt: event.at, endedAt: null },
     } };
   }
   if (event.type === "run.restarted") {
@@ -99,7 +98,7 @@ export function applyEvent(state: RunState, event: JournalEvent): RunState {
     if (state.cancelRequested) refuse("Cancellation prevents starting sleeps.");
     if (event.sleepId !== sleepId(state.operationOrder.length + 1) || Object.hasOwn(state.sleeps, event.sleepId)) refuse("Sleep identity must match its operation position.");
     if (Object.values(state.steps).some(step => step.status !== "completed") || Object.values(state.sleeps).some(sleep => sleep.status !== "completed")) refuse("Another operation is unfinished.");
-    const sleep: SleepState = { status: "waiting", durationMs: event.durationMs, wakeAt: deadlineFrom(event.at, event.durationMs) };
+    const sleep: SleepState = { status: "waiting", durationMs: event.durationMs, wakeAt: deadlineFrom(event.at, event.durationMs), startedAt: event.at, endedAt: null };
     return { ...next, status: "waiting", currentStep: event.sleepId, operationOrder: [...state.operationOrder, event.sleepId], sleeps: { ...state.sleeps, [event.sleepId]: sleep } };
   }
   if (event.type === "sleep.completed") {
@@ -107,7 +106,7 @@ export function applyEvent(state: RunState, event: JournalEvent): RunState {
     if (!sleep || sleep.status !== "waiting") refuse("Only a waiting sleep can complete.");
     if (state.cancelRequested) refuse("Cancellation prevents completing sleeps.");
     if (Date.parse(event.at) < Date.parse(sleep!.wakeAt)) throw new JournalError("NOT_DUE", "The sleep is not due.");
-    return { ...next, status: "running", currentStep: event.sleepId, sleeps: { ...state.sleeps, [event.sleepId]: { ...sleep!, status: "completed" } } };
+    return { ...next, status: "running", currentStep: event.sleepId, sleeps: { ...state.sleeps, [event.sleepId]: { ...sleep!, status: "completed", endedAt: event.at } } };
   }
 
   const previous = Object.hasOwn(state.steps, event.stepId) ? state.steps[event.stepId] : undefined;
@@ -125,13 +124,13 @@ export function applyEvent(state: RunState, event: JournalEvent): RunState {
     }
     if (event.attempt > (previous?.limit ?? event.policy.attempts)) refuse("The attempt budget is exhausted.");
     if (Object.entries(state.steps).some(([id, value]) => id !== event.stepId && active(value))) refuse("Another step is unfinished.");
-    step = { status: "running", attempt: event.attempt, limit: previous?.limit ?? event.policy.attempts, result: null, error: null, nextAttemptAt: null, policy: event.policy };
+    step = { status: "running", attempt: event.attempt, limit: previous?.limit ?? event.policy.attempts, result: null, error: null, nextAttemptAt: null, policy: event.policy, startedAt: previous?.startedAt ?? event.at, endedAt: null };
   } else {
     if (!previous || previous.status !== "running" || previous.attempt !== event.attempt) refuse("The event does not match a running attempt.");
     if (event.type === "step.completed") {
-      step = { ...previous, status: "completed", result: event.result, error: null, nextAttemptAt: null };
+      step = { ...previous, status: "completed", result: event.result, error: null, nextAttemptAt: null, endedAt: event.at };
     } else if (event.type === "step.failed" || event.type === "step.unknown") {
-      step = { ...previous, status: event.type === "step.failed" ? "failed" : "unknown", error: event.error };
+      step = { ...previous, status: event.type === "step.failed" ? "failed" : "unknown", error: event.error, endedAt: event.at };
     } else {
       if (previous.policy.kind !== "query" || previous.attempt >= previous.limit) refuse("The step cannot retry.");
       if (state.cancelRequested) refuse("Cancellation prevents retries.");
@@ -144,6 +143,18 @@ export function applyEvent(state: RunState, event: JournalEvent): RunState {
     operationOrder: previous ? state.operationOrder : [...state.operationOrder, event.stepId],
     steps: { ...state.steps, [event.stepId]: step },
   };
+}
+
+/** Why a run can't retry this step at that time; null when it can. */
+export function retryRefusal(state: RunState, stepId: string, at: string): string | null {
+  const step = Object.hasOwn(state.steps, stepId) ? state.steps[stepId]! : null;
+  if (state.status !== "failed" || state.cancelRequested || !step || step.status !== "failed" || step.policy.kind !== "query" ||
+    !["STEP", "TIMEOUT", "INTERRUPTED"].includes(step.error?.code ?? "") ||
+    Object.values(state.sleeps).some(sleep => sleep.status !== "completed") ||
+    Object.entries(state.steps).some(([id, value]) => id !== stepId && value.status !== "completed")) return "Only a safely failed query step can be retried.";
+  if (state.deadlineAt && Date.parse(at) >= Date.parse(state.deadlineAt)) return "The workflow lifetime has ended.";
+  if (step.attempt + step.policy.attempts > 10000) return "The run's attempt limit is exhausted.";
+  return null;
 }
 
 function active(step: StepState): boolean {

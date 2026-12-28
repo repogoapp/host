@@ -202,7 +202,7 @@ func (s *Service) listing(ctx context.Context, plugin string) (*http.Response, e
 		var methods []listedMethod
 		for _, m := range p.Methods {
 			if m.HTTP[Device] == httpNone && open(m.HTTP[Device], m.Stream, m.Approve) {
-				methods = append(methods, listedMethod{Name: within(plugin, m.Name), Effect: m.Effect, Description: m.Description, Input: m.Input, Output: m.Output})
+				methods = append(methods, listedMethod{Name: within(plugin, m.Name), Effect: m.Effect, Description: m.Description, Input: m.InputSchema, Output: m.OutputSchema})
 			}
 		}
 		if len(methods) > 0 {

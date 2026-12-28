@@ -1,3 +1,5 @@
+import type { CacheDefinition } from "./define";
+import { parseDuration } from "./duration";
 import type { Database } from "./database";
 import { MethodError } from "./errors";
 import { record } from "./logs";
@@ -6,12 +8,21 @@ import { isolated, recordRead } from "./tracking";
 /** How a `cached` method keeps its answers: fresh for this long, shared by every project or not. */
 export type CacheOptions = { fresh: number; shared: boolean; timeout: number };
 
+export function cacheOptions({ fresh, shared = false, timeout = "1m" }: CacheDefinition): CacheOptions {
+  return { fresh: parseDuration(fresh), shared, timeout: parseDuration(timeout) };
+}
+
 /** An answer bigger than this is returned but not saved. */
-const maxBytes = 1_000_000;
-/** An answer nobody has asked for in this long is deleted. */
+const maxCharacters = 1_000_000;
+/** A save evicts answers last checked more than this long ago. */
 const keepMs = 30 * 86_400_000;
 /** A saved answer older than this (or than `fresh`, if longer) is too old to show: the read waits for a new one. */
 const waitAfterMs = 86_400_000;
+
+/** An answer to give this caller and no other: it didn't match the method's schema. */
+export class Unsaved {
+  constructor(readonly value: unknown) {}
+}
 
 type Row = { value: string; checked_at: number };
 
@@ -45,7 +56,7 @@ export class AnswerCache {
    * show as current, so the caller waits for the fetch too, and gets the saved
    * answer only if that fails.
    */
-  async read(key: string, options: CacheOptions, fetch: () => unknown): Promise<unknown> {
+  async read(key: string, options: CacheOptions, fetch: (signal: AbortSignal) => unknown): Promise<unknown> {
     const tag = `${this.namespace}.cached.${Bun.hash(key).toString(36)}`;
     recordRead(tag);
     const [row] = (await this.database.sql.unsafe(`select value, checked_at from cached_answers where key = $1`, [key])) as Row[];
@@ -69,17 +80,20 @@ export class AnswerCache {
     while (this.inflight.size) await Promise.allSettled([...this.inflight.values()]);
   }
 
-  private refresh(key: string, tag: string, options: CacheOptions, fetch: () => unknown): Promise<unknown> {
+  private refresh(key: string, tag: string, options: CacheOptions, fetch: (signal: AbortSignal) => unknown): Promise<unknown> {
     const running = this.inflight.get(key);
     if (running) return running;
     const started = Date.now();
-    const work = isolated(async () => withTimeout(Promise.resolve(fetch()), options.timeout))
+    const work = isolated(() => withTimeout(fetch, options.timeout))
       .then(async (value) => {
+        if (value instanceof Unsaved) {
+          await this.checked(key);
+          return value.value ?? null;
+        }
         await this.save(key, tag, value ?? null, started);
         return value ?? null;
       }, async (error) => {
-        // Waits a full `fresh` before trying again, rather than on every read.
-        await this.database.transaction(() => this.database.sql.unsafe(`update cached_answers set checked_at = $1 where key = $2`, [Date.now(), key]));
+        await this.checked(key);
         throw error;
       })
       .finally(() => this.inflight.delete(key));
@@ -87,9 +101,14 @@ export class AnswerCache {
     return work;
   }
 
+  /** Keeps what is saved, and waits a full `fresh` before trying again rather than on every read. */
+  private async checked(key: string) {
+    await this.database.transaction(() => this.database.sql.unsafe(`update cached_answers set checked_at = $1 where key = $2`, [Date.now(), key]));
+  }
+
   private async save(key: string, tag: string, value: unknown, started: number) {
     const text = JSON.stringify(value);
-    if (text.length > maxBytes) return;
+    if (text.length > maxCharacters) return;
     const changed = await this.database.transaction(async () => {
       const [before] = (await this.database.sql.unsafe(`select value, checked_at from cached_answers where key = $1`, [key])) as Row[];
       // Another Worker saved an answer fetched after this one started.
@@ -113,15 +132,22 @@ export function cacheKey(method: string, root: string | null, input: unknown) {
 }
 
 function sorted(value: unknown): unknown {
+  if (value instanceof Date) return value.toJSON();
   if (Array.isArray(value)) return value.map(sorted);
   if (value === null || typeof value !== "object") return value;
   return Object.fromEntries(Object.keys(value).sort().map((key) => [key, sorted((value as Record<string, unknown>)[key])]));
 }
 
-function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+async function withTimeout(fetch: (signal: AbortSignal) => unknown, ms: number) {
+  const controller = new AbortController();
   let timer: Timer;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new MethodError("INTERNAL", `The answer took longer than ${Math.round(ms / 1000)} s.`)), ms);
+    timer = setTimeout(() => {
+      const error = new MethodError("INTERNAL", `The answer took longer than ${Math.round(ms / 1000)} s.`);
+      reject(error);
+      controller.abort(error);
+    }, ms);
   });
-  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+  try { return await Promise.race([fetch(controller.signal), timeout]); }
+  finally { clearTimeout(timer!); }
 }

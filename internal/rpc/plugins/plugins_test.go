@@ -6,11 +6,13 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	pluginscore "github.com/repogoapp/host/internal/plugins"
+	"github.com/repogoapp/host/internal/redact"
 	"github.com/repogoapp/host/internal/rpc"
 )
 
@@ -64,5 +66,62 @@ func TestListFromThisMachineNotFromAgents(t *testing.T) {
 	agent := rpc.Caller{Device: "mac", Scope: rpc.ScopeLocal, Agent: &rpc.AgentCaller{ChatID: "claude:1", Mode: "agent"}}
 	if _, err := r.Call(t.Context(), agent, "plugins.list", json.RawMessage(`{}`)); err == nil {
 		t.Fatal("agent: plugins.list ran")
+	}
+}
+
+// A device's list leaves methods out, as it shows them only in a plugin's
+// Details; `repogo plugins` still counts them.
+func TestOnlyThisMachinesListHasMethods(t *testing.T) {
+	sdk, err := filepath.Abs("../../../plugins-sdk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(sdk, "node_modules", "zod")); err != nil {
+		t.Skip("plugins-sdk has no node_modules; run bun install there")
+	}
+	if _, err := exec.LookPath("bun"); err != nil {
+		t.Skip("no bun")
+	}
+	// A Unix socket's path is capped near 100 bytes; t.TempDir's can be longer.
+	home, err := os.MkdirTemp("", "rgr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	r := rpc.New(log)
+	Register(r, Deps{Plugins: pluginscore.New(t.Context(), pluginscore.Config{
+		Runtime: filepath.Join(sdk, "src", "run.ts"), Global: filepath.Join(home, "plugins"),
+		Socket: filepath.Join(home, "plugins.sock"), DataDir: filepath.Join(home, "data"), Redact: redact.New(), Log: log,
+		HostID: func() string { return "0123456789abcdef0123456789abcdef" },
+	})})
+	local, phone := rpc.Caller{Device: "mac", Scope: rpc.ScopeLocal}, rpc.Caller{Device: "phone", Scope: rpc.ScopeRemote}
+	call := func(c rpc.Caller, method, params string, out any) {
+		t.Helper()
+		raw, err := r.Call(t.Context(), c, method, json.RawMessage(params))
+		if err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+		if err := json.Unmarshal(raw, out); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var made CreateResult
+	agent := rpc.Caller{Device: "mac", Scope: rpc.ScopeLocal, Agent: &rpc.AgentCaller{ChatID: "claude:1", Mode: "agent"}}
+	call(agent, "plugins.create", `{"name":"fly"}`, &made)
+	var here, there pluginscore.Listing
+	call(local, "plugins.list", `{}`, &here)
+	call(phone, "plugins.list", `{}`, &there)
+	if len(here.Plugins) != 1 || len(here.Plugins[0].Methods) != 1 || here.Plugins[0].Methods[0].Output != "ok, project" {
+		t.Fatalf("local list = %+v", here)
+	}
+	if len(there.Plugins) != 1 || there.Plugins[0].Name != "fly" || there.Plugins[0].Methods != nil {
+		t.Fatalf("phone's list = %+v", there)
+	}
+	var fly pluginscore.Detail
+	call(phone, "plugins.get", `{"plugin":"fly"}`, &fly)
+	if len(fly.Methods) != 1 || fly.Methods[0].Takes != "" || fly.Methods[0].Returns != "ok, project" {
+		t.Fatalf("fly = %+v", fly)
 	}
 }

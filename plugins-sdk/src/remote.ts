@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { method, type Effect, type Method, type PluginDefinition } from "./define";
+import type { Effect, Method, PluginDefinition } from "./define";
 import { MethodError, type ErrorCode } from "./errors";
 
 /** What a host answers for GET /<plugin> at its device address. */
@@ -22,12 +22,14 @@ export async function remotePlugin(url: string, name: string): Promise<PluginDef
   const listing = (await response.json()) as Listing;
   const methods: Record<string, Method> = {};
   for (const m of listing.methods) {
-    methods[m.name] = method(z.fromJSONSchema(m.input as z.core.JSONSchema.JSONSchema), (input) => call(`${base}/${m.name}`, input), {
-      // A method with an approve is never served, so none here is destructive.
-      effect: m.effect as "read" | "write",
+    methods[m.name] = {
+      input: z.fromJSONSchema(m.input as z.core.JSONSchema.JSONSchema),
+      // No approve: a method that asks is never served.
+      effect: m.effect,
       description: m.description ?? undefined,
       output: m.output ? z.fromJSONSchema(m.output as z.core.JSONSchema.JSONSchema) : undefined,
-    });
+      run: (input) => call(`${base}/${m.name}`, input),
+    };
   }
   return { description: listing.description ?? undefined, methods };
 }

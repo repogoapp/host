@@ -3,11 +3,10 @@ import type { Caller } from "./context";
 import { MethodError, toCallError, type CallError } from "./errors";
 import { captureConsole, record, type LogRecord } from "./logs";
 import type { FromWorker, ToWorker } from "./protocol";
-import type { HostAccess } from "./runtime";
 import { Runtime } from "./runtime";
 import type { UploadedFile } from "./uploads";
 
-// One project checkout's plugins, in a Worker of the plugins server: its own module
+// One plugin folder per Worker, each with its own module
 // cache, so reloading the code is ending this Worker and starting another.
 // It keeps the subscriptions' queries and re-runs those a write touched, and
 // runs the subscriptions' streams, sending their items in batches, and the
@@ -49,6 +48,8 @@ const subscriptions = new Map<string, Subscription>();
  *  the key, and the run then registers nothing. */
 const starting = new Set<string>();
 const streams = new Map<string, Stream>();
+// A query may still be discovering its dependencies when a write settles.
+const pendingReads = new Set<Set<string>>();
 const touched = new Set<string>();
 let settling: Timer | null = null;
 /** Starts the plugins' crons as they come due; one tick a second, seconds being a cron's finest field. */
@@ -57,10 +58,9 @@ let cronTicker: Timer | null = null;
 let storageTicker: Timer | null = null;
 const storageTickMs = 5_000;
 
-/** The plugins' `ctx.host` calls out to the host, by id, until it answers. */
-const workflowCalls = new Map<number, { resolve: (result: unknown) => void; reject: (error: MethodError) => void }>();
-const hostCalls = new Map<number, { resolve: (result: unknown) => void; reject: (error: MethodError) => void }>();
-let lastHostCall = 0;
+/** Host and workflow requests share a single id sequence. */
+const pendingCalls = new Map<number, { resolve: (result: unknown) => void; reject: (error: MethodError) => void }>();
+let lastCall = 0;
 
 function post(message: FromWorker) {
   self.postMessage(message);
@@ -92,11 +92,11 @@ captureConsole((entry) => {
 process.on("uncaughtException", (error) => record("error", [error]));
 process.on("unhandledRejection", (reason) => record("error", [reason]));
 
-function host(plugin: string, method: string, params: unknown, access?: HostAccess) {
-  const id = ++lastHostCall;
+function request(message: (id: number) => FromWorker) {
+  const id = ++lastCall;
   return new Promise((resolve, reject) => {
-    hostCalls.set(id, { resolve, reject });
-    post({ type: "host", id, plugin, method, params, access });
+    pendingCalls.set(id, { resolve, reject });
+    post(message(id));
   });
 }
 
@@ -106,15 +106,9 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
     ready = open(message.dir, message.dataDir, message.root, message.only);
     return;
   }
-  if (message.type === "workflowed") {
-    const waiting = workflowCalls.get(message.id); workflowCalls.delete(message.id);
-    if ("error" in message) waiting?.reject(new MethodError(message.error.code, message.error.message));
-    else waiting?.resolve(message.result);
-    return;
-  }
-  if (message.type === "hosted") {
-    const waiting = hostCalls.get(message.id);
-    hostCalls.delete(message.id);
+  if (message.type === "workflowed" || message.type === "hosted") {
+    const waiting = pendingCalls.get(message.id);
+    pendingCalls.delete(message.id);
     if ("error" in message) waiting?.reject(new MethodError(message.error.code, message.error.message, message.error.fieldErrors));
     else waiting?.resolve(message.result);
     return;
@@ -186,11 +180,12 @@ function tickOnTheSecond() {
 
 async function open(dir: string, dataDir: string, root: string, only: string[] | null) {
   try {
-    runtime = await Runtime.open({ dataDir, root, host, workflows: request => {
-      const id = ++lastHostCall;
-      return new Promise((resolve, reject) => { workflowCalls.set(id, { resolve, reject }); post({ type: "workflow", id, request }); });
-    } });
-    // A write here re-runs this checkout's queries, and is passed on for the others.
+    runtime = await Runtime.open({
+      dataDir, root,
+      host: (plugin, method, params, access) => request(id => ({ type: "host", id, plugin, method, params, access })),
+      workflows: call => request(id => ({ type: "workflow", id, request: call })),
+    });
+    // A write here re-runs this Worker's queries, and is passed on for the others.
     runtime.onInvalidate((tags) => {
       post({ type: "invalidated", tags });
       settle(tags);
@@ -223,13 +218,26 @@ async function call(id: number, name: string, input: unknown, files: UploadedFil
 async function subscribe(id: number, key: string, name: string, input: unknown, root?: string) {
   starting.add(key);
   try {
-    const { result, reads } = await runtime!.call(name, input, { expect: "read", caller: "card", root });
-    if (starting.delete(key)) subscriptions.set(key, { name, input, root, reads: new Set(reads), run: 0 });
+    const { result, reads, missed } = await read(name, input, root);
+    if (starting.delete(key)) {
+      const subscription = { name, input, root, reads: new Set(reads), run: 0 };
+      subscriptions.set(key, subscription);
+      if (missed) void refresh(key, subscription);
+    }
     post({ type: "reply", id, result });
   } catch (error) {
     starting.delete(key);
     post({ type: "reply", id, error: toCallError(error) });
   }
+}
+
+async function read(name: string, input: unknown, root?: string) {
+  const changed = new Set<string>();
+  pendingReads.add(changed);
+  try {
+    const answer = await runtime!.call(name, input, { expect: "read", caller: "card", root });
+    return { ...answer, missed: answer.reads.some(tag => changed.has(tag)) };
+  } finally { pendingReads.delete(changed); }
 }
 
 function settle(tags: string[]) {
@@ -241,6 +249,7 @@ function rerun() {
   settling = null;
   const tags = [...touched];
   touched.clear();
+  for (const changed of pendingReads) for (const tag of tags) changed.add(tag);
   for (const [key, subscription] of subscriptions) {
     if (tags.some((tag) => subscription.reads.has(tag))) void refresh(key, subscription);
   }
@@ -248,12 +257,12 @@ function rerun() {
 
 async function refresh(key: string, subscription: Subscription) {
   const run = ++subscription.run;
-  const answer = await runtime!
-    .call(subscription.name, subscription.input, { expect: "read", caller: "card", root: subscription.root })
-    .then(({ result, reads }) => ({ result, reads }), (error) => ({ error: toCallError(error) }));
+  const answer = await read(subscription.name, subscription.input, subscription.root)
+    .catch((error) => ({ error: toCallError(error) }));
   // Unsubscribed meanwhile, or a newer run started: this answer is stale.
   if (subscriptions.get(key) !== subscription || subscription.run !== run) return;
   if ("error" in answer) return post({ type: "data", subscription: key, error: answer.error });
+  if (answer.missed) return void refresh(key, subscription);
   subscription.reads = new Set(answer.reads);
   post({ type: "data", subscription: key, result: answer.result });
 }

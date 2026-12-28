@@ -268,6 +268,23 @@ export default definePlugin({
 	if listed := callTool(t, s, planning, "plugin_call", map[string]any{"method": "notes.notes.list"}); listed.IsError {
 		t.Fatalf("a read in plan mode: %+v", listed)
 	}
+	if got := callTool(t, s, planning, "plugin_call", map[string]any{"method": "notes.nope"}); !got.IsError || !strings.Contains(got.Content[0].Text, "no plugin lists it") {
+		t.Fatalf("an unlisted method in plan mode: %+v", got)
+	}
+
+	// Nor does it run one it can't look up, as when a plugin's answer breaks the list.
+	odd := `import { definePlugin, z } from "@repogo/plugins";
+export default definePlugin({ methods: { odd: { input: z.object({}), run: () => 1, effect: "read", description: 5 } as any } });
+`
+	if err := os.MkdirAll(filepath.Join(dir, "odd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "odd", "app.ts"), []byte(odd), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := callTool(t, s, planning, "plugin_call", map[string]any{"method": "notes.notes.create", "input": map[string]any{"text": "plan"}}); !got.IsError || !strings.Contains(got.Content[0].Text, "can't be checked") {
+		t.Fatalf("a write in plan mode while the list is broken: %+v", got)
+	}
 }
 
 func TestAsksIn(t *testing.T) {

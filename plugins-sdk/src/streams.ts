@@ -97,7 +97,8 @@ export class Stream<S extends z.ZodType> extends Store {
       const size = Buffer.byteLength(line);
       const segment = row.segment_bytes > 0 && row.segment_bytes + size > segmentBytes ? row.next_offset : row.segment;
       const written = segment === row.segment ? row.segment_bytes : 0;
-      await appendFile(this.segmentPath(key, segment), line);
+      // A crash on rollover can leave a file the row never committed.
+      await appendFile(this.segmentPath(key, segment), line, { flag: written ? "a" : "w" });
       await this.sql.unsafe(
         `update "${this.table}" set next_offset = $1, segment = $2, segment_bytes = $3, bytes = bytes + $4, updated_at = $5 where key = $6`,
         [row.next_offset + 1, segment, written + size, size, at, key],
@@ -125,14 +126,19 @@ export class Stream<S extends z.ZodType> extends Store {
     let next = options.from ?? Math.max(0, ((await this.row(key))?.next_offset ?? 0) - (options.last ?? 100));
     while (!options.signal.aborted) {
       // Waiting starts before the read, so a line appended between the two still wakes it.
-      const appended = this.nextAppend(key, options.signal);
-      const row = await this.row(key);
-      const lines = row ? await this.lines(row, next, 500) : [];
-      for (const line of lines) yield line;
-      next = lines.at(-1) ? lines.at(-1)!.offset + 1 : next;
-      if (lines.length === 500) continue;
-      if (row?.ended_at) return;
-      await appended;
+      const { appended, done } = this.nextAppend(key, options.signal);
+      try {
+        const row = await this.row(key);
+        const lines = row ? await this.lines(row, next, 500) : [];
+        for (const line of lines) {
+          if (options.signal.aborted) return;
+          yield line;
+          next = line.offset + 1;
+        }
+        if (lines.length === 500) continue;
+        if (row?.ended_at) return;
+        await appended;
+      } finally { done(); }
     }
   }
 
@@ -211,11 +217,14 @@ export class Stream<S extends z.ZodType> extends Store {
 
   private async lines(row: Row, from: number, limit: number): Promise<StreamEntry<z.infer<S>>[]> {
     const start = Math.max(from, row.first_offset);
-    const segments = await this.segments(row.key);
+    if (start >= row.next_offset) return [];
+    const segments = (await this.segments(row.key)).filter(segment => segment <= row.segment);
     const firstSegment = segments.findLastIndex((segment) => segment <= start);
     const lines: StreamEntry<z.infer<S>>[] = [];
     for (const segment of segments.slice(Math.max(0, firstSegment))) {
-      const text = await readFile(this.segmentPath(row.key, segment), "utf8").catch(() => "");
+      const bytes = await readFile(this.segmentPath(row.key, segment)).catch(() => null);
+      if (!bytes) continue;
+      const text = bytes.toString("utf8", 0, segment === row.segment ? row.segment_bytes : bytes.length);
       for (const raw of text.split("\n")) {
         if (!raw) continue;
         const line = JSON.parse(raw) as { offset: number; at: string; data: z.infer<S> };
@@ -264,20 +273,20 @@ export class Stream<S extends z.ZodType> extends Store {
   }
 
   /** Settles on this Worker's next append to `key`, after a poll interval for other Workers', or on abort. */
-  private nextAppend(key: string, signal: AbortSignal): Promise<void> {
-    return new Promise((resolve) => {
-      const wakers = this.waiting.get(key) ?? new Set();
-      this.waiting.set(key, wakers);
-      const done = () => {
-        clearTimeout(timer);
-        signal.removeEventListener("abort", done);
-        wakers.delete(done);
-        resolve();
-      };
-      const timer = setTimeout(done, followPollMs);
-      signal.addEventListener("abort", done);
-      wakers.add(done);
-    });
+  private nextAppend(key: string, signal: AbortSignal) {
+    const wakers = this.waiting.get(key) ?? new Set();
+    this.waiting.set(key, wakers);
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      if (wakers.delete(done) && !wakers.size) this.waiting.delete(key);
+      resolve();
+    };
+    const timer = setTimeout(done, followPollMs);
+    signal.addEventListener("abort", done);
+    wakers.add(done);
+    return { appended: promise, done };
   }
 
   private wake(key: string) {

@@ -15,6 +15,9 @@ export type TestCall = {
   /** False is a tap the user hasn't answered yet: a method with an `approve` answers CONFIRM. */
   confirmed?: boolean;
   caller?: Caller;
+  /** The project it is called from, instead of the runtime's. */
+  project?: string;
+  /** @deprecated `project`. */
   root?: string;
   /** The chat an agent calls from, kept on the call's log lines. */
   chat?: string;
@@ -49,15 +52,17 @@ export type TestHost = (method: string, params: unknown) => unknown;
 
 /**
  * `const app = await testRuntime({ notes })`, then `await app.call("notes.notes.create", { text: "hi" })`.
- * `ctx.root` is an empty temporary folder unless `root` names a fixture project;
+ * Calls come from no project unless `project` names a fixture's folder;
  * `mcp` answers `ctx.mcp`, `host` the other host methods. Console lines still print.
  */
-export async function testRuntime(plugins: Record<string, PluginDefinition>, options: { root?: string; mcp?: TestMCP; host?: TestHost } = {}): Promise<TestRuntime> {
+export async function testRuntime(plugins: Record<string, PluginDefinition>, options: { project?: string; mcp?: TestMCP; host?: TestHost; /** @deprecated `project`. */ root?: string } = {}): Promise<TestRuntime> {
   const dataDir = await mkdtemp(join(tmpdir(), "repogo-plugin-test-"));
-  const project = join(dataDir, "project");
-  await mkdir(project);
+  const project = options.project ?? options.root;
+  // `ctx.root` in the older form is never empty.
+  const root = project ?? join(dataDir, "project");
+  await mkdir(root, { recursive: true });
   const host = options.mcp || options.host ? testHost(options.mcp, options.host) : undefined;
-  const runtime = await Runtime.open({ dataDir: join(dataDir, "data"), root: options.root ?? project, host });
+  const runtime = await Runtime.open({ dataDir: join(dataDir, "data"), root, host });
   const notices: Notice[] = [];
   runtime.onNotify((notice) => notices.push(notice));
   const logs: LogRecord[] = [];
@@ -71,7 +76,7 @@ export async function testRuntime(plugins: Record<string, PluginDefinition>, opt
     throw error;
   }
   return {
-    call: async (method, input = {}, call = {}) => (await runtime.call(method, input, call)).result,
+    call: async (method, input = {}, call = {}) => (await runtime.call(method, input, calledFrom(project, call))).result,
     setCrons: (crons) => runtime.setCrons(crons),
     tickCrons: async (now) => { await Promise.all(runtime.tickCrons(now)); },
     manifest: () => runtime.manifest(),
@@ -83,6 +88,11 @@ export async function testRuntime(plugins: Record<string, PluginDefinition>, opt
       await rm(dataDir, { recursive: true, force: true });
     },
   };
+}
+
+/** A test's call as the runtime takes it, from its own project or the runtime's. */
+export function calledFrom(project: string | undefined, { project: own, root = own ?? project, ...call }: TestCall) {
+  return { ...call, root };
 }
 
 /** The host as a test sees it: `mcp.call` goes to `mcp`, other methods to `host`; what neither serves is refused. */

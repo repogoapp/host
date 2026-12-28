@@ -1958,7 +1958,8 @@ Result:
 
 Params:
 
-- `project` string: The project's folder, which decides the pages that match and the plugins' ctx.root; empty is the environment alone
+- `path` string: The project's folder, which decides the pages that match; empty is the environment alone
+- `project` string (omitted when empty): path, under the name older apps send
 
 Result:
 
@@ -1970,7 +1971,8 @@ Result:
 
 Params:
 
-- `project` string: As in plugins.list
+- `path` string: As in plugins.list
+- `project` string (omitted when empty): path, under the name older apps send
 - `plugin` string
 
 Result:
@@ -1983,6 +1985,7 @@ Result:
 - `load_error` string (omitted when empty)
 - `description` string (omitted when empty)
 - `methods` [object{DetailMethod}] (nullable)
+- `workflows` [object{Workflow}] (omitted when empty) (nullable)
 - `storage` json (omitted when empty) (nullable)
 - `key` object{KeyStatus} (omitted when empty) (nullable)
 - `screens` [object{Screen}] (omitted when empty) (nullable)
@@ -2056,7 +2059,8 @@ Result:
 
 Params:
 
-- `project` string
+- `path` string
+- `project` string (omitted when empty)
 - `method` string
 - `input` json (omitted when empty) (nullable)
 - `confirmed` bool (omitted when empty)
@@ -2072,7 +2076,8 @@ Result:
 
 Params:
 
-- `project` string
+- `path` string
+- `project` string (omitted when empty)
 - `method` string
 - `input` json (omitted when empty) (nullable)
 - `subscription` string
@@ -2429,7 +2434,7 @@ Result:
 
 ## `screens.list`
 
-Tool (read): This environment's iOS simulators and Android emulators, and its display: each id, name, platform, OS, form and whether it's booted. Booted ones take the other screens_ tools.
+Tool (read): This environment's iPhone, iPad and Apple Watch simulators and Android emulators, and its display: each id, name, platform, OS, form and whether it's booted. Booted ones take the other screens_ tools.
 
 Live on: `screens.changed`
 
@@ -2715,7 +2720,7 @@ Result:
 
 ## `screens.button`
 
-Tool (write): Press a hardware button on a simulator or emulator: home, back, recents, app_switcher, lock, siri, volume_up or volume_down, as the screen takes them (an error lists which). `screen` is an id from screens_list (a booted simulator or emulator).
+Tool (write): Press a hardware button on a simulator or emulator: home, back, recents, app_switcher, lock, siri, side, volume_up or volume_down (a watch's home is its Digital Crown), as the screen takes them (an error lists which). `screen` is an id from screens_list (a booted simulator or emulator).
 
 Params:
 
@@ -3231,7 +3236,8 @@ Paired devices only: refused at the machine.
 
 Params:
 
-- `project` string: The project whose plugin the file is for
+- `path` string: The folder of the project the plugin is called from
+- `project` string (omitted when empty): path, under the name older apps send
 - `id` string: A UUID the phone picks for the upload
 - `name` string
 - `type` string: The file's MIME type

@@ -41,7 +41,7 @@ async function prefix(journal: RunJournal, names: string[]) {
 test.each(["constructor", "toString", "__proto__"])("step details preserve the kind of %s", async name => {
   const { journal } = await open();
   await runWorkflow(journal, identity, async (_, { step }) => step.run(name, () => "saved"));
-  expect(describe(journal.state).steps).toMatchObject([{ id: name, kind: "step", status: "completed" }]);
+  expect(describe(journal.state, Date.now()).steps).toMatchObject([{ id: name, kind: "step", status: "completed" }]);
 });
 
 test("sequential callbacks see durable starts and return isolated saved results", async () => {
@@ -88,6 +88,7 @@ test("an interrupted callback becomes unknown before any handler or callback rep
   expect(reopened.state.steps.first?.result).toEqual({ saved: "first" });
   expect(reopened.state.steps.second?.status).toBe("running");
   expect(reopened.state.status).toBe("unknown");
+  expect(describe(reopened.state, 0).steps).toMatchObject([{ status: "completed" }, { id: "second", status: "unknown", endedAt: reopened.state.endedAt }]);
 });
 
 test("a completed run returns its recorded result without invoking the handler", async () => {

@@ -54,7 +54,7 @@ recovery may have reached disk even if its original caller saw an I/O error.
 The reducer preserves interrupted running attempts; it does not decide whether
 to retry them or classify external effects. Those decisions belong to a runner.
 Retries must be scheduled explicitly, increment the attempt by one and cannot
-start before their recorded due time. Terminal runs refuse subsequent events.
+start before their recorded due time. A failed read can reopen through an explicit retry while its deadline allows.
 Inputs and results must be JSON; getters return isolated copies of state.
 
 Tests beside the journal use temporary directories, injected storage failures,
@@ -142,7 +142,7 @@ run inside the SDK's read-only tracking scope, which refuses SDK data writes;
 arbitrary JavaScript and external APIs remain the author's responsibility.
 Options are validated before dispatch: 1–100 attempts, positive finite durations
 up to 365 days, factor 1–1000 and initial backoff no greater than its cap.
-Fractional milliseconds round up. Unknown step options are refused.
+Durations round to the nearest millisecond, with a minimum of one. Unknown step options are refused.
 
 Backoff uses full jitter over a capped exponential delay. The sample is taken
 once, and `step.retryScheduled` stores its integer `delayMs`. The event timestamp
@@ -213,7 +213,8 @@ suspension, waits briefly, then terminates subprocesses that ignore abort; it
 does not record cancellation. Query recovery consumes an interrupted attempt;
 mutation recovery records uncertainty. Manual retry durably extends only a
 safely failed query's budget without changing its original policy. Cancel all
-cancels each unfinished run of a workflow in the project, optionally one status.
+uses the calling project for project-aware workflows unless `all: true`
+is set. A status filter narrows either scope.
 If a callback returns a valid result during cooperative suspension before its
 attempt timeout, that result is committed before pausing. Recovery reuses it.
 Cancellation and expiry still prevent further dispatch and completion of the run.
@@ -244,7 +245,3 @@ deadline. A sleep can extend past that deadline, but cannot extend the run.
 Cancellation, expiry and host suspension use the same control path as retries.
 Terminal summaries and detail rows clear pending wake times. Attempt scope
 prevents detached or nested step callbacks from claiming workflow positions.
-
-Snapshot version and executable ABI are 2. Old incompatible executables block
-explicitly; they never fall back to current plugin code. The JSONL envelope
-remains version 1 and snapshots remain rebuildable from the event history.

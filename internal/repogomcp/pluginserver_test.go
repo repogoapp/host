@@ -116,7 +116,7 @@ func TestPluginResourceMetadata(t *testing.T) {
 // a tool name finds its method again, underscores and all.
 func TestPluginMethodTools(t *testing.T) {
 	detail := plugins.Detail{Name: "deploys", Methods: []plugins.DetailMethod{
-		{Name: "deploys.status", Effect: "read", Input: json.RawMessage(`{"type":"object","properties":{"service":{"type":"string"}}}`)},
+		{Name: "deploys.status", Effect: "read", InputSchema: json.RawMessage(`{"type":"object","properties":{"service":{"type":"string"}}}`)},
 		{Name: "deploys.ship_it", Effect: "write"},
 		{Name: "deploys.runs.delete", Effect: "destructive"},
 		{Name: "deploys.ring", Effect: "write", Approve: "Ring {{name}}?"},

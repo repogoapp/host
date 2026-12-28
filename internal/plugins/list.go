@@ -43,20 +43,25 @@ type Listed struct {
 	Page      string `json:"page,omitempty"`
 	// UI is its own pages/index page, which a device opens when the plugin is
 	// tapped; Page may fall back to another plugin's page showing its methods.
-	UI          string         `json:"ui,omitempty"`
-	Description string         `json:"description,omitempty"`
-	Methods     []ListedMethod `json:"methods"`
+	UI          string `json:"ui,omitempty"`
+	Description string `json:"description,omitempty"`
+	// Methods is left out for a device, which shows them only in a Detail.
+	Methods []ListedMethod `json:"methods,omitempty"`
 }
 
 // ListedMethod is one method in a line: its effect (read, write or
 // destructive), Stream for a read that sends items, Asks when it has an
-// approve question, and Input as its top-level fields: `id, text?, done?`.
+// approve question, Input as its top-level fields (`id, text?, done?`) and
+// Output as its Shape.
 type ListedMethod struct {
-	Name        string `json:"name"`
-	Effect      string `json:"effect"`
-	Stream      bool   `json:"stream,omitempty"`
-	Asks        bool   `json:"asks,omitempty"`
-	Input       string `json:"input,omitempty"`
+	Name   string `json:"name"`
+	Effect string `json:"effect"`
+	Stream bool   `json:"stream,omitempty"`
+	Asks   bool   `json:"asks,omitempty"`
+	Input  string `json:"input,omitempty"`
+	Output string `json:"output,omitempty"`
+	// Project is "required" or "optional" when it uses the caller's project.
+	Project     string `json:"project,omitempty"`
 	Description string `json:"description,omitempty"`
 	// HTTP is the addresses it answers plain HTTP at, as its URLs are built.
 	HTTP []Address `json:"http,omitempty"`
@@ -65,15 +70,17 @@ type ListedMethod struct {
 // Detail is one plugin in full: its folder, each method's schemas and approve,
 // its storage, the pages that show its methods and the cron lines naming it.
 type Detail struct {
-	Name        string          `json:"name"`
-	Title       string          `json:"title,omitempty"`
-	Icon        *Icon           `json:"icon,omitempty"`
-	Path        string          `json:"path"`
-	Errors      int             `json:"errors,omitempty"`
-	LoadError   string          `json:"load_error,omitempty"`
-	Description string          `json:"description,omitempty"`
-	Methods     []DetailMethod  `json:"methods"`
-	Storage     json.RawMessage `json:"storage,omitempty"`
+	Name        string         `json:"name"`
+	Title       string         `json:"title,omitempty"`
+	Icon        *Icon          `json:"icon,omitempty"`
+	Path        string         `json:"path"`
+	Errors      int            `json:"errors,omitempty"`
+	LoadError   string         `json:"load_error,omitempty"`
+	Description string         `json:"description,omitempty"`
+	Methods     []DetailMethod `json:"methods"`
+	// Workflows are its long jobs, whose runs `<plugin>.<name>.list` answers.
+	Workflows []Workflow      `json:"workflows,omitempty"`
+	Storage   json.RawMessage `json:"storage,omitempty"`
 	// Key is whether its HTTP key is made, for a plugin with a method taking
 	// one; never the key, which only plugins.keys answers.
 	Key *KeyStatus `json:"key,omitempty"`
@@ -90,25 +97,49 @@ type Detail struct {
 	MCPInstructions string `json:"-"`
 }
 
+// Workflow is one of a plugin's workflows, by its name inside the plugin.
+type Workflow struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
 // KeyStatus is whether a plugin's HTTP key is made, and when (milliseconds).
 type KeyStatus struct {
 	Set       bool  `json:"set"`
 	CreatedAt int64 `json:"created_at,omitempty"`
 }
 
-// DetailMethod is one method with its input's JSON Schema, and its output's
-// when it declares one.
+// DetailMethod is one method under the names its definition uses, so an agent
+// reads what it would write. OutputSchema is empty when it declares none.
 type DetailMethod struct {
-	Name        string          `json:"name"`
-	Effect      string          `json:"effect"`
-	Stream      bool            `json:"stream,omitempty"`
-	Description string          `json:"description,omitempty"`
-	Approve     string          `json:"approve,omitempty"`
-	ApproveUpTo string          `json:"approveUpTo,omitempty"`
-	Input       json.RawMessage `json:"input"`
-	Output      json.RawMessage `json:"output,omitempty"`
+	Name         string          `json:"name"`
+	Effect       string          `json:"effect"`
+	Stream       bool            `json:"stream,omitempty"`
+	Description  string          `json:"description,omitempty"`
+	Approve      string          `json:"approve,omitempty"`
+	ApproveUpTo  string          `json:"approveUpTo,omitempty"`
+	InputSchema  json.RawMessage `json:"inputSchema"`
+	OutputSchema json.RawMessage `json:"outputSchema,omitempty"`
+	StrictOutput bool            `json:"strictOutput,omitempty"`
+	// Cache is how a cached read keeps its answers, its times in milliseconds.
+	Cache *MethodCache `json:"cache,omitempty"`
+	// Project is "required" or "optional" when it uses the caller's project.
+	Project string `json:"project,omitempty"`
+	// HTTP is who may call it at each address, "key" or "open".
+	HTTP map[Address]string `json:"http,omitempty"`
+	// Takes and Returns are the two schemas in a line, for a device to show;
+	// set by plugins.get, as an agent reads the schemas themselves.
+	Takes   string `json:"takes,omitempty"`
+	Returns string `json:"returns,omitempty"`
 	// URLs are where it answers plain HTTP; none when it doesn't.
 	URLs []MethodURL `json:"urls,omitempty"`
+}
+
+// MethodCache is a cached read's options: Shared is one answer for every project.
+type MethodCache struct {
+	Fresh   int64 `json:"fresh"`
+	Timeout int64 `json:"timeout"`
+	Shared  bool  `json:"shared"`
 }
 
 // manifestPlugin is one plugin as its Worker lists it.
@@ -119,6 +150,7 @@ type manifestPlugin struct {
 	Description string           `json:"description"`
 	MCP         *manifestMCP     `json:"mcp"`
 	Methods     []manifestMethod `json:"methods"`
+	Workflows   []Workflow       `json:"workflows"`
 	Storage     json.RawMessage  `json:"storage"`
 	// LoadError is set on a plugin from the Worker's failed list.
 	LoadError string `json:"-"`
@@ -130,15 +162,18 @@ type manifestMCP struct {
 }
 
 type manifestMethod struct {
-	Name        string             `json:"name"`
-	Effect      string             `json:"effect"`
-	Stream      bool               `json:"stream"`
-	Description string             `json:"description"`
-	Approve     string             `json:"approve"`
-	ApproveUpTo string             `json:"approveUpTo"`
-	HTTP        map[Address]string `json:"http"`
-	Input       json.RawMessage    `json:"input"`
-	Output      json.RawMessage    `json:"output"`
+	Name         string             `json:"name"`
+	Effect       string             `json:"effect"`
+	Stream       bool               `json:"stream"`
+	Description  string             `json:"description"`
+	Approve      string             `json:"approve"`
+	ApproveUpTo  string             `json:"approveUpTo"`
+	HTTP         map[Address]string `json:"http"`
+	InputSchema  json.RawMessage    `json:"inputSchema"`
+	OutputSchema json.RawMessage    `json:"outputSchema"`
+	StrictOutput bool               `json:"strictOutput"`
+	Cache        *MethodCache       `json:"cache"`
+	Project      string             `json:"project"`
 }
 
 // listedPlugin is a plugin with the folder it came from.
@@ -331,16 +366,16 @@ func listed(p listedPlugin, errorCount int, all []Page, bases map[Address]string
 		for _, u := range methodURLs(bases, p.Name, m) {
 			at = append(at, u.Address)
 		}
-		out.Methods = append(out.Methods, ListedMethod{Name: m.Name, Effect: m.Effect, Stream: m.Stream, Asks: m.Approve != "", Input: Signature(m.Input), Description: m.Description, HTTP: at})
+		out.Methods = append(out.Methods, ListedMethod{Name: m.Name, Effect: m.Effect, Stream: m.Stream, Asks: m.Approve != "", Input: Signature(m.InputSchema), Output: Shape(m.OutputSchema), Project: m.Project, Description: m.Description, HTTP: at})
 	}
 	return out
 }
 
 func describe(p listedPlugin, errorCount int, all []Page, crons []Cron, bases map[Address]string) Detail {
 	dir := filepath.Join(p.target.Dir, p.Name)
-	out := Detail{Name: p.Name, Title: p.Title, Icon: pluginIcon(p.Icon, dir), Path: dir, Errors: errorCount, LoadError: p.LoadError, Description: p.Description, Methods: []DetailMethod{}, Storage: present(p.Storage), Screens: screens(p.Name, dir), Crons: crons}
+	out := Detail{Name: p.Name, Title: p.Title, Icon: pluginIcon(p.Icon, dir), Path: dir, Errors: errorCount, LoadError: p.LoadError, Description: p.Description, Methods: []DetailMethod{}, Workflows: p.Workflows, Storage: present(p.Storage), Screens: screens(p.Name, dir), Crons: crons}
 	for _, m := range p.Methods {
-		out.Methods = append(out.Methods, DetailMethod{Name: m.Name, Effect: m.Effect, Stream: m.Stream, Description: m.Description, Approve: m.Approve, ApproveUpTo: m.ApproveUpTo, Input: schema(m.Input), Output: schema(m.Output), URLs: methodURLs(bases, p.Name, m)})
+		out.Methods = append(out.Methods, DetailMethod{Name: m.Name, Effect: m.Effect, Stream: m.Stream, Description: m.Description, Approve: m.Approve, ApproveUpTo: m.ApproveUpTo, InputSchema: schema(m.InputSchema), OutputSchema: schema(m.OutputSchema), StrictOutput: m.StrictOutput, Cache: m.Cache, Project: m.Project, HTTP: writtenAccess(m.HTTP), URLs: methodURLs(bases, p.Name, m)})
 	}
 	if p.MCP != nil {
 		out.MCP, out.MCPInstructions = true, p.MCP.Instructions
@@ -351,6 +386,19 @@ func describe(p listedPlugin, errorCount int, all []Page, crons []Cron, bases ma
 		}
 	}
 	return out
+}
+
+// writtenAccess is a method's HTTP access as its definition writes it, where
+// the wire's "none" is "open".
+func writtenAccess(http map[Address]string) map[Address]string {
+	written := make(map[Address]string, len(http))
+	for at, access := range http {
+		if access == httpNone {
+			access = "open"
+		}
+		written[at] = access
+	}
+	return written
 }
 
 // cronsOf is the lines of crons.json naming a plugin.
@@ -425,6 +473,43 @@ func Signature(schema json.RawMessage) string {
 		fields = append(fields, name)
 	}
 	return strings.Join(fields, ", ")
+}
+
+// shownShapes is how many alternatives a Shape spells out before it counts them.
+const shownShapes = 3
+
+// Shape is what a schema describes in a line: an object's fields as Signature
+// writes them, a list in brackets (`[id, title]`), alternatives joined by "or",
+// "any" for a value the schema doesn't describe, else its type; "" for no schema.
+func Shape(schema json.RawMessage) string {
+	var s struct {
+		Type  string            `json:"type"`
+		Items json.RawMessage   `json:"items"`
+		AnyOf []json.RawMessage `json:"anyOf"`
+		OneOf []json.RawMessage `json:"oneOf"`
+	}
+	if present(schema) == nil {
+		return ""
+	}
+	if json.Unmarshal(schema, &s) != nil {
+		return "any"
+	}
+	if of := append(s.AnyOf, s.OneOf...); len(of) > shownShapes {
+		return fmt.Sprintf("one of %d shapes", len(of))
+	} else if len(of) > 0 {
+		shapes := make([]string, len(of))
+		for i, each := range of {
+			shapes[i] = Shape(each)
+		}
+		return strings.Join(shapes, " or ")
+	}
+	switch s.Type {
+	case "object":
+		return cmp.Or(Signature(schema), s.Type)
+	case "array":
+		return "[" + cmp.Or(Shape(s.Items), "any") + "]"
+	}
+	return cmp.Or(s.Type, "any")
 }
 
 // schema is a JSON Schema without its `$schema` line, which every one repeats.

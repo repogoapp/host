@@ -148,7 +148,7 @@ test("the manifest has each method's kind, input and output", async () => {
   const list = plugin.methods.find((m) => m.name === "notes.notes.list")!;
   expect(list.effect).toBe("read");
   expect(list.stream).toBe(false);
-  expect(list.output).toMatchObject({ type: "array", items: { type: "object", properties: { id: { type: "string" }, text: { type: "string" } } } });
+  expect(list.outputSchema).toMatchObject({ type: "array", items: { type: "object", properties: { id: { type: "string" }, text: { type: "string" } } } });
   expect(plugin.methods.find((m) => m.name === "notes.notes.create")!.effect).toBe("write");
   // A generated delete can't be undone: destructive, and it asks first.
   expect(plugin.methods.find((m) => m.name === "notes.notes.delete")).toMatchObject({ effect: "destructive", approve: "Delete this record?" });
@@ -746,4 +746,33 @@ test("a destructive method must ask first", async () => {
 // kind was renamed: a plugin still writing it is told, not quietly made a write.
 test("the old kind option names its new spelling", () => {
   expect(() => method(z.object({}), () => null, { kind: "query" } as never)).toThrow("kind is now effect");
+});
+
+test("a sampled stream parses once and stops with the calling method", async () => {
+  const runtime = await open();
+  const stop = new AbortController();
+  let parses = 0;
+  await runtime.add("live", definePlugin({ methods: {
+    sample: method({ description: "Sample", effect: "read", inputSchema: z.object({}), outputSchema: z.any(),
+      execute: (_, ctx) => ctx.call("feed") }),
+    feed: stream({ description: "Feed", inputSchema: z.object({}).transform(() => ++parses), outputSchema: z.number(),
+      execute: async function* (count, ctx) {
+        yield count;
+        stop.abort();
+        if (!ctx.signal.aborted) yield 99;
+      } }),
+  } }));
+  const sample = await runtime.call("live.sample", {}, { signal: stop.signal });
+  expect(sample.result).toEqual({ items: [1], done: false });
+  expect(parses).toBe(1);
+});
+
+test("a stream already cancelled starts no work", async () => {
+  const runtime = await open();
+  let starts = 0;
+  await runtime.add("live", { methods: {
+    feed: stream(z.object({}), async function* () { starts++; yield 1; }),
+  } });
+  await runtime.stream("live.feed", {}, { signal: AbortSignal.abort() }, () => {});
+  expect(starts).toBe(0);
 });

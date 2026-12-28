@@ -194,8 +194,7 @@ export class Bucket<S extends z.ZodObject> extends Store {
   async delete(id: string): Promise<void> {
     assertWritable(this.tag);
     checkID(id);
-    await rm(join(this.folder, id), { recursive: true, force: true });
-    await this.reindex(id);
+    await this.reindex(id, { change: () => rm(join(this.folder, id), { recursive: true, force: true }) });
   }
 
   async tick(now: number) {
@@ -240,9 +239,10 @@ export class Bucket<S extends z.ZodObject> extends Store {
   // Reads one file's folder and writes its row, under the lock; a folder that's
   // gone deletes the row. Emits what changed. A tracked call records the write;
   // a scan, outside any call, announces it.
-  private async reindex(id: string, options: { announce?: boolean } = {}) {
+  private async reindex(id: string, options: { announce?: boolean; change?: (row?: Row) => Promise<void> } = {}) {
     const result = await this.options.database.transaction(async () => {
       const before: Row | undefined = (await this.sql.unsafe(`select * from "${this.table}" where id = $1`, [id]))[0];
+      await options.change?.(before);
       const disk = await this.read(id);
       if (!disk) {
         if (!before) return { before: null, after: null };
@@ -335,16 +335,20 @@ export class Bucket<S extends z.ZodObject> extends Store {
   ): Promise<BucketFile<z.infer<S>>> {
     checkID(id);
     const folder = join(this.folder, id);
-    await this.options.database.transaction(async () => {
-      const row: Row | undefined = (await this.sql.unsafe(`select * from "${this.table}" where id = $1`, [id]))[0];
+    const { after } = await this.reindex(id, { change: async (row) => {
       if (!row) throw new MethodError("NOT_FOUND", `${this.name} has no file ${id}.`);
       if (revision !== undefined && row.revision !== revision) {
         throw new MethodError("VALIDATION", `${this.name} ${id} changed since it was read (revision ${row.revision}, not ${revision}).`);
       }
+      if (revision !== undefined) {
+        const prints = await fingerprints(folder);
+        if (prints.file !== row.file_print || prints.meta !== row.meta_print) {
+          throw new MethodError("VALIDATION", `${this.name} ${id} changed on disk since it was read.`);
+        }
+      }
       const raw = await readFile(join(folder, metaFile), "utf8").catch(() => "{}");
       await writeMeta(folder, await change(folder, JSON.parse(raw), row.name));
-    });
-    const { after } = await this.reindex(id);
+    } });
     return after!;
   }
 

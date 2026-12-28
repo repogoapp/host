@@ -35,7 +35,7 @@ test("a five-minute sleep checkpoints once, releases timers, and replays its pre
   };
   await expect(runWorkflow(journal, identity, handler)).rejects.toMatchObject({ code: "WAITING", attempt: 0 });
   expect(journal.state.operationOrder).toEqual(["first", "@sleep:2"]);
-  expect(journal.state.sleeps["@sleep:2"]).toEqual({ status: "waiting", durationMs: 300_000, wakeAt: new Date(clock.now() + 300_000).toISOString() });
+  expect(journal.state.sleeps["@sleep:2"]).toEqual({ status: "waiting", durationMs: 300_000, wakeAt: new Date(clock.now() + 300_000).toISOString(), startedAt: new Date(clock.now()).toISOString(), endedAt: null });
   expect(clock.timers.size).toBe(0);
   expect(suffix).toBe(0);
   await journal.close();

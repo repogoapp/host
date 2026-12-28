@@ -1,5 +1,10 @@
 import type { RunJournal } from "./journal";
 
+export async function finishCancellation(journal: RunJournal) {
+  await settleInterrupted(journal, "CANCELLED");
+  await journal.append({ type: "run.cancelled" });
+}
+
 /** Terminal control preserves uncertainty about an attempt's external effects. */
 export async function settleInterrupted(journal: RunJournal, code: "CANCELLED" | "EXPIRED") {
   for (const [stepId, step] of Object.entries(journal.state.steps)) {

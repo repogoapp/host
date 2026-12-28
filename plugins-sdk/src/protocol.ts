@@ -10,17 +10,13 @@ import type { UploadedFile } from "./uploads";
 // object per line. A request carries an `id` and gets one reply with that `id`;
 // a push (`data`) has none.
 
-/**
- * Every request names the code it runs, `dir`: a `.repogo/plugins` folder, or
- * the environment's own under `~/.repogo`. `root` is the caller's project; a
- * project's folder leaves it out and its checkout is the root.
- */
+/** The plugins directory and, when present, the calling project. */
 export type Target = { dir: string; root?: string };
 
 export type Request =
   | { id: number; method: "list"; params: Target }
   /**
-   * `confirmed`: the user has answered the method's `confirm`, or the caller isn't a tap; `chat` is the agent's,
+   * `confirmed`: the user has answered the method's approve question, or the caller isn't a tap; `chat` is the agent's,
    * for its log lines; `files` are the phone's uploads the host resolved, which become the input's `files`;
    * `device` is the one whose tap this is, which alone is asked the call's own questions.
    */
@@ -70,7 +66,7 @@ export type LogPush = { method: "log"; params: { dir: string; records: LogRecord
  */
 export type HostCall = { id: number; method: "host"; params: { plugin: string; method: string; params: unknown; access?: HostAccess } };
 
-// Between the server and a project's Worker.
+// Between the server and a plugins directory's Worker.
 
 export type ToWorker =
   | { type: "workflowed"; id: number; result: unknown }

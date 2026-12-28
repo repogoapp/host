@@ -23,12 +23,24 @@
       "description": "description",
       "approve": "approve",
       "approveUpTo": "approveUpTo",
-      "input": {
-        "input": "input"
+      "inputSchema": {
+        "inputSchema": "inputSchema"
       },
-      "output": {
-        "output": "output"
+      "outputSchema": {
+        "outputSchema": "outputSchema"
       },
+      "strictOutput": true,
+      "cache": {
+        "fresh": 1,
+        "timeout": 1,
+        "shared": true
+      },
+      "project": "project",
+      "http": {
+        "http": "http"
+      },
+      "takes": "takes",
+      "returns": "returns",
       "urls": [
         {
           "address": "address",
@@ -36,6 +48,12 @@
           "key": true
         }
       ]
+    }
+  ],
+  "workflows": [
+    {
+      "name": "name",
+      "description": "description"
     }
   ],
   "storage": {

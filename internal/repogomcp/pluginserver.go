@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/repogoapp/host/internal/jsonrpc"
@@ -30,6 +31,8 @@ func (s *Server) ServePlugin(w http.ResponseWriter, r *http.Request, plugin stri
 		http.NotFound(w, r)
 		return
 	}
+	// An app here is in no project, so what needs one could only fail.
+	detail.Methods = slices.DeleteFunc(detail.Methods, func(m plugins.DetailMethod) bool { return m.Project == "required" })
 	serveRPC(w, r, func(ctx context.Context, req rpcRequest) (any, *jsonrpc.Error) {
 		return s.handlePlugin(ctx, tok, detail, req)
 	})
@@ -89,7 +92,7 @@ func pluginMethodTool(plugin string, m plugins.DetailMethod) tool {
 	if m.Approve != "" {
 		t.Description = strings.TrimSpace(t.Description + " Asks the user in RepoGo, on their phone, before it runs: \"" + m.Approve + "\"")
 	}
-	_ = json.Unmarshal(m.Input, &t.InputSchema)
+	_ = json.Unmarshal(m.InputSchema, &t.InputSchema)
 	if t.InputSchema == nil {
 		t.InputSchema = map[string]any{"type": "object"}
 	}

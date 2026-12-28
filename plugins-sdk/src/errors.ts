@@ -16,13 +16,19 @@ export class MethodError extends Error {
   }
 }
 
+/** Keep the first issue per field, with input and output choosing their own wording. */
+export function fieldMessages(error: z.ZodError, message: (issue: z.core.$ZodIssue) => string) {
+  const fields: Record<string, string> = {};
+  for (const issue of error.issues) fields["/" + issue.path.join("/")] ??= message(issue);
+  return fields;
+}
+
 export function toCallError(error: unknown): CallError {
   if (error instanceof MethodError) {
     return { code: error.code, message: error.message, ...(error.fieldErrors ? { fieldErrors: error.fieldErrors } : {}) };
   }
   if (error instanceof z.ZodError) {
-    const fieldErrors: Record<string, string> = {};
-    for (const issue of error.issues) fieldErrors["/" + issue.path.join("/")] ??= issue.message;
+    const fieldErrors = fieldMessages(error, issue => issue.message);
     // One field's message is the whole error: the schema's own words, as the author wrote them.
     const messages = Object.values(fieldErrors);
     const message = messages.length === 1 ? messages[0]! : "Check the highlighted fields.";

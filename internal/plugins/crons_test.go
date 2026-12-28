@@ -112,15 +112,16 @@ func TestBadLinesSayWhyAndTheRestRun(t *testing.T) {
 		{Project: root, Plugin: "missing", Method: "tick", Schedule: "* * * * *"},
 		{Project: root, Plugin: "ticker", Method: "nope", Schedule: "* * * * *"},
 		{Project: root, Plugin: "ticker", Method: "count", Schedule: "every minute"},
-		{Project: root, Plugin: "ticker", Method: "tick", Schedule: "* * * * * *"},
+		{Path: root, Plugin: "ticker", Method: "tick", Schedule: "* * * * * *"},
 		{Project: root, Plugin: "ticker", Method: "tick", Schedule: "*/2 * * * * *"},
 		{Project: root, Plugin: "ticker", Method: "count", Schedule: "* * * * *", Enabled: &off},
+		{Path: root, Project: "/elsewhere", Plugin: "ticker", Method: "count", Schedule: "* * * * *"},
 	})
 	s.cfg.Global = filepath.Join(root, ".repogo", "plugins")
 	s.reconcile(t.Context())
 	crons := s.Crons()
 	want := []string{"plugin is a plugin's folder name", "project is an absolute path", "there's no plugin missing",
-		"isn't one of ticker's methods", "has 2 fields", "", "scheduled twice", ""}
+		"isn't one of ticker's methods", "has 2 fields", "", "scheduled twice", "", "name different folders"}
 	for i, w := range want {
 		if (w == "") != (crons[i].Error == "") || !strings.Contains(crons[i].Error, w) {
 			t.Errorf("line %d: error %q, want %q", i, crons[i].Error, w)
@@ -128,6 +129,9 @@ func TestBadLinesSayWhyAndTheRestRun(t *testing.T) {
 	}
 	if crons[7].Enabled || crons[7].NextRunAt != nil {
 		t.Errorf("a disabled line was scheduled: %+v", crons[7])
+	}
+	if crons[5].Root == "" || crons[5].Project != root {
+		t.Errorf("a line naming its project by path: %+v", crons[5])
 	}
 	testwait.For(t, "the good line to run", func() bool { return ticks(t, s, root) >= 1 })
 }

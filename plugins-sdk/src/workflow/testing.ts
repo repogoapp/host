@@ -4,14 +4,15 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Runtime } from "../runtime";
 import { MethodError } from "../errors";
-import type { TestCall, TestHost } from "../testing";
+import { calledFrom, type TestCall, type TestHost } from "../testing";
 import { WorkflowService } from "./service";
 import { terminalStatuses } from "./summary";
 import type { RunSummary } from "./contracts";
 
 /** File-backed fixtures exercise the same pinned executors and durable storage as the host. */
-export async function testWorkflowRuntime(directory: string, options: { root?: string; host?: TestHost } = {}) {
+export async function testWorkflowRuntime(directory: string, options: { project?: string; host?: TestHost; /** @deprecated `project`. */ root?: string } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), "repogo-workflow-test-"));
+  const project = options.project ?? options.root;
   let runtime: Runtime | undefined;
   const host = async (_plugin: string, method: string, params: unknown) => {
     if (!options.host) throw new MethodError("FORBIDDEN", `This test does not serve ${method}.`);
@@ -22,11 +23,11 @@ export async function testWorkflowRuntime(directory: string, options: { root?: s
     invalidate: () => {}, notify: () => {}, logs: () => {},
   });
   try {
-    runtime = await Runtime.open({ dataDir, root: resolve(options.root ?? directory), host, workflows: request => service.request(request) });
+    runtime = await Runtime.open({ dataDir, root: resolve(project ?? directory), host, workflows: request => service.request(request) });
     await runtime.loadDir(resolve(directory));
     service.start();
     return {
-      call: async (method: string, input: unknown = {}, call: TestCall = {}) => (await runtime!.call(method, input, call)).result,
+      call: async (method: string, input: unknown = {}, call: TestCall = {}) => (await runtime!.call(method, input, calledFrom(project && resolve(project), call))).result,
       manifest: () => runtime!.manifest(),
       wait: (method: string, id: string, timeout = 10_000): Promise<unknown> => new Promise((resolve, reject) => {
         const finish = () => {

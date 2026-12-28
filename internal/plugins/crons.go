@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,10 +24,12 @@ import (
 // reconcileEvery is how soon an edit to the file, or a restarted plugins server, takes effect.
 const reconcileEvery = time.Minute
 
-// CronEntry is one line of crons.json, naming an environment plugin. A project,
-// an absolute path or one starting ~/, is the run's ctx.root; none runs it at
-// the home folder.
+// CronEntry is one line of crons.json, naming an environment plugin. Path is
+// the project it runs for, absolute or starting ~/, and Project its older name.
+// A line is still written with project: a host that doesn't know path would
+// refuse the whole file, and every schedule with it.
 type CronEntry struct {
+	Path     string `json:"path,omitempty"`
 	Project  string `json:"project,omitempty"`
 	Plugin   string `json:"plugin"`
 	Method   string `json:"method"`
@@ -45,7 +48,7 @@ type Cron struct {
 	Schedule string `json:"schedule"`
 	Timezone string `json:"timezone,omitempty"`
 	Enabled  bool   `json:"enabled"`
-	// Root is the project's checkout the run gets as ctx.root; empty for none.
+	// Root is the project's checkout the run is for; empty for none.
 	Root           string `json:"root,omitempty"`
 	Error          string `json:"error,omitempty"`
 	NextRunAt      *int64 `json:"nextRunAt,omitempty"`
@@ -213,7 +216,7 @@ func (s *Service) setCrons(ctx context.Context, params cronsParams) ([]cronStatu
 // resolveCron checks an entry's names, its project and its plugin, before
 // any of its code loads; the Worker checks the method and the schedule.
 func (s *Service) resolveCron(i int, e CronEntry) Cron {
-	c := Cron{Index: i, Project: e.Project, Plugin: e.Plugin, Method: e.Method, Schedule: e.Schedule, Timezone: e.Timezone, Enabled: e.Enabled == nil || *e.Enabled}
+	c := Cron{Index: i, Project: cmp.Or(e.Path, e.Project), Plugin: e.Plugin, Method: e.Method, Schedule: e.Schedule, Timezone: e.Timezone, Enabled: e.Enabled == nil || *e.Enabled}
 	switch {
 	case !pluginNamePattern.MatchString(e.Plugin):
 		c.Error = "plugin is a plugin's folder name: lowercase letters, digits and hyphens"
@@ -229,7 +232,11 @@ func (s *Service) resolveCron(i int, e CronEntry) Cron {
 		c.Error = "this host has no environment plugins folder"
 		return c
 	}
-	root, err := cronRoot(e.Project)
+	if e.Path != "" && e.Project != "" && e.Path != e.Project {
+		c.Error = "path and project name different folders; keep one"
+		return c
+	}
+	root, err := cronRoot(c.Project)
 	if err != nil {
 		c.Error = err.Error()
 		return c

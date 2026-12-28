@@ -24,8 +24,10 @@ type Deps struct {
 
 // CallParams names a method of one of a project's plugins, as `<plugin>.<method>`.
 type CallParams struct {
-	// Project is the project's folder on this host.
-	Project string          `json:"project"`
+	// Path is the project's folder on this host.
+	Path string `json:"path"`
+	// Project is Path under the name older apps send.
+	Project string          `json:"project,omitempty"`
 	Method  string          `json:"method"`
 	Input   json.RawMessage `json:"input,omitempty"`
 	// Confirmed is the user's yes to the method's confirm question; without
@@ -42,7 +44,9 @@ type CallParams struct {
 // SubscribeParams names a query to keep running, as `<plugin>.<method>`, under
 // the caller's own id; subscribing again under an id replaces it.
 type SubscribeParams struct {
-	Project      string          `json:"project"`
+	Path string `json:"path"`
+	// Project is Path under the name older apps send.
+	Project      string          `json:"project,omitempty"`
 	Method       string          `json:"method"`
 	Input        json.RawMessage `json:"input,omitempty"`
 	Subscription string          `json:"subscription"`
@@ -54,12 +58,14 @@ type UnsubscribeParams struct {
 
 // ListParams names the project the plugins run for; empty is the environment alone.
 type ListParams struct {
-	Project string `json:"project" doc:"The project's folder, which decides the pages that match and the plugins' ctx.root; empty is the environment alone"`
+	Path    string `json:"path" doc:"The project's folder, which decides the pages that match; empty is the environment alone"`
+	Project string `json:"project,omitempty" doc:"path, under the name older apps send"`
 }
 
 // GetParams names one environment plugin.
 type GetParams struct {
-	Project string `json:"project" doc:"As in plugins.list"`
+	Path    string `json:"path" doc:"As in plugins.list"`
+	Project string `json:"project,omitempty" doc:"path, under the name older apps send"`
 	Plugin  string `json:"plugin"`
 }
 
@@ -162,9 +168,20 @@ func (d Deps) logs(ctx context.Context, c rpc.Caller, p LogsParams) (LogsResult,
 	return LogsResult{Lines: lines}, err
 }
 
-// list is every environment plugin with a line per method, and the crons.
-func (d Deps) list(ctx context.Context, _ rpc.Caller, p ListParams) (pluginscore.Listing, error) {
-	return d.Plugins.Listing(ctx, p.Project)
+// list is every environment plugin, and the crons. A device gets no methods,
+// as it shows them only in plugins.get; repogo plugins counts them.
+func (d Deps) list(ctx context.Context, c rpc.Caller, p ListParams) (pluginscore.Listing, error) {
+	path, err := rpc.ProjectPath(p.Path, p.Project)
+	if err != nil {
+		return pluginscore.Listing{}, err
+	}
+	listing, err := d.Plugins.Listing(ctx, path)
+	if c.Scope == rpc.ScopeRemote {
+		for i := range listing.Plugins {
+			listing.Plugins[i].Methods = nil
+		}
+	}
+	return listing, err
 }
 
 // get is one plugin in full: schemas, URLs, key status, pages and crons.
@@ -172,7 +189,18 @@ func (d Deps) get(ctx context.Context, _ rpc.Caller, p GetParams) (pluginscore.D
 	if p.Plugin == "" {
 		return pluginscore.Detail{}, rpc.ErrInvalidParams
 	}
-	detail, err := d.Plugins.Detail(ctx, p.Project, p.Plugin)
+	path, err := rpc.ProjectPath(p.Path, p.Project)
+	if err != nil {
+		return pluginscore.Detail{}, err
+	}
+	detail, err := d.Plugins.Detail(ctx, path, p.Plugin)
+	for i, m := range detail.Methods {
+		// "object" is an input with no fields, so there is nothing to show.
+		if takes := pluginscore.Shape(m.InputSchema); takes != "object" {
+			detail.Methods[i].Takes = takes
+		}
+		detail.Methods[i].Returns = pluginscore.Shape(m.OutputSchema)
+	}
 	if detail.MCP {
 		detail.MCPURL = d.MCPURL(detail.Name)
 	}
@@ -196,9 +224,13 @@ func (d Deps) call(ctx context.Context, c rpc.Caller, p CallParams) (outcome.Ans
 	if p.Method == "" {
 		return outcome.Answer{}, rpc.ErrInvalidParams
 	}
+	path, err := rpc.ProjectPath(p.Path, p.Project)
+	if err != nil {
+		return outcome.Answer{}, err
+	}
 	var files []uploadscore.File
 	if len(p.Uploads) > 0 {
-		held, release, err := d.Uploads.Hold(c.Device, p.Project, p.Uploads)
+		held, release, err := d.Uploads.Hold(c.Device, path, p.Uploads)
 		if err != nil {
 			return outcome.Answer{}, err
 		}
@@ -206,9 +238,9 @@ func (d Deps) call(ctx context.Context, c rpc.Caller, p CallParams) (outcome.Ans
 		files = held
 	}
 	if p.Ask == askWrites {
-		return d.Plugins.CallAskingWrites(ctx, p.Project, p.Method, p.Input, files, p.Confirmed, pluginscore.Origin{Caller: pluginscore.CallerCard, Device: string(c.Device)})
+		return d.Plugins.CallAskingWrites(ctx, path, p.Method, p.Input, files, p.Confirmed, pluginscore.Origin{Caller: pluginscore.CallerCard, Device: string(c.Device)})
 	}
-	return d.Plugins.Call(ctx, p.Project, p.Method, p.Input, files, p.Confirmed, pluginscore.Origin{Caller: pluginscore.CallerCard, Device: string(c.Device)})
+	return d.Plugins.Call(ctx, path, p.Method, p.Input, files, p.Confirmed, pluginscore.Origin{Caller: pluginscore.CallerCard, Device: string(c.Device)})
 }
 
 // subscribe runs a query now and again whenever a write changes its answer,
@@ -217,7 +249,11 @@ func (d Deps) subscribe(ctx context.Context, c rpc.Caller, p SubscribeParams) (p
 	if p.Method == "" {
 		return pluginscore.Subscribed{}, rpc.ErrInvalidParams
 	}
-	return d.Plugins.Subscribe(ctx, c.Device, p.Project, p.Method, p.Subscription, p.Input)
+	path, err := rpc.ProjectPath(p.Path, p.Project)
+	if err != nil {
+		return pluginscore.Subscribed{}, err
+	}
+	return d.Plugins.Subscribe(ctx, c.Device, path, p.Method, p.Subscription, p.Input)
 }
 
 func (d Deps) unsubscribe(ctx context.Context, c rpc.Caller, p UnsubscribeParams) (rpc.Ack, error) {

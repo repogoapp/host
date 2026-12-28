@@ -47,22 +47,27 @@ page:~/.repogo/plugins/<name>/pages/<page>.ui. Plugins live only there:
 RepoGo never runs a project's .repogo/plugins, so opening or cloning a
 repo runs no code. Never write a plugin or a page into a project.
 
-Every plugin serves every project, with ctx.root the calling project. A
+Every plugin serves every project. A method that works on the project it's
+called from says project: "required", or "optional" when it also works without
+one, and then has ctx.project.path, its folder. A
 service the user signs in to once (Vercel, GitHub, Fly, Gmail) takes the
-project as an input, defaulting to ctx.root's (such as
+project as an input, defaulting to the calling project's (such as
 .vercel/project.json); its pages take it as state (?project=…), and its
 namespace is a bare name. What reads one project's own keys, code or
 database (its Stripe events, its support tickets, its tables) reads them
-from ctx.root, names its data <project>.<name>, and says so instead of
+from ctx.project.path, names its data <project>.<name>, and says so instead of
 acting when called from a project it doesn't fit.
 
 Write one with definePlugin from "@repogo/plugins" (collections as zod
-objects, methods via
-method(input, run, { effect: "read" }); effect is read, write (the
-default) or destructive, and a destructive method must take
-approve: "Restart {{machine}}?", filled from its input; approveUpTo:
-"auto-accept-edits" lets full-access chats run it unasked, and leaving it
-out asks in every mode). A write may take an approve too: give one to a
+objects, methods via method({ description, effect: "read", inputSchema:
+z.object({ … }), outputSchema, execute: async (input, ctx) => … }), all five
+required; effect is read, write or destructive, and a destructive method must
+take approve: "Restart {{machine}}?", filled from its input). outputSchema is
+what cards and agents expect. A matching result comes back as parsed (plain z.object strips extra fields). A mismatch
+returns the original value and logs one warning per method per load. Set strictOutput:
+true to fail instead. A write has already run when output validation fails. A slow read takes cache: { fresh: "1m" }.
+Plugins with method(input, run, options) are the older form: they still run, but write new
+methods the new way. A write may take an approve too: give one to a
 write that sends, publishes, deploys, pays or changes something outside
 this environment, since an agent's call and a card's tap otherwise run
 it unasked. The app asks an approve before a card's or page's tap runs the
@@ -73,8 +78,7 @@ itself and waits: ctx.ask({ title, options: [{ id: "create", label: "Create"
 "30m" }) shows a sheet in the RepoGo app and answers { option, state, cancel
 }: the picked option's id and the card's fields by name, as text. Stop when
 cancel is true; a no, or no answer within timeout (10 minutes unless said),
-never throws. ctx.choose(title, options) answers just the id, and
-ctx.approve(title) true for Allow. The card holds text, layout and fields
+never throws. The card holds text, layout and fields
 only (Input, TextArea, Select, Radio, Tabs, Toggle, Slider), and the host
 checks required, min, max and options before the code gets an answer. A
 tap's question goes to the device that tapped; an agent's call or a cron
@@ -82,8 +86,15 @@ asks every device. It can't run from a read or a stream, and never asks for
 a key or password. approve is leave to run the method, ctx.ask what to do
 once it runs: never ask the same thing in both. When you call a method that
 asks this way, tell the user to answer it in the app.
-A method gets ctx.root, the
-project's folder, and may read its files, run its CLIs or call APIs.
+A method may read files, run CLIs or call APIs. ctx.project and ctx.mcp exist
+only in a method, stream or workflow with project set; left out, using them is an error, ctx.agent needs
+a project folder of its own, and what it reaches with ctx.call gets no project.
+ctx.project is null when an optional one has none: a schedule with no project,
+an HTTP call. Leave it out when the answer is the same in every project.
+ctx.call("plugin.method", input) keeps the original caller. It skips the
+nested method’s approval question, so put approve on the entry method.
+A read cannot call a write. Crons and workflows cannot call a method with
+approve, even indirectly.
 A read that returns a list takes limit, with a default and a maximum
 in its schema (z.number().int().min(1).max(100).default(20)), and
 returns only what a card or the voice agent shows of each item: ids,
@@ -99,15 +110,16 @@ action through it is destructive and takes an approve. Its answer is as of
 the call: a card showing it redraws on refresh, not when the host's data
 changes.
 For a service the user connected in RepoGo as an MCP server, ctx.mcp(server,
-tool, input) runs its tools with the user's own sign-in: no key or CLI. A
-read may run only read-only tools; a destructive one only from a method
-with an approve.
+tool, input), in a method with project set, runs its tools with the user's own
+sign-in: no key or CLI. A
+read may run only read-only tools; a destructive tool needs an approved outer call.
 Plugins share one thread, so a method never blocks it: run commands with
 await Bun.spawn(…).exited (never spawnSync or execSync), use async file
 reads for large files, and never loop without awaiting.
 For what keeps coming (log tails, build output, progress), write
-stream(input, async function* (input, ctx) { … yield item }): it runs
-while a card shows it, sends each yield as it happens, and ctx.signal
+stream({ description, inputSchema, outputSchema, execute: async function*
+(input, ctx) { … yield item } }), outputSchema being each item's: it runs
+while a card shows it, sends items in batches, and ctx.signal
 aborts when the card goes, so pass it on (Bun.spawn(cmd, { signal:
 ctx.signal })). Give items an id. Like any read it may not write;
 plugin_call on one returns { items, done }: what arrives within 5 s, at
@@ -116,63 +128,78 @@ For what should happen with no one looking (a check every 5 minutes, a
 morning summary), and only when the user asks for it, add a line to
 ~/.repogo/crons.json, a JSON array the user owns: { "plugin": "watch",
 "method": "check", "schedule": "*/5 * * * *" }, with "project": "<path>"
-to run it with that project as ctx.root. The host calls the method with {} on time; it
-may write and ctx.notify the phones; it must take {}, and can't be a stream,
-have an approve or be generated (no dots in method); its code may ctx.ask. A schedule is a cron,
-five or six fields (seconds first) in numbers only, no names or @daily;
-"timezone" defaults to the environment's, "enabled": false pauses a line,
-any other field pauses the whole file, and a missed run is skipped. Then
-call `plugins`: each line shows its error or its next run. A cron without
-a project runs with ctx.root at the home folder, and plugins share one
-thread, so never block it.
+to run it for that project, which a method with project: "required" needs.
+The host calls the method with {} when due. It can write and notify phones
+with ctx.notify. It must take {}, and can't be a stream,
+have an approve or be generated (no dots in method). Its code may ctx.ask. A schedule is a cron,
+five or six numeric fields (seconds first with six), no names or @daily.
+"timezone" defaults to the environment’s. "enabled": false pauses a line.
+The host also accepts path for project. Unknown fields pause the file.
+Overlapping runs and runs more than two minutes late are skipped.
+Then call `plugins` to see each line’s error or next run.
+For a job of minutes or days that must survive a host restart (a release, a
+staged rollout), write a workflow beside methods: workflows: { ship:
+workflow({ description, inputSchema, outputSchema, execute: async (input,
+ctx) => … }) }, with every effect inside await ctx.step({ name, effect:
+"read" or "write", execute }) and waits as await ctx.sleep("10m"). Finished
+steps return saved JSON on replay. Only read steps can retry automatically.
+An edit does not cancel a run. Restart starts over and can repeat writes.
+Start with <plugin>.ship.start and { input: { … } }. Use .list for summaries
+across projects (path filters to one, openFirst is opt-in). Use .get with
+{ id } for steps, result and available actions. .cancel, .retry and .restart
+also take { id }. For a project-aware workflow .cancelAll defaults to the
+calling project. Set all: true only for all projects. The
+app shows its runs under Workflows in the plugin's details. For a quick job
+use a method.
 A method also answers plain HTTP when it opts in, per address: http: {
-device: "none" } on this machine at http://127.0.0.1:47444/<plugin>/<method>
+device: "open" } on this machine at http://127.0.0.1:47444/<plugin>/<method>
 (Apple containers use their network's gateway, Docker host.docker.internal)
 and public at https://h-<host id>.repogo.dev/<plugin>/<method>; each takes
-"key" (the plugin's key as Authorization: Bearer) or "none", and http: true
-is { public: "key" }. `plugins_urls` gives each method's real URLs, as the
+"key" (the plugin's key as Authorization: Bearer) or "open". `plugins_urls` gives each method's real URLs, as the
 user's `repogo urls` does. `repogo keys <plugin>` prints the key, making it
 the first time (--new replaces it): run it only when the user asks, and
 never put a key in a file, commit or reply they didn't ask for. HTTP calls
-run with ctx.root at the home folder; a GET's query arrives as strings
-(z.coerce for numbers) and runs only reads; streams and approve methods are
-never served; and an open method runs with all of ctx, so open only reads
+have no project; a GET's query arrives as strings,
+converted where the schema asks for a number or boolean. GET runs only reads.
+Streams, methods with approve and methods requiring a project are never served. Open only reads
 anyone who reaches the address may run.
-A plugin with collections, kv, streams, buckets, cached methods or
+A plugin with collections, kv, streams, buckets, cached reads or
 workflows requires a namespace (lowercase letters, digits, dots and
-hyphens). Other plugins may omit it. Data lives in ~/.repogo/plugin-data/<namespace>/, shared by plugins
+hyphens, starting with a letter). Other plugins may omit it. Data lives in ~/.repogo/plugin-data/<namespace>/, shared by plugins
 naming that namespace, in four kinds:
 collections of records (ctx.collections.tasks), kv with optional ttl
 (ctx.kv.state), streams of append-only JSONL per key for a run's or job's
 lines (ctx.streams.runs), and buckets of files, one folder per file with a
-meta.json you may write yourself (ctx.buckets.photos). Each gets methods
-cards call: <plugin>.tasks.list, <plugin>.state.get, <plugin>.runs.tail (a
-stream), <plugin>.photos.search; name it in private: [...] for none, as
-for an audit log only the plugin's code may write.
-Prefer SDK storage for plugin-owned data. Declaring storage generates
+meta.json you may write yourself (ctx.buckets.photos). generate: ["tasks"]
+names the ones that get methods cards call: <plugin>.tasks.list,
+<plugin>.state.get, <plugin>.runs.tail (a stream), <plugin>.photos.search.
+Always set generate beside stores. Use [] to generate none. Omitting it in
+a data-only plugin activates the older default and exposes all non-private
+stores. A cached method keeps one entry per input and project when project
+is set. Without project, all projects share answers.
+Prefer SDK storage for plugin-owned data. Naming it in generate makes
 its methods; a custom save method is unnecessary for ordinary CRUD.
 KV saves use ctx.kv.<name>.set(key, value) inside code, or the generated
 <plugin>.<name>.set with key and value from agents and cards. A generated
 KV get returns an entry (read its value field); ctx.kv.<name>.get returns
 only the stored value. Discover the generated schema before calling it.
-The SDK's README is the full reference, every option, ctx field, event and
-generated method: read it before writing or changing a plugin, at
+Read the SDK README before writing or changing a plugin, at
 ~/.repogo/plugins/node_modules/@repogo/plugins/README.md, this host's own
 version, or if it isn't there, from
 https://raw.githubusercontent.com/repogoapp/host/main/plugins-sdk/README.md.
 The `plugins` tool lists them, a line per method, with each cron's next
 and last run and its last error; call it, and with the plugin's name for
-its schemas, before `plugin_call` runs one. Verify a read's result shape
-with a read-only call before a card names its fields. Read a write's
-schema from `plugins`; do not run it to test a card. Run it only when
-the user's task calls for that action. A method with an approve asks
+its schemas, before `plugin_call` runs one. A card names fields from the
+method's output schema; only a method with none needs a read-only call to see
+them. Never run a write to test a card, only when the user's task calls for
+that action. A method with an approve asks
 the user in the chat when plugin_call runs it, and waits: it runs on
 their yes, and answers that they declined on their no. In plan mode
 plugin_call runs only reads.
 Write console.log in a plugin; every line is kept with the method and call
 that wrote it, and so is an error it threw: read them with plugins_logs
 when a plugin or a card showing one misbehaves.
-ctx.agent(prompt, { agent }) starts a chat and answers { chatId, text }, the
+ctx.agent(prompt, { agent }) needs a project from the call or in its options. It starts a chat and answers { chatId, text }, the
 agent's whole reply, for a cron that investigates before it notifies; like
 ctx.notify, it can't run from a read.
 

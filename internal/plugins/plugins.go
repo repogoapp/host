@@ -5,7 +5,7 @@
 // A project never ships plugin code: opening or cloning a repo must not make
 // the host run anything. Its pages don't load either: the app takes .ui and
 // .html pages only from the environment's plugins, which call a plugin with
-// `ctx.root` set to the project they're opened in.
+// the project they're called from passed along.
 package plugins
 
 import (
@@ -176,7 +176,7 @@ func (s *Service) Has() bool {
 }
 
 // Target is what the plugins server needs: the plugins folder to run, and the
-// caller's project, the plugins' ctx.root.
+// caller's folder. The SDK reads home as no project.
 type Target struct {
 	Dir  string `json:"dir"`
 	Root string `json:"root,omitempty"`
@@ -198,7 +198,7 @@ func (s *Service) folder() (Target, error) {
 // .repogo/plugins is never loaded, so nothing in a repo runs.
 func (s *Service) target(path string) (Target, error) {
 	if !filepath.IsAbs(path) {
-		return Target{}, errkind.ErrInvalid.Errorf("plugins: project must be an absolute path")
+		return Target{}, errkind.ErrInvalid.Errorf("plugins: path must be an absolute path")
 	}
 	t, err := s.folder()
 	if err != nil {

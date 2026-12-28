@@ -43,6 +43,7 @@ function field(source: string, name: keyof typeof ranges): Set<number> {
   const [min, max] = ranges[name];
   const out = new Set<number>();
   for (const part of source.split(",")) {
+    if (/\/.*\/|-.*-/.test(part)) throw new Error(`invalid ${name} range or step: "${part}"`);
     const [span, stepText] = part.split("/");
     const step = stepText === undefined ? 1 : whole(stepText, name);
     if (step < 1) throw new Error(`the ${name} step in "${part}" must be at least 1`);
@@ -112,8 +113,7 @@ export function nextDue(s: Schedule, after: number, zone: string): number | null
   at += minute;
   while (at < end) {
     const w = wall(at, zone);
-    if (!s.months.has(w.month)) { at += untilNextDay(w); continue; }
-    if (!dayMatches(s, w)) { at += untilNextDay(w); continue; }
+    if (!s.months.has(w.month) || !dayMatches(s, w)) { at += untilNextDay(w); continue; }
     if (!s.hours.has(w.hour)) { at += (60 - w.minute) * minute; continue; }
     if (!s.minutes.has(w.minute) || repeated(at, w, zone)) { at += minute; continue; }
     if (!s.seconds) return at;
@@ -143,12 +143,14 @@ function dayMatches(s: Schedule, w: Wall) {
 
 /** Minutes to the next local midnight, near enough: the loop checks again when it lands. */
 function untilNextDay(w: Wall) {
-  return ((23 - w.hour) * 60 + (60 - w.minute)) * minute;
+  // Keep the last two hours for clock changes that shorten the local day.
+  const remaining = (24 - w.hour) * 60 - w.minute;
+  return (remaining > 120 ? remaining - 120 : Math.min(remaining, 30)) * minute;
 }
 
 /** True when the same wall minute already happened within the last two hours (a fall-back night). */
 function repeated(at: number, w: Wall, zone: string) {
-  for (const back of [60, 120]) {
+  for (const back of [30, 60, 120]) {
     const earlier = wall(at - back * minute, zone);
     if (earlier.day === w.day && earlier.hour === w.hour && earlier.minute === w.minute) return true;
   }

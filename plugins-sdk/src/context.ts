@@ -3,7 +3,9 @@ import type { Collection } from "./collections";
 import type { Kv } from "./kv";
 import type { Stream } from "./streams";
 import type { Effect, HTTPAddresses, PermissionMode, PluginIcon } from "./define";
+import type { CacheOptions } from "./cache";
 import type { Duration } from "./duration";
+import type { Project, ProjectUse } from "./project";
 
 /** An alert for the user's phones: what it says, and the page a tap opens. */
 export type Notice = {
@@ -97,9 +99,15 @@ export type ManifestMethod = {
   approveUpTo: PermissionMode | null;
   /** Who may call it over HTTP, at each address; null, no one anywhere. */
   http: HTTPAddresses | null;
-  /** JSON Schema of the input, and of the output when the method declares one. */
-  input: unknown;
-  output: unknown;
+  inputSchema: unknown;
+  /** What it answers (one item, for a stream); null when it declares nothing. */
+  outputSchema: unknown;
+  /** Whether a result that doesn't match is an error. */
+  strictOutput: boolean;
+  /** How a cached read keeps its answers, its times in ms; null for any other. */
+  cache: CacheOptions | null;
+  /** The declared project setting. Positional and generated store methods report null. */
+  project: ProjectUse | null;
 };
 
 /** One cron and how it's going: times in ms, and what its last run threw. */
@@ -126,7 +134,7 @@ export type ManifestStorage = {
 /**
  * One schedule the host gives a Worker, from a line of `~/.repogo/crons.json`: call
  * `<plugin>.<method>` with `{}` when `schedule` comes due in `timezone` (the environment's),
- * with `root` (the line's project) as `ctx.root`, else the Worker's own.
+ * from `root`, the line's project, or from none.
  */
 export type CronEntry = { plugin: string; method: string; schedule: string; timezone?: string; root?: string };
 
@@ -142,6 +150,8 @@ export type Manifest = {
     /** Set when the plugin serves itself as an MCP server (`mcp`). */
     mcp: { instructions: string | null } | null;
     methods: ManifestMethod[];
+    /** Its workflows, whose runs `<plugin>.<name>.list` answers. */
+    workflows: { name: string; description: string | null }[];
     crons: ManifestCron[];
     storage: ManifestStorage;
   }[];
@@ -152,7 +162,8 @@ export type Manifest = {
 // What every method and handler receives. Kept small on purpose: it is the
 // whole surface an agent has to learn.
 /** Who started a call: a tap or a card's query, an agent's `plugin_call`, a cron, plugin code with none of those behind it, or a request at the public (`http`) or device address. */
-export type Caller = "card" | "agent" | "cron" | "code" | "http" | "device";
+export const callers = ["card", "agent", "cron", "code", "http", "device"] as const;
+export type Caller = typeof callers[number];
 
 /** One answer a question offers. The first without a role is the sheet's main button. */
 export type AskOption = { id: string; label: string; role?: "cancel" | "destructive" };
@@ -184,9 +195,9 @@ export type AskAnswer = {
 
 /** How `ctx.agent` runs a chat: which agent, in which project, and how long to wait for its answer. */
 export type AgentOptions = {
-  /** `claude` or `codex`, as `agents.list` names them. */
+  /** An installed agent name from `agents.list`. */
   agent: string;
-  /** The project the chat runs in; the calling project unless said. */
+  /** The folder the chat runs in: the calling project's unless said, so needed when there is none. */
   project?: string;
   title?: string;
   /** How long to wait for the answer; 10 minutes unless said. */
@@ -198,30 +209,20 @@ export type AgentOptions = {
 /** What the agent answered, and the chat it answered in, to open or message later. */
 export type AgentReply = { chatId: string; text: string };
 
-export type Context = {
+type BaseContext = {
   plugin: string;
   /** Who started the outermost call; `ctx.call` passes it on. */
   caller: Caller;
-  /** The project's checkout, for a plugin that reads the project's files. */
-  root: string;
   collections: Record<string, Collection<any>>;
   buckets: Record<string, Bucket<any>>;
   kv: Record<string, Kv<any>>;
   streams: Record<string, Stream<any>>;
   call: (method: string, input?: unknown) => Promise<unknown>;
-  emit: (name: string, payload: unknown) => Promise<void>;
   /**
-   * Runs one of the host's methods, the ones agents and cards can call:
-   * `ctx.host("git.status", { path: ctx.root })`. Its answer doesn't re-run a query.
+   * Runs a host method available to plugins.
+   * `ctx.host("git.status", { path: ctx.project.path })`. Its answer doesn't re-run a query.
    */
   host: (method: string, params?: unknown) => Promise<unknown>;
-  /**
-   * Runs a tool of an MCP server the user switched on for the calling project:
-   * `ctx.mcp("stripe", "stripe_api_read", { … })`, answering the tool's result.
-   * A query may run only read-only tools; a destructive tool runs only from a
-   * method with an `approve`. Its answer doesn't re-run a query.
-   */
-  mcp: (server: string, tool: string, input?: unknown) => Promise<unknown>;
   /**
    * The plugins beside this one in the environment's plugins folder, with
    * their methods: what `call` can reach.
@@ -244,16 +245,33 @@ export type Context = {
    * Not from a read or a stream. Never ask for a key or a password.
    */
   ask: (question: Ask) => Promise<AskAnswer>;
-  /** `ctx.ask` for a choice: answers the picked option's `id`, the way out's when nobody picked. */
-  choose: (title: string, options: AskOption[], more?: Pick<Ask, "card" | "timeout">) => Promise<string>;
-  /** `ctx.ask` for a yes or no: true only when the user tapped Allow. */
-  approve: (title: string, more?: Pick<Ask, "card" | "timeout">) => Promise<boolean>;
+};
+
+type ProjectContext = {
+  /**
+   * Runs a tool of an MCP server the user switched on for the calling project:
+   * `ctx.mcp("stripe", "stripe_api_read", { … })`, answering the tool's result.
+   * A query may run only read-only tools; a destructive tool runs only from a
+   * call approved at entry. Its answer doesn't re-run a query.
+   */
+  mcp: (server: string, tool: string, input?: unknown) => Promise<unknown>;
+};
+
+type AgentContext<O> = {
   /**
    * Starts a chat with `prompt` and waits for the agent's whole answer:
-   * `await ctx.agent("Why is the build failing?", { agent: "claude" })`.
+   * `await ctx.agent("Why is the build failing?", { agent: agentName })`.
    * Throws once `timeout` passes, naming the chat, which keeps running.
    */
-  agent: (prompt: string, options: AgentOptions) => Promise<AgentReply>;
-  /** The same as `console.log`: every console line is kept with the plugin and the call that wrote it. */
-  log: (...args: unknown[]) => void;
+  agent: (prompt: string, options: O) => Promise<AgentReply>;
 };
+
+/**
+ * What a method with this `project` receives: `Context<"required">` has
+ * `ctx.project.path` and `ctx.mcp`, and `Context` neither. A helper that takes
+ * `Context` works from every method.
+ */
+export type Context<P extends ProjectUse | undefined = undefined> = BaseContext & (
+  P extends "required" ? { project: Project } & ProjectContext & AgentContext<AgentOptions>
+  : P extends "optional" ? { project: Project | null } & ProjectContext & AgentContext<AgentOptions>
+  : AgentContext<AgentOptions & { project: string }>);

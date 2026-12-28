@@ -4,30 +4,39 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { MethodError, toCallError } from "../errors";
+import { projectAt } from "../project";
 import { WorkflowCatalog, type CatalogRun } from "./catalog";
 import { networkAvailable, nextAvailability, type NetworkSource } from "./availability";
 import { systemClock, type WorkflowClock } from "./clock";
 import { RunMetadataSchema, RunSummarySchema, type ExecutorMessage, type RunMetadata, type RunSummary, type WorkflowCallbacks, type WorkflowRequest } from "./contracts";
-import { settleInterrupted } from "./interrupted";
+import { finishCancellation, settleInterrupted } from "./interrupted";
 import { RunJournal } from "./journal";
 import { workflowTag } from "./register";
 import { activeStatuses, openStatuses, terminalStatuses, describe, summarize, briefError, unavailableDetail } from "./summary";
 
-const scopeMatches = (run: RunMetadata, request: WorkflowRequest) =>
-  run.dir === request.dir && run.plugin === request.plugin && run.namespace === request.namespace && run.workflow === request.workflow && run.root === request.root;
+const ofWorkflow = (run: RunMetadata, request: WorkflowRequest) =>
+  run.dir === request.dir && run.plugin === request.plugin && run.namespace === request.namespace && run.workflow === request.workflow;
+/** Whether a run is one the caller's `key` and `cancelAll` go by. */
+const inScope = (run: RunMetadata, request: WorkflowRequest) =>
+  ofWorkflow(run, request) && (!request.perProject || run.root === request.root);
+const newestFirst = (a: CatalogRun, b: CatalogRun) => b.run.createdAt.localeCompare(a.run.createdAt) || b.run.id.localeCompare(a.run.id);
+/** A short page keeps an old run that still needs someone. */
+const openFirst = (a: CatalogRun, b: CatalogRun) =>
+  Number(terminalStatuses.has(a.summary.status)) - Number(terminalStatuses.has(b.summary.status)) ||
+  (b.summary.endedAt ?? "").localeCompare(a.summary.endedAt ?? "") || newestFirst(a, b);
 const runReserve = 130 * 1024 * 1024;
 const storageFull = "The workflow storage budget is fully reserved by unfinished runs and retained history. Finish or cancel runs, or wait for retention cleanup.";
 /** Each run's process; beside this file in the source, and in a release's runtime folder. */
 const executor = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./executor.ts" : "./workflow-executor.js", import.meta.url));
 
-type Active = { worker: ReturnType<typeof Bun.spawn>; ended: Promise<void>; finish: () => void; error: string | null; acknowledge?: (summary: RunSummary) => void };
+type Active = { worker: ReturnType<typeof Bun.spawn>; error: string | null; acknowledge?: (summary: RunSummary) => void };
 export class WorkflowService {
   private queue: Promise<unknown> = Promise.resolve();
   private details = new Map<string, ReturnType<typeof describe>>();
   private rows = new Map<string, CatalogRun>();
   private unrecovered = new Set<string>();
   private maintenanceErrors = new Map<string, string>();
-  private cancelling = new Set<string>();
+  private cancelling = new Map<string, Promise<RunSummary>>();
   private active = new Map<string, Active>();
   private observers = new Set<(summary: RunSummary) => void>();
   private timer: (() => void) | null = null;
@@ -42,6 +51,8 @@ export class WorkflowService {
     try {
       for (const row of await service.catalog.all()) {
         row.run = RunMetadataSchema.parse(row.run);
+        // Rebuild optional summary fields from the catalog for compatibility.
+        row.summary = { ...row.summary, path: projectAt(row.run.root), endedAt: row.summary.endedAt ?? (row.terminal === null ? null : new Date(row.terminal).toISOString()) };
         service.rows.set(row.run.id, row);
       }
       await service.recoverCatalog();
@@ -79,8 +90,8 @@ export class WorkflowService {
   async request(request: WorkflowRequest): Promise<unknown> {
     if (this.closing) throw new MethodError("INTERNAL", "The workflow service is closing.");
     if (request.operation === "list") {
-      const rows = [...this.rows.values()].filter(row => scopeMatches(row.run, request) && (!request.input.status || row.summary.status === request.input.status))
-        .sort((a, b) => b.run.createdAt.localeCompare(a.run.createdAt) || b.run.id.localeCompare(a.run.id));
+      const rows = [...this.rows.values()].filter(row => ofWorkflow(row.run, request) && (!request.input.status || row.summary.status === request.input.status) && (!request.input.path || row.summary.path === request.input.path))
+        .sort(request.input.openFirst ? openFirst : newestFirst);
       const cursor = request.input.cursor as string | undefined;
       const start = cursor ? rows.findIndex(row => row.run.id === cursor) + 1 : 0;
       if (cursor && start === 0) throw new MethodError("VALIDATION", "Invalid workflow cursor.");
@@ -91,27 +102,27 @@ export class WorkflowService {
     if (request.operation === "start") return this.serial(() => this.create(request));
     if (request.operation === "cancelAll") return this.cancelAll(request);
     const row = this.rows.get(String(request.input.id));
-    if (!row || !scopeMatches(row.run, request)) throw new MethodError("NOT_FOUND", "No workflow run in this project.");
-    if (request.operation === "retry") return this.serial(async () => {
-      if (await this.bytes(row.run.id) > this.storageLimit) throw new MethodError("VALIDATION", storageFull);
+    if (!row || !ofWorkflow(row.run, request)) throw new MethodError("NOT_FOUND", "This workflow has no such run.");
+    const operation = request.operation;
+    if (operation === "retry" || operation === "restart") return this.serial(async () => {
       const active = this.active.get(row.run.id);
-      if (active) { await active.ended; this.active.delete(row.run.id); }
+      // Once the action is visible the executor may still be releasing its journal.
+      if (active && activeStatuses.has(row.summary.status)) {
+        throw new MethodError("VALIDATION", operation === "retry"
+          ? "This run is still going; only a failed one can be retried."
+          : "Only a run that needs attention can restart.");
+      }
+      if (operation === "retry" && await this.bytes(row.run.id) > this.storageLimit) throw new MethodError("VALIDATION", storageFull);
+      if (active) { await active.worker.exited; this.active.delete(row.run.id); }
       const journal = await this.openJournal(row.run);
       try {
         const stepId = journal.state.currentStep;
-        if (!stepId) throw new MethodError("VALIDATION", "This run has no failed query to retry.");
-        try { await journal.append({ type: "run.retryRequested", stepId }); }
-        catch (error) { throw new MethodError("VALIDATION", toCallError(error).message); }
-        row.summary = summarize(row.run, journal.state); row.terminal = null; row.error = null; row.seen = this.clock.now();
-        await this.save(row); this.wake(); return row.summary;
-      } finally { await journal.close(); }
-    });
-    if (request.operation === "restart") return this.serial(async () => {
-      const journal = await this.openJournal(row.run);
-      try {
-        if (journal.state.status !== "attention") throw new MethodError("VALIDATION", "Only a run that needs attention can restart.");
-        await journal.append({ type: "run.restarted" });
-        row.summary = summarize(row.run, journal.state); row.error = null; row.seen = this.clock.now();
+        if (operation === "retry" && !stepId) throw new MethodError("VALIDATION", "This run has no failed read step to retry.");
+        try {
+          await journal.append(operation === "retry" ? { type: "run.retryRequested", stepId: stepId! } : { type: "run.restarted" });
+        } catch (error) { throw new MethodError("VALIDATION", toCallError(error).message); }
+        row.summary = summarize(row.run, journal.state);
+        row.terminal = null; row.error = null; row.seen = this.clock.now();
         await this.save(row); this.wake(); return row.summary;
       } finally { await journal.close(); }
     });
@@ -129,34 +140,38 @@ export class WorkflowService {
       try {
         const state = journal.state;
         const summary = row.summary.status === "blocked" ? row.summary : summarize(row.run, state);
-        return { ...summary, ...describe(state), error: briefError(state.error ?? (row.error ? { message: row.error } : null)) };
+        return { ...summary, ...describe(state, this.clock.now()), error: briefError(state.error ?? (row.error ? { message: row.error } : null)) };
       } finally { await journal.close(); }
     });
   }
-  /** Cancels every unfinished run of the workflow in the project, or only those in one status. */
+  /** Cancels the unfinished runs in scope, or with `all` every project's; `status` keeps to one status. */
   private async cancelAll(request: WorkflowRequest) {
     const status = request.input.status as string | undefined;
-    const rows = [...this.rows.values()].filter(row => scopeMatches(row.run, request) &&
+    const rows = [...this.rows.values()].filter(row => (request.input.all ? ofWorkflow : inScope)(row.run, request) &&
       (openStatuses.has(row.summary.status) || row.summary.status === "blocked") && (!status || row.summary.status === status));
     for (const row of rows) await this.cancel(row);
     return { cancelled: rows.length };
   }
-  /** A run whose process already exited, as a sleeping one's has, is cancelled from its journal. */
+  /** Reserve the run before queuing so a tick cannot launch it between the check and the journal write. */
   private cancel(row: CatalogRun) {
-    const active = this.active.get(row.run.id);
-    if (active && active.worker.exitCode === null) return this.cancelActive(row, active);
-    return this.serial(async () => {
-      if (active) { await active.ended; this.active.delete(row.run.id); }
+    const id = row.run.id;
+    const pending = this.cancelling.get(id);
+    if (pending) return pending;
+    const active = this.active.get(id);
+    const work = active && active.worker.exitCode === null ? this.cancelActive(row, active) : this.serial(async () => {
+      if (active) { await active.worker.exited; this.active.delete(id); }
       return this.cancelIdle(row);
     });
+    const result = work.finally(() => { this.cancelling.delete(id); this.wake(); });
+    this.cancelling.set(id, result);
+    return result;
   }
   private async cancelIdle(row: CatalogRun) {
     const journal = await this.openJournal(row.run);
     try {
       if (openStatuses.has(journal.state.status)) {
-        await journal.append({ type: "run.cancelRequested" });
-        await settleInterrupted(journal, "CANCELLED");
-        await journal.append({ type: "run.cancelled" });
+        if (!journal.state.cancelRequested) await journal.append({ type: "run.cancelRequested" });
+        await finishCancellation(journal);
       }
       row.summary = summarize(row.run, journal.state);
       if (terminalStatuses.has(row.summary.status)) row.terminal ??= Date.parse(row.summary.updatedAt);
@@ -164,7 +179,6 @@ export class WorkflowService {
     } finally { await journal.close(); }
   }
   private async cancelActive(row: CatalogRun, active: Active) {
-    this.cancelling.add(row.run.id);
     const ack = Promise.withResolvers<RunSummary>();
     active.acknowledge = ack.resolve;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -179,14 +193,12 @@ export class WorkflowService {
     } finally {
       if (timer) clearTimeout(timer);
       delete active.acknowledge;
-      this.cancelling.delete(row.run.id);
-      this.wake();
     }
   }
   private async create(request: WorkflowRequest) {
     const input = z.json().parse(request.input.input);
     const key = request.input.key ? String(request.input.key) : null;
-    const found = key ? [...this.rows.values()].find(row => scopeMatches(row.run, request) && row.run.key === key) : undefined;
+    const found = key ? [...this.rows.values()].find(row => inScope(row.run, request) && row.run.key === key) : undefined;
     if (found) {
       if (!isDeepStrictEqual(found.run.input, input)) throw new MethodError("VALIDATION", "This workflow key already has different input.");
       return found.summary;
@@ -237,21 +249,25 @@ export class WorkflowService {
             const state = journal.state;
             const offline = networkExpired || unavailable || (!availability && now - row.seen >= row.run.maxOfflineMs);
             const expired = state.deadlineAt !== null && now >= Date.parse(state.deadlineAt);
-            if (openStatuses.has(state.status) && (offline || expired)) {
+            if (openStatuses.has(state.status) && state.cancelRequested) {
+              await finishCancellation(journal);
+            } else if (openStatuses.has(state.status) && (offline || expired)) {
               await settleInterrupted(journal, "EXPIRED");
               await journal.append({ type: "run.expired", reason: offline ? "Environment unavailable beyond the workflow offline limit." : "Workflow deadline reached." });
             }
-            row.summary = summarize(row.run, journal.state);
+            const current = journal.state;
+            row.summary = summarize(row.run, current);
+            if (activeStatuses.has(current.status)) this.details.set(row.run.id, describe(current, now));
             if (activeStatuses.has(row.summary.status) && blockedUntil && Date.parse(blockedUntil) > now) row.summary = { ...row.summary, status: "blocked", nextAttemptAt: blockedUntil };
             row.seen = now;
-            if (journal.state.endedAt) row.terminal ??= Date.parse(journal.state.endedAt);
+            if (current.endedAt) row.terminal ??= Date.parse(current.endedAt);
             await this.save(row);
           } finally { await journal.close(); }
         } catch (error) {
           row.error = toCallError(error).message;
           if (!terminalStatuses.has(row.summary.status)) {
             const expired = now - row.seen >= row.run.maxOfflineMs || (row.summary.deadlineAt !== null && now >= Date.parse(row.summary.deadlineAt));
-            row.summary = { ...row.summary, status: expired ? "expired" : "blocked", nextAttemptAt: expired ? null : new Date(now + 60_000).toISOString() };
+            row.summary = { ...row.summary, status: expired ? "expired" : "blocked", nextAttemptAt: expired ? null : new Date(now + 60_000).toISOString(), endedAt: expired ? new Date(now).toISOString() : null };
             if (expired) row.terminal ??= now;
           }
           await this.save(row);
@@ -282,14 +298,9 @@ export class WorkflowService {
         ipc: message => onMessage(message as ExecutorMessage), serialization: "advanced",
       });
       const stderr = stderrTail(worker.stderr);
-      let finish!: () => void;
-      const ended = new Promise<void>(resolve => { finish = resolve; });
-      const active: Active = { worker, ended, finish, error: null };
+      const active: Active = { worker, error: null };
       this.active.set(row.run.id, active);
-      let finished = false;
       const complete = () => {
-        if (finished) return; finished = true;
-        active.finish();
         if (this.closing) return;
         void this.serial(async () => {
           if (this.active.get(row.run.id) !== active) return;
@@ -333,14 +344,12 @@ export class WorkflowService {
     return RunJournal.openExisting(path, this.clock);
   }
   private async recoverCatalog() {
-    let complete = true;
     const namespaces = await readdir(this.dataDir, { withFileTypes: true });
     for (const namespace of namespaces) {
       if (!namespace.isDirectory() || !/^[a-z0-9][a-z0-9.-]*$/.test(namespace.name)) continue;
       const base = join(this.dataDir, namespace.name, "workflows");
       const entries = await readdir(base, { withFileTypes: true }).catch(error => {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-          complete = false;
           if (!this.unrecovered.has(base)) console.error("Workflow discovery blocked:", base, toCallError(error).message);
           this.unrecovered.add(base);
         }
@@ -365,13 +374,11 @@ export class WorkflowService {
             this.unrecovered.delete(directory);
           } finally { await journal.close(); }
         } catch (error) {
-          complete = false;
           if (!this.unrecovered.has(directory)) console.error("Workflow discovery blocked:", directory, toCallError(error).message);
           this.unrecovered.add(directory);
         }
       }
     }
-    return complete;
   }
   private async bytes(reserveId?: string): Promise<number> {
     const tree = async (path: string): Promise<number> => {

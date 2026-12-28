@@ -4,7 +4,7 @@ import type { StepContext } from "./attempts";
 import { RunWaiting, RunnerError, asError, failure, outcomeError, terminalError } from "./errors";
 import { eventInput, sleepId, JournalError, type JournalEvent, type JSONValue } from "./events";
 import { RunJournal } from "./journal";
-import { settleInterrupted } from "./interrupted";
+import { finishCancellation, settleInterrupted } from "./interrupted";
 import { attemptScope } from "./scope";
 import { executeSleep } from "./sleep";
 import { RunLifetime } from "./lifetime";
@@ -49,8 +49,7 @@ export async function runWorkflow<T extends JSONValue>(
     if (state.status === "cancelled" || state.status === "expired") throw terminalError(state.status);
     if (state.status !== "running" && state.status !== "waiting") throw new RunnerError("USAGE", "The run is not active.");
     if (state.cancelRequested) {
-      await settleInterrupted(journal, "CANCELLED");
-      await journal.append({ type: "run.cancelled" });
+      await finishCancellation(journal);
       throw terminalError("cancelled");
     }
     lifetime = new RunLifetime(journal, environment.clock, state.deadlineAt, options.signal, options.suspend, options.maxOffline === undefined ? undefined : durationMs(options.maxOffline));
@@ -228,8 +227,7 @@ async function settleControl(journal: RunJournal, lifetime: RunLifetime): Promis
   await lifetime.close();
   if (lifetime.reason === "paused") throw new RunnerError("PAUSED", "Workflow executor suspended.");
   if (lifetime.reason === "cancelled") {
-    await settleInterrupted(journal, "CANCELLED");
-    await journal.append({ type: "run.cancelled" });
+    await finishCancellation(journal);
     throw terminalError("cancelled");
   }
   if (lifetime.reason === "expired") {

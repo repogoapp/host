@@ -50,6 +50,8 @@ test("the next due time, strictly after", () => {
     ["0 0 29 2 *", utc, "2026-03-01T00:00:00Z", "2028-02-29T00:00:00.000Z"],
     // Spring forward: 2:30 doesn't exist on 03-08, so the next is 03-09.
     ["30 2 * * *", ny, "2026-03-07T08:00:00Z", "2026-03-09T06:30:00.000Z"],
+    // A half-hour fall back repeats 01:45 on Lord Howe Island.
+    ["45 1 * * *", "Australia/Lord_Howe", "2026-04-04T14:45:00Z", "2026-04-05T15:15:00.000Z"],
     // Fall back: 1:30 happens twice on 11-01; only the first is due.
     ["30 1 * * *", ny, "2026-11-01T05:00:00Z", "2026-11-01T05:30:00.000Z"],
     ["30 1 * * *", ny, "2026-11-01T05:30:00Z", "2026-11-02T06:30:00.000Z"],
@@ -61,4 +63,12 @@ test("the next due time, strictly after", () => {
 
 test("a schedule that's never due has no next time", () => {
   expect(nextDue(parseSchedule("0 0 31 2 *"), at("2026-01-01T00:00:00Z"), utc)).toBeNull();
+});
+
+test("a short day does not skip the next midnight", () => {
+  expect(iso(nextDue(parseSchedule("0 0 * * 1"), at("2026-03-07T17:00:00Z"), ny))).toBe("2026-03-09T04:00:00.000Z");
+});
+
+test("extra range and step separators are invalid", () => {
+  for (const minute of ["1-2-3", "*/5/2"]) expect(() => parseSchedule(minute + " * * * *")).toThrow();
 });

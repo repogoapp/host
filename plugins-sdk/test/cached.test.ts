@@ -162,3 +162,7 @@ test("a cached method answers from what it saved and depends only on its own ans
 
   await expect(runtime.call("slow.writes", {}, { expect: "read" })).rejects.toThrow("can't change data");
 });
+
+test("a transformed date keeps its value in the cache key", () => {
+  expect(cacheKey("p.m", null, { day: new Date(0) })).not.toBe(cacheKey("p.m", null, { day: new Date(1) }));
+});

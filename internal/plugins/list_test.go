@@ -24,6 +24,28 @@ func TestSignatureNamesTheTopLevelFields(t *testing.T) {
 	}
 }
 
+func TestShapeSaysWhatAMethodAnswers(t *testing.T) {
+	object := `{"type":"object","properties":{"id":{"type":"string"},"at":{"type":"number"}},"required":["id"]}`
+	cases := map[string]string{
+		object: "id, at?",
+		`{"type":"array","items":` + object + `}`:         "[id, at?]",
+		`{"type":"array","items":{}}`:                     "[any]",
+		`{"anyOf":[` + object + `,{"type":"null"}]}`:      "id, at? or null",
+		`{"type":"object","additionalProperties":{}}`:     "object",
+		`{"type":"string"}`:                               "string",
+		`{"anyOf":[{"type":"string"},{"type":"number"}]}`: "string or number",
+		`{"oneOf":[{},{},{},{}]}`:                         "one of 4 shapes",
+		`{}`:                                              "any",
+		``:                                                "",
+		`null`:                                            "",
+	}
+	for schema, want := range cases {
+		if got := Shape(json.RawMessage(schema)); got != want {
+			t.Errorf("Shape(%s) = %q, want %q", schema, got, want)
+		}
+	}
+}
+
 func TestIndexPagePrefersThePluginsOwnIndex(t *testing.T) {
 	all := []Page{
 		{Method: "notes.texts", Target: ".repogo/tabs/home.md"},
@@ -49,9 +71,15 @@ const shelfPlugin = `import { definePlugin, method, z } from "@repogo/plugins";
 export default definePlugin({
   description: "Books on a shelf",
   methods: {
-    books: method(z.object({}), () => [], { effect: "read", description: "Every book" }),
-    shelve: method(z.object({ id: z.string(), title: z.string().optional(), read: z.boolean().default(false) }), () => null, {
-      description: "Put a book <back>", approve: "Shelve {{id}}?",
+    books: method({
+      description: "Every book", effect: "read",
+      inputSchema: z.object({}), outputSchema: z.array(z.object({ id: z.string(), title: z.string().optional() })),
+      execute: () => [],
+    }),
+    shelve: method({
+      description: "Put a book <back>", effect: "write", approve: "Shelve {{id}}?",
+      inputSchema: z.object({ id: z.string(), title: z.string().optional(), read: z.boolean().default(false) }), outputSchema: z.null(),
+      execute: () => null,
     }),
   },
 });
@@ -107,8 +135,8 @@ func TestListAnswersSmallAndInFull(t *testing.T) {
 		t.Fatalf("list: %+v %v", list.Error, err)
 	}
 	want := `{"plugins":[{"name":"shelf","page":"~/.repogo/plugins/shelf/pages/index.ui","ui":"~/.repogo/plugins/shelf/pages/index.ui","description":"Books on a shelf","methods":[` +
-		`{"name":"shelf.books","effect":"read","description":"Every book"},` +
-		`{"name":"shelf.shelve","effect":"write","asks":true,"input":"id, title?, read?","description":"Put a book <back>"}]}]}`
+		`{"name":"shelf.books","effect":"read","output":"[id, title?]","description":"Every book"},` +
+		`{"name":"shelf.shelve","effect":"write","asks":true,"input":"id, title?, read?","output":"null","description":"Put a book <back>"}]}]}`
 	if string(list.Result) != want {
 		t.Fatalf("list =\n%s\nwant\n%s", list.Result, want)
 	}
@@ -122,10 +150,10 @@ func TestListAnswersSmallAndInFull(t *testing.T) {
 		t.Fatal(err)
 	}
 	shelve := got.Methods[1]
-	if got.Path != filepath.Join(root, ".repogo", "plugins", "shelf") || shelve.Approve != "Shelve {{id}}?" || !strings.Contains(string(shelve.Input), `"required":["id"]`) || len(got.Pages) != 1 {
+	if got.Path != filepath.Join(root, ".repogo", "plugins", "shelf") || shelve.Approve != "Shelve {{id}}?" || !strings.Contains(string(shelve.InputSchema), `"required":["id"]`) || len(got.Pages) != 1 {
 		t.Fatalf("shelf in full = %s", full.Result)
 	}
-	if strings.Contains(string(full.Result), "$schema") || strings.Contains(string(full.Result), "null") {
+	if strings.Contains(string(full.Result), "$schema") || strings.Contains(string(full.Result), ":null") {
 		t.Fatalf("shelf in full repeats $schema or nulls: %s", full.Result)
 	}
 
@@ -187,6 +215,10 @@ func TestDeviceListingAndDetail(t *testing.T) {
 	if len(keyed.URLs) != 1 || !keyed.URLs[0].Key || keyed.URLs[0].URL != "https://h-0123456789abcdef0123456789abcdef.repogo.dev/hello/keyed" {
 		t.Fatalf("keyed URLs: %+v", keyed.URLs)
 	}
+	ping := d.Methods[slices.IndexFunc(d.Methods, func(m DetailMethod) bool { return m.Name == "hello.ping" })]
+	if ping.HTTP[Public] != "open" || keyed.HTTP[Public] != "key" {
+		t.Fatalf("http as written: ping %v, keyed %v", ping.HTTP, keyed.HTTP)
+	}
 	if got := fmt.Sprint(d.Screens); got != "[{Hello there ~/.repogo/plugins/hello/pages/index.ui} {About hello ~/.repogo/plugins/hello/pages/about.md} {plain ~/.repogo/plugins/hello/pages/plain.html}]" {
 		t.Fatalf("screens: %s", got)
 	}
@@ -209,5 +241,47 @@ func TestListingWithoutPluginsIsEmpty(t *testing.T) {
 	list, err := s.Listing(t.Context(), "")
 	if err != nil || list.Plugins == nil || len(list.Plugins) != 0 {
 		t.Fatalf("Listing without a plugins folder: %+v %v", list, err)
+	}
+}
+
+const scopedPlugin = `import { definePlugin, method, workflow, z } from "@repogo/plugins";
+const base = { description: "Where", inputSchema: z.object({}), outputSchema: z.any() };
+export default definePlugin({
+  namespace: "scoped",
+  methods: {
+    needs: method({ ...base, effect: "read", project: "required", execute: (_, ctx) => ctx.project.path }),
+    never: method({ ...base, effect: "read", execute: () => 1 }),
+  },
+  workflows: { build: workflow({ ...base, description: "Builds it", execute: () => 1 }) },
+});
+`
+
+// An agent and a device see which methods work on a project, and the
+// plugin's workflows; a method that needs a project gets the caller's.
+func TestAMethodSaysItNeedsAProject(t *testing.T) {
+	dir := sdk(t)
+	s, _ := newService(t, dir)
+	root := environment(t, s, dir, map[string]string{"scoped": scopedPlugin})
+	d, err := s.Detail(t.Context(), root, "scoped")
+	if err != nil || d.LoadError != "" {
+		t.Fatalf("%v %s", err, d.LoadError)
+	}
+	if d.Methods[0].Project != "required" || d.Methods[1].Project != "" {
+		t.Errorf("projects: %+v", d.Methods[:2])
+	}
+	if len(d.Workflows) != 1 || d.Workflows[0] != (Workflow{Name: "build", Description: "Builds it"}) {
+		t.Errorf("workflows: %+v", d.Workflows)
+	}
+	in, err := s.Call(t.Context(), root, "scoped.needs", nil, nil, false, Origin{Caller: CallerCard})
+	if err != nil || in.Error != nil || !strings.Contains(string(in.Result), filepath.Base(root)) {
+		t.Errorf("in a project: %+v %v", in, err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.Call(t.Context(), home, "scoped.needs", nil, nil, false, Origin{Caller: CallerAgent})
+	if err != nil || out.Error == nil || !strings.Contains(out.Error.Message, "works on a project") {
+		t.Errorf("at home: %+v %v", out, err)
 	}
 }

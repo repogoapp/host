@@ -1,16 +1,17 @@
 import { constants } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
-import { homedir } from "node:os";
 import { isAbsolute, relative, sep } from "node:path";
 import { z } from "zod";
 import type { Bucket } from "./buckets";
+import type { Collection } from "./collections";
 import type { Effect } from "./define";
 import { MethodError } from "./errors";
+import { projectAt } from "./project";
 import type { Kv } from "./kv";
 import type { Stream } from "./streams";
 import { callFiles } from "./uploads";
 
-// The methods every kv, stream and bucket gets, so a plugin that only declares
+// Methods for stores named in generate, so a plugin that only declares
 // data is read and changed by agents and cards with no code: `<plugin>.<name>.<method>`.
 
 export type Generated = {
@@ -18,13 +19,45 @@ export type Generated = {
   stream?: true;
   description: string;
   input: z.ZodType;
-  output?: z.ZodType;
+  /** For a stream, one item. */
+  output: z.ZodType;
   approve?: string;
-  run: (input: any, signal: AbortSignal) => unknown;
+  /** Use raw values for writes the store parses itself. */
+  run: (input: any, signal: AbortSignal, raw: any) => unknown;
 };
 
 const limit = z.number().int().positive().max(500).optional();
 const ttl = z.union([z.number().positive(), z.string().regex(/^\d+(\.\d+)?[smhd]$/)]).optional();
+
+export function collectionMethods(name: string, collection: Collection<any>, schema: z.ZodObject): Record<string, Generated> {
+  const id = z.object({ id: z.string() });
+  const record = schema.extend({ id: z.string(), createdAt: z.string(), updatedAt: z.string() });
+  return {
+    list: {
+      effect: "read", description: `List ${name} records, newest first unless orderBy says`,
+      input: z.object({ limit, offset: z.number().int().min(0).optional(), orderBy: z.string().optional(), order: z.enum(["asc", "desc"]).optional() }),
+      output: z.array(record), run: input => collection.list(input),
+    },
+    get: {
+      effect: "read", description: `Get one ${name} record by id, or null`, input: id, output: record.nullable(),
+      run: ({ id }) => collection.get(id),
+    },
+    create: {
+      effect: "write", description: `Create a ${name} record`, input: schema, output: record,
+      run: (_, _signal, raw) => collection.create(raw),
+    },
+    update: {
+      effect: "write", description: `Update fields on a ${name} record`, input: id.extend(schema.partial().shape), output: record,
+      // Defaults for omitted fields must not overwrite existing values.
+      run: ({ id, ...fields }, _, raw) =>
+        collection.update(id, Object.fromEntries(Object.entries(raw).filter(([key]) => Object.hasOwn(fields, key)))),
+    },
+    delete: {
+      effect: "destructive", description: `Delete a ${name} record by id`, input: id, output: z.null(),
+      approve: "Delete this record?", run: async ({ id }) => (await collection.delete(id), null),
+    },
+  };
+}
 
 export function kvMethods(name: string, kv: Kv<any>, schema: z.ZodType): Record<string, Generated> {
   const key = z.string().min(1);
@@ -42,7 +75,7 @@ export function kvMethods(name: string, kv: Kv<any>, schema: z.ZodType): Record<
     set: {
       effect: "write", description: `Set a ${name} key; ttl ("5m", "1h", "7d" or ms) makes it expire`,
       input: z.object({ key, value: schema, ttl }), output: entry,
-      run: ({ key, value, ttl }) => kv.set(key, value, { ttl }),
+      run: ({ key, ttl }, _, raw) => kv.set(key, raw.value, { ttl }),
     },
     delete: {
       effect: "destructive", description: `Delete a ${name} key`, input: z.object({ key }), output: z.null(),
@@ -57,7 +90,7 @@ export function streamMethods(name: string, stream: Stream<any>, schema: z.ZodTy
   return {
     tail: {
       effect: "read", stream: true, description: `Follow a ${name} key live: its last lines (100 unless last says), then each new one, until it ends`,
-      input: z.object({ key, from: z.number().int().min(0).optional(), last: z.number().int().positive().max(500).optional() }),
+      input: z.object({ key, from: z.number().int().min(0).optional(), last: z.number().int().positive().max(500).optional() }), output: line,
       run: ({ key, from, last }, signal) => stream.follow(key, { from, last, signal }),
     },
     read: {
@@ -72,7 +105,7 @@ export function streamMethods(name: string, stream: Stream<any>, schema: z.ZodTy
     },
     append: {
       effect: "write", description: `Append a line to a ${name} key`, input: z.object({ key, data: schema }), output: line,
-      run: ({ key, data }) => stream.append(key, data),
+      run: ({ key }, _, raw) => stream.append(key, raw.data),
     },
     end: {
       effect: "write", description: `End a ${name} key: followers stop and appends fail`, input: z.object({ key }), output: z.null(),
@@ -94,8 +127,7 @@ export function streamMethods(name: string, stream: Stream<any>, schema: z.ZodTy
 export async function copyFrom<T>(from: string, root: string, put: (body: Blob) => Promise<T>): Promise<T> {
   if ((callFiles.getStore() ?? []).some((file) => file.path === from)) return put(Bun.file(from));
   const refused = () => new MethodError("FORBIDDEN", `from must be a file in the project, outside its dot folders: ${from}`);
-  // Home, or a folder holding it, is no project: an HTTP call or a cron runs there.
-  if (!inside(root, from) || covers(root, homedir())) throw refused();
+  if (!projectAt(root) || !inside(root, from)) throw refused();
   // Copied from the handle checked, so a swap after the check copies nothing else.
   const handle = await open(from, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => { throw refused(); });
   try {
@@ -112,12 +144,6 @@ export async function copyFrom<T>(from: string, root: string, put: (body: Blob) 
 function inside(base: string, path: string) {
   const rel = relative(base, path);
   return rel !== "" && !isAbsolute(rel) && !rel.split(sep).some((part) => part.startsWith("."));
-}
-
-/** Whether path is base or under it. */
-function covers(base: string, path: string) {
-  const rel = relative(base, path);
-  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep));
 }
 
 export function bucketMethods(name: string, bucket: Bucket<any>, schema: z.ZodObject, root: () => string): Record<string, Generated> {
@@ -152,7 +178,7 @@ export function bucketMethods(name: string, bucket: Bucket<any>, schema: z.ZodOb
         from: z.string().refine(isAbsolute, "from is an absolute path").optional(), meta: schema.optional(),
       }),
       output: file,
-      run: async ({ name, folder, text, from, meta }) => {
+      run: async ({ name, folder, text, from }, _, { meta }) => {
         if ((text === undefined) === (from === undefined)) throw new MethodError("VALIDATION", "Send text or from, one of them.");
         if (text !== undefined) return bucket.put({ name, folder, meta, body: text });
         return copyFrom(from!, root(), (body) => bucket.put({ name, folder, meta, body }));

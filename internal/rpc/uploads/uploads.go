@@ -16,7 +16,8 @@ type Deps struct {
 // WriteParams is one chunk of a file. The first names the file; every chunk
 // repeats it unchanged, so a write after a restart needs nothing remembered.
 type WriteParams struct {
-	Project string `json:"project" doc:"The project whose plugin the file is for"`
+	Path    string `json:"path" doc:"The folder of the project the plugin is called from"`
+	Project string `json:"project,omitempty" doc:"path, under the name older apps send"`
 	ID      string `json:"id" doc:"A UUID the phone picks for the upload"`
 	Name    string `json:"name"`
 	Type    string `json:"type" doc:"The file's MIME type"`
@@ -36,8 +37,12 @@ func Register(r *rpc.Router, d Deps) {
 }
 
 func (d Deps) write(_ context.Context, c rpc.Caller, p WriteParams) (uploadscore.Progress, error) {
+	path, err := rpc.ProjectPath(p.Path, p.Project)
+	if err != nil {
+		return uploadscore.Progress{}, err
+	}
 	return d.Uploads.Write(uploadscore.Chunk{
-		Device: c.Device, Project: p.Project, ID: p.ID, Name: p.Name, Type: p.Type,
+		Device: c.Device, Project: path, ID: p.ID, Name: p.Name, Type: p.Type,
 		Size: p.Size, Offset: p.Offset, Data: p.Data, Done: p.Done,
 	})
 }

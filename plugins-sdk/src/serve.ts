@@ -4,15 +4,13 @@ import type { Socket } from "bun";
 import { chmod, mkdir, rm } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { z } from "zod";
-import type { Caller, CronEntry, CronStatus } from "./context";
+import { callers, type Caller, type CronEntry, type CronStatus } from "./context";
 import { toCallError, type CallError } from "./errors";
 import type { DataPush, FromWorker, HostCall, LogPush, NotifyPush, Reply, Request, ToWorker } from "./protocol";
 import type { UploadedFile } from "./uploads";
 
-// The plugins server: one process for every project on this machine, listening on
-// a Unix socket the host connects to. Each project checkout's plugins run in their
-// own Worker; this thread routes requests to them and keeps the subscriptions,
-// sending a query's result only when it changed, and a stream's items as they come.
+// One server routes host requests to the Worker for each plugins directory.
+// It keeps subscriptions across reloads and forwards only changed answers.
 
 export type ServeOptions = {
   /** The socket's path; created with mode 0600. */
@@ -28,7 +26,7 @@ const uploadedFile = z.object({ id: z.string(), name: z.string(), type: z.string
 
 const requestSchema = z.discriminatedUnion("method", [
   z.object({ id: z.number(), method: z.literal("list"), params: target }),
-  z.object({ id: z.number(), method: z.literal("call"), params: named.extend({ files: z.array(uploadedFile).optional(), confirmed: z.boolean().optional(), caller: z.enum(["card", "agent", "cron", "code", "http", "device"]).optional(), chat: z.string().optional(), device: z.string().optional() }) }),
+  z.object({ id: z.number(), method: z.literal("call"), params: named.extend({ files: z.array(uploadedFile).optional(), confirmed: z.boolean().optional(), caller: z.enum(callers).optional(), chat: z.string().optional(), device: z.string().optional() }) }),
   z.object({ id: z.number(), method: z.literal("subscribe"), params: named.extend({ subscription: z.string().min(1) }) }),
   z.object({ id: z.number(), method: z.literal("unsubscribe"), params: z.object({ subscription: z.string() }) }),
   z.object({ id: z.number(), method: z.literal("cancel"), params: z.object({ call: z.number() }) }),
@@ -113,7 +111,7 @@ class Checkout {
       this.failWaiting("The project's plugins stopped.");
       if (!this.stopping) this.onCrash(this);
     });
-    // dir is `<checkout>/.repogo/plugins`, so the checkout is two folders up.
+    // The default root is home for the environment plugins directory.
     this.post({ type: "open", dir: this.dir, dataDir: this.dataDir, root: resolve(this.dir, "..", ".."), only: this.only });
     if (this.crons.length) void this.setCrons(this.crons);
   }
