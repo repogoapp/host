@@ -71,6 +71,19 @@ func parseSimctl(out []byte) ([]Screen, error) {
 	return screens, nil
 }
 
+// DeviceKit profiles with an Action button (page 11, usage 45). A simulator
+// can be renamed, so match its device type rather than its display name.
+func hasActionButton(model string) bool {
+	switch model {
+	case "iPhone-15-Pro", "iPhone-15-Pro-Max",
+		"iPhone-16", "iPhone-16-Plus", "iPhone-16-Pro", "iPhone-16-Pro-Max", "iPhone-16e",
+		"iPhone-17", "iPhone-17-Pro", "iPhone-17-Pro-Max", "iPhone-17e", "iPhone-Air",
+		"iPhone-18-Pro", "iPhone-18-Pro-Max":
+		return true
+	}
+	return false
+}
+
 // runtimeOS reads "com.apple.CoreSimulator.SimRuntime.iOS-27-1" as iOS 27.1.
 // A runtime made for one device ("iOS-27-2-iPhone19-4", the Duo's) ends
 // with that device's model, which isn't part of the version.

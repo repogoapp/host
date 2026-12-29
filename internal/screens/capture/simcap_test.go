@@ -66,3 +66,19 @@ func TestFramebufferPointUndoesTheTurn(t *testing.T) {
 		}
 	}
 }
+
+func TestActionButtonHoldsDeviceKitUsage(t *testing.T) {
+	for _, ok := range []bool{true, false} {
+		calls := 0
+		err := holdActionButton(func(page, usage, ms int) bool {
+			calls++
+			if page != 11 || usage != 45 || ms != 1000 {
+				t.Fatalf("got page %d usage %d held for %d ms", page, usage, ms)
+			}
+			return ok
+		})
+		if calls != 1 || (err == nil) != ok {
+			t.Fatalf("button service returned %v, calls %d, error %v", ok, calls, err)
+		}
+	}
+}

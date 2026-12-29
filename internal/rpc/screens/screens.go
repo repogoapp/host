@@ -279,8 +279,9 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "screens.key", d.key, rpc.MCP, rpc.Tool("Press a key on a simulator or emulator: "+
 		strings.Join(core.KeyNames(), ", ")+"."+toolScreen), rpc.Write)
 	rpc.Add(r, "screens.button", d.button, rpc.MCP, rpc.Tool("Press a hardware button on a simulator or emulator: home, "+
-		"back, recents, app_switcher, lock, siri, side, volume_up or volume_down (a watch's home is its Digital Crown), as the screen takes them (an error lists "+
-		"which)."+toolScreen), rpc.Write)
+		"back, recents, app_switcher, lock, siri, side, action, volume_up or volume_down. A watch's home is its Digital Crown. "+
+		"On supported iPhones, action holds the Action button for one second and runs its configured action, which may be a shortcut. "+
+		"An unsupported button returns the available buttons."+toolScreen), rpc.Write)
 	rpc.Add(r, "screens.launch", d.launch, rpc.MCP, rpc.Tool("Open an app on a simulator or emulator, or bring it to the "+
 		"front, by its bundle ID (iOS, app.repogo) or package (Android, com.example.app). grant lists permissions to "+
 		"grant it first, so it asks for none: "+strings.Join(core.GrantNames(), ", ")+" (iOS has no camera or "+

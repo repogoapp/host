@@ -32,7 +32,7 @@ type Input struct {
 	Touch  string  `json:"touch,omitempty"` // down, move, up or cancel (the phone took the finger for a pinch)
 	X      float64 `json:"x,omitempty"`
 	Y      float64 `json:"y,omitempty"`
-	Button string  `json:"button,omitempty"` // home, back, recents, lock, siri, volume_up, volume_down
+	Button string  `json:"button,omitempty"` // home, back, recents, lock, siri, crown, side, action, volume_up, volume_down
 	// Action is one of the Action constants below; Value carries its argument.
 	Action        string `json:"action,omitempty"`
 	Value         string `json:"value,omitempty"`
@@ -227,8 +227,23 @@ func RunInput(developerDir, udid string, universal bool, out *os.File, in io.Rea
 	var finger fingerState
 	// Left down, the simulator reads every later touch as a second finger.
 	defer finger.lift()
+	// Let touches through during the hold, but release before stopping the link.
+	holding := make(chan struct{}, 1)
+	defer func() { holding <- struct{}{} }()
 	return inputs(in, func(input Input) {
 		finger.track(input)
+		if input.Button == "action" {
+			select {
+			case holding <- struct{}{}:
+				go func() {
+					answer(input.ID, holdActionButton(serviceButton), nil)
+					<-holding
+				}()
+			default:
+				answer(input.ID, fmt.Errorf("Action button already held"), nil)
+			}
+			return
+		}
 		if input.Action == ActionElements {
 			// A read takes up to seconds: off this loop, so touches don't wait.
 			go func(id int) {
@@ -243,6 +258,14 @@ func RunInput(developerDir, udid string, universal bool, out *os.File, in io.Rea
 		}
 		answer(input.ID, play(input), nil)
 	})
+}
+
+// A tap only previews the assignment. A hold invokes it.
+func holdActionButton(press func(int, int, int) bool) error {
+	if !press(11, 45, 1000) {
+		return fmt.Errorf("couldn't hold the simulator's Action button")
+	}
+	return nil
 }
 
 // inputs hands each valid line of in to take, until in ends.

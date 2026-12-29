@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"testing"
@@ -491,5 +492,43 @@ func TestLookupTrustsAScreenJustSeen(t *testing.T) {
 	m.forget("sim")
 	if _, _, err := m.lookup(ctx, "sim"); err == nil {
 		t.Fatal("a screen that shut down was still found")
+	}
+}
+
+func TestActionButtonUsesDeviceTypeAndRuntime(t *testing.T) {
+	for _, tc := range []struct {
+		model, version string
+		want           bool
+	}{
+		{"iPhone-18-Pro", "27.2", true},
+		{"iPhone-15-Pro", "26.5", true},
+		{"iPhone-Air", "27.2", true},
+		{"iPhone-15", "27.2", false},
+		{"iPhone-Duo", "27.2", false},
+		{"iPhone-16", "18.2", false},
+		{"", "27.2", false},
+	} {
+		c, _ := testController(Screen{Kind: KindSimulator, Platform: PlatformIOS, Name: "Renamed", Model: tc.model, OS: OS{Name: "iOS", Version: tc.version}})
+		got := c.translate(StreamInput{Type: "button", Button: &ButtonInput{Button: ButtonAction}})
+		if slices.Contains(c.buttons(), ButtonAction) != tc.want || (len(got) != 0) != tc.want {
+			t.Fatalf("%s on %s: buttons %v, input %+v", tc.model, tc.version, c.buttons(), got)
+		}
+		if tc.want && (len(got) != 1 || got[0].device.Button != "action") {
+			t.Fatalf("unexpected Action input: %+v", got)
+		}
+	}
+}
+
+func TestAgentActionButtonReportsHoldFailure(t *testing.T) {
+	c, _ := testController(Screen{Kind: KindSimulator, Platform: PlatformIOS, Model: "iPhone-18-Pro", OS: OS{Name: "iOS", Version: "27.2"}})
+	err := c.send(t.Context(), func(in capture.Input) error {
+		if in.Button != "action" || in.ID == 0 {
+			t.Fatalf("expected an acknowledged Action press, got %+v", in)
+		}
+		c.fromSimcap([]byte(fmt.Sprintf(`{"done":{"id":%d,"error":"link closed"}}`, in.ID)))
+		return nil
+	}, StreamInput{Button: &ButtonInput{Button: ButtonAction}})
+	if err == nil || err.Error() != "link closed" {
+		t.Fatalf("lost hold error: %v", err)
 	}
 }

@@ -40,6 +40,9 @@ func (c *controller) send(ctx context.Context, path func(capture.Input) error, i
 		var err error
 		if it.host != nil {
 			err = it.host(ctx, path)
+		} else if it.device.Button == string(ButtonAction) {
+			// An agent may inspect the screen as soon as the hold finishes.
+			_, err = c.commandVia(ctx, path, it.device)
 		} else {
 			err = path(it.device)
 		}

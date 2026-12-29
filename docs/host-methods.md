@@ -2722,7 +2722,7 @@ Result:
 
 ## `screens.button`
 
-Tool (write): Press a hardware button on a simulator or emulator: home, back, recents, app_switcher, lock, siri, side, volume_up or volume_down (a watch's home is its Digital Crown), as the screen takes them (an error lists which). `screen` is an id from screens_list (a booted simulator or emulator).
+Tool (write): Press a hardware button on a simulator or emulator: home, back, recents, app_switcher, lock, siri, side, action, volume_up or volume_down. A watch's home is its Digital Crown. On supported iPhones, action holds the Action button for one second and runs its configured action, which may be a shortcut. An unsupported button returns the available buttons. `screen` is an id from screens_list (a booted simulator or emulator).
 
 Params:
 

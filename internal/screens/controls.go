@@ -389,11 +389,17 @@ func (c *controller) buttons() []HardwareButton {
 		return []HardwareButton{ButtonHome, ButtonBack, ButtonRecents, ButtonLock, ButtonVolumeUp, ButtonVolumeDown}
 	case c.d.Form == FormWatch:
 		return []HardwareButton{ButtonHome, ButtonSide}
-	case iosMajor(c.d.OS.Version) < 27:
-		return []HardwareButton{ButtonHome, ButtonAppSwitcher, ButtonLock, ButtonSiri, ButtonVolumeUp, ButtonVolumeDown}
 	}
-	// The rest are Indigo messages, which iOS 27 ignores.
-	return []HardwareButton{ButtonHome, ButtonAppSwitcher, ButtonVolumeUp, ButtonVolumeDown}
+	major := iosMajor(c.d.OS.Version)
+	buttons := make([]HardwareButton, 0, 7)
+	buttons = append(buttons, ButtonHome, ButtonAppSwitcher)
+	if major < 27 {
+		buttons = append(buttons, ButtonLock, ButtonSiri)
+	}
+	if major >= 26 && hasActionButton(c.d.Model) {
+		buttons = append(buttons, ButtonAction)
+	}
+	return append(buttons, ButtonVolumeUp, ButtonVolumeDown)
 }
 
 // supports refuses an action this screen doesn't take.

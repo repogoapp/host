@@ -171,13 +171,14 @@ const (
 	ButtonLock        HardwareButton = "lock"
 	ButtonSiri        HardwareButton = "siri"
 	ButtonSide        HardwareButton = "side"
+	ButtonAction      HardwareButton = "action"
 	ButtonVolumeUp    HardwareButton = "volume_up"
 	ButtonVolumeDown  HardwareButton = "volume_down"
 	ButtonMute        HardwareButton = "mute"
 )
 
 func (HardwareButton) Values() []string {
-	return []string{"home", "back", "recents", "app_switcher", "lock", "siri", "side",
+	return []string{"home", "back", "recents", "app_switcher", "lock", "siri", "side", "action",
 		"volume_up", "volume_down", "mute"}
 }
 

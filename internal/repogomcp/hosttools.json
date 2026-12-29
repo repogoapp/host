@@ -1298,7 +1298,7 @@
   {
     "name": "screens_button",
     "method": "screens.button",
-    "description": "Press a hardware button on a simulator or emulator: home, back, recents, app_switcher, lock, siri, side, volume_up or volume_down (a watch's home is its Digital Crown), as the screen takes them (an error lists which). `screen` is an id from screens_list (a booted simulator or emulator).",
+    "description": "Press a hardware button on a simulator or emulator: home, back, recents, app_switcher, lock, siri, side, action, volume_up or volume_down. A watch's home is its Digital Crown. On supported iPhones, action holds the Action button for one second and runs its configured action, which may be a shortcut. An unsupported button returns the available buttons. `screen` is an id from screens_list (a booted simulator or emulator).",
     "read_only": false,
     "mcp": true,
     "input_schema": {
