@@ -3,6 +3,7 @@ package chatlive
 import (
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/repogoapp/host/internal/agent"
@@ -285,6 +286,38 @@ func stopReason(event agent.Event) string {
 // between whole snapshots, pushes carry only what the text gained.
 const fullEvery = 5 * time.Second
 
+// A stream orders terminal frames with Stop and deltas with their base. Never
+// wait for a chat's lock or send to its watchers while holding Manager.mu.
+type chatStream struct {
+	chatID store.ChatID
+	users  int // includes waiters, under Manager.mu
+	mu     sync.Mutex
+	last   streamSent
+}
+
+func (m *Manager) lockStream(chatID store.ChatID) *chatStream {
+	m.mu.Lock()
+	s := m.streams[chatID]
+	if s == nil {
+		s = &chatStream{chatID: chatID}
+		m.streams[chatID] = s
+	}
+	s.users++
+	m.mu.Unlock()
+	s.mu.Lock()
+	return s
+}
+
+func (m *Manager) unlockStream(s *chatStream) {
+	m.mu.Lock()
+	s.users--
+	if s.users == 0 && s.last == (streamSent{}) {
+		delete(m.streams, s.chatID)
+	}
+	m.mu.Unlock()
+	s.mu.Unlock()
+}
+
 // streamSent is what a chat's last push left its watchers holding.
 type streamSent struct {
 	turnID string
@@ -296,19 +329,24 @@ type streamSent struct {
 // room's state. It only grows within a turn, so a push sends what it gained;
 // a turn's first and last push, and one every fullEvery, send all of it.
 func (m *Manager) pushStream(chatID store.ChatID, snapshot Streaming) {
+	s := m.lockStream(chatID)
+	defer m.unlockStream(s)
+	m.publishStream(s, snapshot)
+}
+
+// publishStream holds the chat's lock through delivery so offsets stay in order.
+func (m *Manager) publishStream(s *chatStream, snapshot Streaming) {
 	// A recap is for the chat list and the voice agent; the chat never draws it.
 	snapshot.Text = turnsummary.Visible(snapshot.Text, snapshot.Done)
-	snapshot.ChatID = string(chatID)
-	m.streamMu.Lock()
-	defer m.streamMu.Unlock()
+	snapshot.ChatID = string(s.chatID)
 	now := m.now()
-	prev, ok := m.streamSent[chatID]
-	if ok && prev.turnID == snapshot.TurnID && !snapshot.Done && len(snapshot.Text) >= prev.bytes && now.Sub(prev.fullAt) < fullEvery {
+	prev := s.last
+	if prev != (streamSent{}) && prev.turnID == snapshot.TurnID && !snapshot.Done && len(snapshot.Text) >= prev.bytes && now.Sub(prev.fullAt) < fullEvery {
 		snapshot.delta, snapshot.from = true, prev.bytes
 	} else {
 		prev.fullAt = now
 	}
-	sent := m.emit.Publish(chatRoom(chatID), snapshot, func(cur emit.Event, ok bool) emit.Verdict {
+	sent := m.emit.Publish(chatRoom(s.chatID), snapshot, func(cur emit.Event, ok bool) emit.Verdict {
 		// A closing snapshot for another turn than the room's must not clear
 		// the one that is.
 		if snapshot.Done && ok && cur.(Streaming).TurnID != snapshot.TurnID {
@@ -318,9 +356,9 @@ func (m *Manager) pushStream(chatID store.ChatID, snapshot Streaming) {
 	})
 	switch {
 	case snapshot.Done:
-		delete(m.streamSent, chatID)
+		s.last = streamSent{}
 	case sent:
-		m.streamSent[chatID] = streamSent{turnID: snapshot.TurnID, bytes: len(snapshot.Text), fullAt: prev.fullAt}
+		s.last = streamSent{turnID: snapshot.TurnID, bytes: len(snapshot.Text), fullAt: prev.fullAt}
 	}
 }
 

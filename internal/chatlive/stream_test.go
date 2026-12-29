@@ -353,6 +353,40 @@ func TestNextTurnWaitsForThePreviousFinalPush(t *testing.T) {
 	}
 }
 
+// A queued publisher must keep the same lock across the closing push. The new
+// turn starts whole, then sends deltas, and the last close frees the lock.
+func TestStreamHandOff(t *testing.T) {
+	m, _, cap, _ := streamHarness(t)
+	const chat = "claude:s1"
+	s := m.lockStream(chat)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		m.pushStream(chat, Streaming{TurnID: "next", Text: "new"})
+	}()
+	testwait.For(t, "a waiting publisher", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return s.users == 2
+	})
+	m.publishStream(s, Streaming{TurnID: "prior", Text: "old", Done: true})
+	m.unlockStream(s)
+	select {
+	case <-done:
+	case <-time.After(testwait.Timeout):
+		t.Fatal("the waiting publisher never resumed")
+	}
+	m.pushStream(chat, Streaming{TurnID: "next", Text: "new text"})
+	m.pushStream(chat, Streaming{TurnID: "next", Text: "new text", Done: true})
+	raw, gaps := cap.sent()
+	if gaps != 0 || len(raw) != 4 || !raw[0].Done || raw[1].Offset != nil || raw[2].Offset == nil || *raw[2].Offset != 3 || !raw[3].Done {
+		t.Fatalf("pushes out of order or missing their base: %+v", raw)
+	}
+	if len(m.streams) != 0 {
+		t.Fatal("kept a finished chat's stream")
+	}
+}
+
 // Between whole snapshots a push carries only what the text gained, at the
 // offset the phone's copy ends; the first and last push are whole.
 func TestStreamSendsWhatTheTextGained(t *testing.T) {

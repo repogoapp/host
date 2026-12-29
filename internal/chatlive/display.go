@@ -55,10 +55,10 @@ func (m *Manager) Display(f notify.DisplayFrame) {
 	chatID := store.ChatID(agent.ChatID(f.Agent, f.SessionID))
 	turnID := cmp.Or(f.PromptID, f.TurnID)
 
-	m.displayMu.Lock()
-	defer m.displayMu.Unlock()
+	stream := m.lockStream(chatID)
+	defer m.unlockStream(stream)
 	m.mu.Lock()
-	t, ok := m.openDisplayLocked(chatID, turnID, f.At)
+	t, ok := m.openDisplayLocked(stream, turnID, f.At)
 	if !ok {
 		m.mu.Unlock()
 		return
@@ -111,13 +111,14 @@ func (m *Manager) Display(f notify.DisplayFrame) {
 	m.log.Debug("chatlive: display frame", "chat", chatID, "turn", turnID,
 		"message", f.MessageID, "index", f.Index, "final", f.Final,
 		"chars", len(text), "watchers", watchers)
-	m.pushStream(chatID, Streaming{TurnID: turnID, Text: text, streamTiming: timing})
+	m.publishStream(stream, Streaming{TurnID: turnID, Text: text, streamTiming: timing})
 }
 
 // openDisplayLocked returns the chat's terminal turn, closing a different open
 // one first; false when the turn relay already streams this chat or the turn
-// is stopped. Called with m.displayMu and m.mu held; may retake m.mu.
-func (m *Manager) openDisplayLocked(chatID store.ChatID, turnID string, at time.Time) (*displayTurn, bool) {
+// is stopped. Holds the stream lock and m.mu; may retake m.mu.
+func (m *Manager) openDisplayLocked(stream *chatStream, turnID string, at time.Time) (*displayTurn, bool) {
+	chatID := stream.chatID
 	if m.streaming[chatID] != nil || m.displayDone[chatID] == turnID {
 		return nil, false
 	}
@@ -127,7 +128,7 @@ func (m *Manager) openDisplayLocked(chatID store.ChatID, turnID string, at time.
 		m.displayDone[chatID] = old.turnID
 		m.mu.Unlock()
 		old.timing.EndedAt = at.UnixMilli()
-		m.pushStream(chatID, Streaming{TurnID: old.turnID, Text: old.text.String(), Done: true, streamTiming: old.timing})
+		m.publishStream(stream, Streaming{TurnID: old.turnID, Text: old.text.String(), Done: true, streamTiming: old.timing})
 		m.mu.Lock()
 		t = nil
 	}
@@ -146,29 +147,29 @@ func (m *Manager) startDisplay(chatID store.ChatID, turnID string, at time.Time)
 	if turnID == "" {
 		return
 	}
-	m.displayMu.Lock()
-	defer m.displayMu.Unlock()
+	stream := m.lockStream(chatID)
+	defer m.unlockStream(stream)
 	m.mu.Lock()
-	t, ok := m.openDisplayLocked(chatID, turnID, at)
+	t, ok := m.openDisplayLocked(stream, turnID, at)
 	if !ok {
 		m.mu.Unlock()
 		return
 	}
 	timing, text := t.timing, t.text.String()
 	m.mu.Unlock()
-	m.pushStream(chatID, Streaming{TurnID: turnID, Text: text, streamTiming: timing})
+	m.publishStream(stream, Streaming{TurnID: turnID, Text: text, streamTiming: timing})
 }
 
 // noteDisplayWork marks a tool starting as the first sign of work, so the
 // header reads "Working". With open it opens a missing turn: a tool about to
 // run proves the turn is running; one that finished does not.
 func (m *Manager) noteDisplayWork(chatID store.ChatID, turnID string, at time.Time, open bool) {
-	m.displayMu.Lock()
-	defer m.displayMu.Unlock()
+	stream := m.lockStream(chatID)
+	defer m.unlockStream(stream)
 	m.mu.Lock()
 	t, ok := m.display[chatID]
 	if !ok && open && turnID != "" {
-		t, ok = m.openDisplayLocked(chatID, turnID, at)
+		t, ok = m.openDisplayLocked(stream, turnID, at)
 	}
 	if !ok || !t.timing.noteFirstFrame(at.UnixMilli()) {
 		m.mu.Unlock()
@@ -177,15 +178,15 @@ func (m *Manager) noteDisplayWork(chatID store.ChatID, turnID string, at time.Ti
 	t.lastAt = at
 	timing, turnID, text := t.timing, t.turnID, t.text.String()
 	m.mu.Unlock()
-	m.pushStream(chatID, Streaming{TurnID: turnID, Text: text, streamTiming: timing})
+	m.publishStream(stream, Streaming{TurnID: turnID, Text: text, streamTiming: timing})
 }
 
 // finishDisplay sends the closing snapshot for a terminal turn. `at` is the
 // hook's own stamp, so durations are host time against host time. stopped
 // (a Stop hook, not quiet) keeps the turn from reopening. Returns its final message.
 func (m *Manager) finishDisplay(chatID store.ChatID, at time.Time, stopReason string, stopped bool) string {
-	m.displayMu.Lock()
-	defer m.displayMu.Unlock()
+	stream := m.lockStream(chatID)
+	defer m.unlockStream(stream)
 	m.mu.Lock()
 	t, ok := m.display[chatID]
 	if ok {
@@ -198,7 +199,7 @@ func (m *Manager) finishDisplay(chatID store.ChatID, at time.Time, stopReason st
 	if ok {
 		t.timing.EndedAt = at.UnixMilli()
 		t.timing.StopReason = stopReason
-		m.pushStream(chatID, Streaming{TurnID: t.turnID, Text: t.text.String(), Done: true, streamTiming: t.timing})
+		m.publishStream(stream, Streaming{TurnID: t.turnID, Text: t.text.String(), Done: true, streamTiming: t.timing})
 		return t.final.String()
 	}
 	return ""

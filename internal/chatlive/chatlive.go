@@ -88,17 +88,12 @@ type Manager struct {
 	// gets at once rather than after the next token.
 	emit *emit.Emitter
 
-	// Held from reading a terminal turn's text to publishing it, so a frame
-	// read before Stop cannot be published after Stop's closing snapshot.
-	displayMu sync.Mutex
-
-	// Held from choosing a streaming push's delta to publishing it, so pushes
-	// reach a chat's watchers in the order their offsets assume.
-	streamMu   sync.Mutex
-	streamSent map[store.ChatID]streamSent
-	now        func() time.Time
+	now func() time.Time
 
 	mu sync.Mutex
+
+	// Each chat orders its own snapshots, even when a watcher stops reading.
+	streams map[store.ChatID]*chatStream
 
 	// Held from reading a chat's subagent calls to sending them; sendSubagents.
 	subagentsMu sync.Mutex
@@ -173,7 +168,7 @@ func New(ctx context.Context, d Deps) *Manager {
 		subs:        map[device.ID]map[store.ChatID]struct{}{},
 		watches:     map[store.ChatID]*watch{},
 		toolWatches: map[device.ID]map[store.ChatID]map[string]uint64{},
-		streamSent:  map[store.ChatID]streamSent{},
+		streams:     map[store.ChatID]*chatStream{},
 		now:         time.Now,
 		streaming:   map[store.ChatID]chan struct{}{},
 		display:     map[store.ChatID]*displayTurn{},
