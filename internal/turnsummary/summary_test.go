@@ -17,7 +17,14 @@ func TestTextTakesTheRecapElseTheOpening(t *testing.T) {
 		{"recap in code", "Look:\n\n```\n<recap>in code</recap>\n```", "Look:"},
 		{"blockquote is prose", "Hi.\n\n> outer\n> > inner", "Hi. outer inner"},
 		{"links and images", "See [the plan](https://x.y/p) and ![shot](a.png).", "See the plan and shot."},
-		{"headings and lists", "## Title\n\n1. first\n* second", "Title first second"},
+		{"headings and lists", "## Title\n\n1. first\n* second", "first second"},
+		{"only a heading", "## Title\n", "Title"},
+		{"the first paragraph only", "Fixed the login bug; all of the tests pass.\n\nThe token was stale.", "Fixed the login bug; all of the tests pass."},
+		{"a short opening takes the next", "Done.\n\nNothing is pushed.", "Done. Nothing is pushed."},
+		{"a table ends it", "Two commits.\n\n| a | b |\n|---|---|\n\nMore.", "Two commits."},
+		{"a table under its line", "Two commits:\n| a | b |\n|---|---|", "Two commits:"},
+		{"a rule is passed over", "Done.\n\n---\n\nNothing is pushed.", "Done. Nothing is pushed."},
+		{"only a table", "| a | b |", "| a | b |"},
 		{"only a ui fence", "```ui\n<Text>hi</Text>\n```", ""},
 		{"empty", "  \n", ""},
 		{"unclosed fence", "Text.\n\n```ui\n<Text>", "Text."},
@@ -26,6 +33,12 @@ func TestTextTakesTheRecapElseTheOpening(t *testing.T) {
 		if got := Text(c.message); got != c.want {
 			t.Errorf("%s: Text = %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+func TestProseIsTheWholeMessage(t *testing.T) {
+	if got := Prose("I need your phone for a moment, when you have it.\n\nOpen **Settings**.\n\n```sh\nls\n```"); got != "I need your phone for a moment, when you have it. Open Settings." {
+		t.Fatalf("Prose = %q", got)
 	}
 }
 

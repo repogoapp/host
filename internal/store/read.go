@@ -79,7 +79,7 @@ type Chat struct {
 	LastTurnStartedAt  *int64           `json:"last_turn_started_at"`
 	LastTurnFinishedAt *int64           `json:"last_turn_finished_at"`
 
-	// The newest turn's recap, else its final message's opening: the inbox row's line.
+	// The newest turn's summary, its final message's opening: the inbox row's line.
 	Summary string `json:"summary,omitempty"`
 
 	// Derived from the newest saved user event for the inbox preview.

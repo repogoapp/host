@@ -63,7 +63,7 @@ func TestClipDoesNotReceiveUnsupportedInstructions(t *testing.T) {
 			t.Errorf("Clip receives unsupported instructions: %s", marker)
 		}
 	}
-	if !strings.Contains(prompt, "# Replying in RepoGo") || !strings.Contains(prompt, "short recap") {
+	if !strings.Contains(prompt, "# Replying in RepoGo") || !strings.Contains(prompt, "Start your final message") {
 		t.Error("Clip lacks shared response rules")
 	}
 	if !strings.Contains(prompt, "- Files and folders:") {

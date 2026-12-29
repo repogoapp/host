@@ -178,8 +178,8 @@ type Attention struct {
 	// The call a resolved approval answered.
 	CallID string `json:"call_id,omitempty"`
 	Error  string `json:"error,omitempty"`
-	// The turn's summary: turnsummary.Text of its final message, or of the one
-	// an AttentionMessage is about.
+	// The turn's summary: turnsummary.Text of its final message, or all the
+	// prose of the one an AttentionMessage is about.
 	Summary string `json:"summary,omitempty"`
 	// False for a turn in the user's terminal: turns.respond cannot reach it.
 	// An ended turn that is answerable gets the chat's composer in the phone's alert.

@@ -1,16 +1,22 @@
-// Package turnsummary extracts the recap for chat lists, voice and alerts,
-// falling back to the final message's opening. Strip and Visible keep the
-// recap out of the text the chat draws.
+// Package turnsummary takes a turn's summary for chat lists, voice and alerts
+// from its final message: the opening paragraph agents are asked to start
+// with. A transcript may hold a <recap> tag instead, which is the summary where
+// it is found; Strip and Visible keep it out of the text the chat draws.
 package turnsummary
 
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // MaxChars caps a summary, ellipsis included: room for a short recap, while
 // a list row clips it at its own width.
 const MaxChars = 600
+
+// minOpening is the shortest opening that stands alone: "Done." takes the
+// paragraph after it too.
+const minOpening = 40
 
 const (
 	openTag  = "<recap>"
@@ -18,11 +24,44 @@ const (
 )
 
 // Text is the summary of an agent's final message: its recap when it has one,
-// else its opening prose. Plain text on one line; "" for a message with no prose.
+// else its opening paragraph. Plain text on one line; "" for a message with no
+// prose.
 func Text(message string) string {
 	if _, recap, ok := Split(message); ok {
 		return plain(strings.Split(recap, "\n"))
 	}
+	if text := opening(message); text != "" {
+		return text
+	}
+	return Prose(message)
+}
+
+// opening is the message's first paragraph, and the next ones while it is
+// shorter than minOpening. Headings are passed over, and a table ends it.
+func opening(message string) string {
+	var lines []string
+	for _, b := range parse(message) {
+		if b.kind == fence {
+			continue
+		}
+		for _, line := range b.lines {
+			if tableRow.MatchString(line) {
+				return plain(lines)
+			}
+			if !heading.MatchString(line) {
+				lines = append(lines, line)
+			}
+		}
+		if text := plain(lines); utf8.RuneCountInString(text) >= minOpening {
+			return text
+		}
+	}
+	return plain(lines)
+}
+
+// Prose is all of a message's text outside code fences, as Text writes it: for
+// a message that isn't a turn's final one, so has no opening to rely on.
+func Prose(message string) string {
 	var prose []string
 	for _, b := range parse(message) {
 		if b.kind != fence {
@@ -267,6 +306,12 @@ func parse(text string) []block {
 	}
 	return blocks
 }
+
+var (
+	tableRow = regexp.MustCompile(`^ {0,3}\|`)
+	// heading is a heading, or a rule.
+	heading = regexp.MustCompile(`^ {0,3}(#{1,6}\s|([-*_][ \t]*){3,}$)`)
+)
 
 var (
 	image      = regexp.MustCompile(`!\[([^\]]*)\]\([^)]*\)`)

@@ -165,7 +165,7 @@ type streamState struct {
 	// no message boundary, and the file tail saves them as separate blocks.
 	breakPending bool
 	// final is the turn's last message so far, kept whole past the display
-	// cap: its end is the recap the turn's summary reads.
+	// cap: the turn's summary reads it, and a recap sits at its end.
 	final strings.Builder
 
 	// The first token tells the user anything is happening, so it does not
@@ -235,7 +235,7 @@ func (st *streamState) apply(event agent.Event) bool {
 	case agent.EventMessage:
 		st.breakPending = true
 		m.attend(Attention{ChatID: string(chatID), TurnID: turnID, Kind: AttentionMessage,
-			Summary: turnsummary.Text(event.Text), Answerable: true})
+			Summary: turnsummary.Prose(event.Text), Answerable: true})
 
 	case agent.EventApprovalRequested:
 		// A delayed approval is indistinguishable from a hung agent.
@@ -296,7 +296,7 @@ type streamSent struct {
 // room's state. It only grows within a turn, so a push sends what it gained;
 // a turn's first and last push, and one every fullEvery, send all of it.
 func (m *Manager) pushStream(chatID store.ChatID, snapshot Streaming) {
-	// The recap is for the chat list and the voice agent; the chat never draws it.
+	// A recap is for the chat list and the voice agent; the chat never draws it.
 	snapshot.Text = turnsummary.Visible(snapshot.Text, snapshot.Done)
 	snapshot.ChatID = string(chatID)
 	m.streamMu.Lock()

@@ -241,7 +241,7 @@ func (b *Builder) Messages(kind agent.Kind, rows []store.Message) []Message {
 	for i, m := range rows {
 		out[i] = Message{Index: m.Index, Kind: m.Kind, Turn: m.Turn, Text: m.Text, At: m.At}
 		if m.Kind == string(agent.EventText) {
-			// The recap is for the chat list and the voice agent, not the chat.
+			// A recap is for the chat list and the voice agent, not the chat.
 			out[i].Text = turnsummary.Strip(m.Text)
 		}
 		if m.Kind == string(agent.EventChatEvent) {

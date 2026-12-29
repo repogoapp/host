@@ -416,7 +416,7 @@ Example:
   </Route>
 </Router>
 ```
-Example, after a recap:
+Example, at the end of a reply:
 ```ui
 <List>
   <Section label="Next">
