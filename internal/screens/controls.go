@@ -393,7 +393,7 @@ func (c *controller) buttons() []HardwareButton {
 		return []HardwareButton{ButtonHome, ButtonAppSwitcher, ButtonLock, ButtonSiri, ButtonVolumeUp, ButtonVolumeDown}
 	}
 	// The rest are Indigo messages, which iOS 27 ignores.
-	return []HardwareButton{ButtonHome, ButtonAppSwitcher}
+	return []HardwareButton{ButtonHome, ButtonAppSwitcher, ButtonVolumeUp, ButtonVolumeDown}
 }
 
 // supports refuses an action this screen doesn't take.

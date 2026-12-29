@@ -102,6 +102,7 @@ const (
 	ActionMemoryWarning  = "memory_warning"  //
 	ActionSlowAnimations = "slow_animations" // Value: on or off
 	ActionFold           = "fold"            // Value: closed, open, book or laptop (a foldable's pose)
+	ActionVolume         = "volume"          // Value: volume_up or volume_down, through dtuhidd
 	ActionAppSwitcher    = "app_switcher"    // the app switcher; Value SwitcherPress presses Home twice, else Home twice through dtuhidd, else the swipe
 	ActionKeyframe       = "keyframe"        // the next frame a keyframe, sent even if the screen is still
 	ActionVideo          = "video"           // video from now on: the app can't show the shared surface
@@ -394,6 +395,18 @@ func play(in Input) error {
 		})
 	case ActionMemoryWarning:
 		memoryWarning()
+	case ActionVolume:
+		usage := 233
+		switch in.Value {
+		case "volume_up":
+		case "volume_down":
+			usage = 234
+		default:
+			return fmt.Errorf("unknown volume button %q", in.Value)
+		}
+		if !serviceButton(consumerPage, usage, 80) {
+			return fmt.Errorf("couldn't send the volume button to the simulator")
+		}
 	case ActionAppSwitcher:
 		switch {
 		case in.Value == SwitcherPress:

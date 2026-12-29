@@ -562,6 +562,9 @@ func (c *controller) button(b HardwareButton) []item {
 		return nil
 	}
 	switch {
+	case (b == ButtonVolumeUp || b == ButtonVolumeDown) && c.d.Platform == PlatformIOS && iosMajor(c.d.OS.Version) >= 27:
+		// iOS 27 accepts volume through dtuhidd but ignores the Indigo button.
+		return []item{{device: capture.Input{Action: capture.ActionVolume, Value: string(b)}}}
 	case b == ButtonAppSwitcher && c.d.Platform == PlatformIOS:
 		// Home pressed twice where iOS still takes Indigo's button; from
 		// iOS 26, which drops it, Home twice through dtuhidd, or the swipe up

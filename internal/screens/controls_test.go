@@ -183,6 +183,25 @@ func TestSplitTypeableKeepsOrder(t *testing.T) {
 	}
 }
 
+func TestVolumeButtonsUseTheSimulatorButtonServiceFromIOS27(t *testing.T) {
+	for _, version := range []string{"26.5", "27.0", "27.2"} {
+		c, _ := testController(Screen{Kind: KindSimulator, Platform: PlatformIOS, OS: OS{Name: "iOS", Version: version}})
+		for _, b := range []HardwareButton{ButtonVolumeUp, ButtonVolumeDown} {
+			got := c.translate(StreamInput{Button: &ButtonInput{Button: b}})
+			if len(got) != 1 || got[0].host != nil {
+				t.Fatalf("iOS %s %s: %+v", version, b, got)
+			}
+			want := capture.Input{Action: capture.ActionVolume, Value: string(b)}
+			if version == "26.5" {
+				want = capture.Input{Button: string(b)}
+			}
+			if got[0].device != want {
+				t.Fatalf("iOS %s %s: got %+v, want %+v", version, b, got[0].device, want)
+			}
+		}
+	}
+}
+
 func TestIOS27OffersTypingOnlyWithUniversalHID(t *testing.T) {
 	c, _ := testController(Screen{Kind: KindSimulator, Platform: PlatformIOS, OS: OS{Name: "iOS", Version: "27.0"}})
 	if !c.universalHID() {
@@ -191,7 +210,7 @@ func TestIOS27OffersTypingOnlyWithUniversalHID(t *testing.T) {
 	if slices.Contains(c.controls(), ControlText) != capture.UniversalHID {
 		t.Fatalf("controls %v: text offered without the bridge, or missing with it", c.controls())
 	}
-	for _, b := range []HardwareButton{ButtonLock, ButtonVolumeUp, ButtonSiri} {
+	for _, b := range []HardwareButton{ButtonLock, ButtonSiri} {
 		if slices.Contains(c.buttons(), b) {
 			t.Fatalf("buttons %v offer %s, which iOS 27 ignores", c.buttons(), b)
 		}
