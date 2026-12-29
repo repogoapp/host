@@ -112,34 +112,86 @@ var methodExports = map[string]bool{
 }
 
 // appOnlyExports are the methods only the full iOS app names, never the App
-// Clip. HostContract holds the rest; these and the types only they use go to
-// the app's own target (AppMethods), so the Clip, which links HostContract
-// whole, doesn't carry them. A method the Clip starts to name leaves this list.
+// Clip. HostContract holds the rest; these, the app's own events
+// (appOnlyEvents) and the types only they use go to HostAppContract
+// (AppMethods), a target the Clip never links, so it doesn't carry them. A
+// method the Clip starts to name leaves this list.
 var appOnlyExports = map[string]bool{
+	"agents.list": true,
+
 	"approvals.list": true, "approvals.answer": true,
 
 	"apps.list": true, "apps.unwatch": true, "apps.icon": true, "apps.open": true, "apps.run": true,
+
+	"assistants.list": true, "assistants.get": true, "assistants.start": true, "assistants.listen": true, "assistants.stop": true,
 
 	"browser.pending": true, "browser.respond": true,
 
 	"catalog.read": true,
 
-	"fs.replace": true, "fs.render_swiftui": true,
+	"connect.list": true,
 
-	"projects.hints": true,
+	"env.read": true,
 
-	"screens.captures.list": true, "screens.captures.delete": true,
+	"env.sources.list": true, "env.sources.set": true, "env.sources.remove": true,
 
-	"mcp.tokens": true, "mcp.delete_token": true, "mcp.sign_ins": true, "mcp.approve_sign_in": true,
+	"fs.locate": true, "fs.replace": true, "fs.render_swiftui": true,
+
+	"host.ping": true,
+
+	"mcp.list": true, "mcp.rename": true, "mcp.set_enabled": true, "mcp.remove": true,
+	"mcp.call": true, "mcp.tokens": true, "mcp.delete_token": true, "mcp.sign_ins": true, "mcp.approve_sign_in": true,
 	"mcp.deny_sign_in": true, "mcp.sign_in_tools": true, "mcp.sign_in_status": true, "mcp.token_tools": true,
 	"mcp.set_token_tools": true, "mcp.set_token_mode": true,
 
-	"plugins.list": true, "plugins.get": true, "plugins.keys": true, "plugins.create_key": true,
-	"plugins.delete_key": true,
+	"plugins.list": true, "plugins.get": true, "plugins.logs": true, "plugins.call": true, "plugins.subscribe": true,
+	"plugins.unsubscribe": true, "plugins.keys": true, "plugins.create_key": true, "plugins.delete_key": true,
+
+	"projects.hints": true,
+
+	"schedules.list": true, "schedules.save": true, "schedules.delete": true,
+
+	"screens.list": true, "screens.boot": true, "screens.shutdown": true, "screens.view": true,
+	"screens.leave": true, "screens.set": true, "screens.rotate": true, "screens.open_url": true,
+	"screens.location": true, "screens.push": true, "screens.shake": true, "screens.memory_warning": true,
+	"screens.screenshot": true, "screens.recording.start": true, "screens.recording.stop": true,
+	"screens.captures.list": true, "screens.captures.delete": true,
+
+	"screens.desktop.unlock":       true,
+	"screens.desktop.switch_space": true, "screens.desktop.open_app": true, "screens.desktop.quit_app": true,
+	"screens.desktop.focus_window": true, "screens.desktop.press_window_button": true, "screens.desktop.tile_window": true,
+	"screens.desktop.launchpad": true, "screens.desktop.icons": true,
 
 	"tools.accounts": true, "tools.select_account": true, "tools.rename_account": true,
 	"tools.remove_account": true,
+
+	"tunnels.open": true, "tunnels.close": true, "tunnels.list": true,
+
+	"uploads.write": true, "uploads.remove": true,
+
+	"usage.history": true, "usage.time": true, "usage.record_time": true,
 }
+
+// appOnlyEvents are the events only the full iOS app subscribes to, never the
+// App Clip: with the types only they reach, they go to HostAppContract beside
+// the app's own methods. An event the Clip starts to watch leaves this list.
+var appOnlyEvents = map[string]bool{
+	"approvals.changed": true, "apps.changed": true, "assistants.changed": true,
+	"mcp.changed": true, "mcp.sign_in_completed": true, "mcp.sign_in_started": true, "mcp.sign_in_answered": true,
+	"plugins.data": true, "plugins.logged": true, "schedules.changed": true,
+	"screens.changed": true, "screens.view_changed": true, "screens.desktop_changed": true,
+	"tools.accounts_changed": true, "tunnels.changed": true,
+}
+
+// appOnlyWire are the families whose stream types (rpc.WireIn, rpc.WireOut)
+// only the full app and the watch read.
+var appOnlyWire = map[string]bool{"screens": true}
+
+// sharedEvent picks HostContract's events: the exported ones, less the app's own.
+func sharedEvent(method string) bool { return EventExports[method] != "" && !appOnlyEvents[method] }
+
+// sharedWire picks the stream types HostContract holds.
+func sharedWire(t reflect.Type) bool { return !appOnlyWire[typeFamilies[t.PkgPath()]] }
 
 // sharedExport picks HostContract's methods: the phone's, less the app's own.
 func sharedExport(name string) bool { return methodExports[name] && !appOnlyExports[name] }
@@ -152,6 +204,13 @@ type memberLine struct{ namespace, text string }
 // constant by wire name. exported picks the methods; nil takes
 // methodExports, the phone's.
 func methodsGen(specs []rpc.Spec, exported func(string) bool) (*swiftGen, *swiftGen, map[string]string, map[string]memberLine) {
+	return methodsGenFor(specs, exported, false)
+}
+
+// methodsGenFor is methodsGen; shared leaves out what HostContract doesn't
+// hold: the app's own stream types, and it owns the types only the app's own
+// events would otherwise own.
+func methodsGenFor(specs []rpc.Spec, exported func(string) bool, shared bool) (*swiftGen, *swiftGen, map[string]string, map[string]memberLine) {
 	if exported == nil {
 		exported = func(name string) bool { return methodExports[name] }
 	}
@@ -168,6 +227,9 @@ func methodsGen(specs []rpc.Spec, exported func(string) bool) (*swiftGen, *swift
 		}
 	}
 	wireIn, wireOut := rpc.WireTypes()
+	if shared {
+		wireIn, wireOut = filterTypes(wireIn, sharedWire), filterTypes(wireOut, sharedWire)
+	}
 	for _, t := range wireIn {
 		g.collect(t, map[reflect.Type]bool{})
 		g.markDir(t, encodes)
@@ -177,7 +239,7 @@ func methodsGen(specs []rpc.Spec, exported func(string) bool) (*swiftGen, *swift
 		g.markDir(t, decodes)
 	}
 	g.assignNames()
-	events := eventGenerator(hostemit.Catalog())
+	events := eventGenerator(hostemit.Catalog(), nil)
 	for typ, name := range events.names {
 		g.names[typ] = name
 	}
@@ -210,7 +272,11 @@ func methodsGen(specs []rpc.Spec, exported func(string) bool) (*swiftGen, *swift
 		g.typeRef(t, "")
 	}
 	g.drain()
-	for _, name := range events.names {
+	owned := events.bodies
+	if shared {
+		owned = eventGenerator(hostemit.Catalog(), sharedEvent).bodies
+	}
+	for name := range owned {
 		delete(g.bodies, name)
 	}
 	for name := range appOnlyExports {
@@ -219,6 +285,16 @@ func methodsGen(specs []rpc.Spec, exported func(string) bool) (*swiftGen, *swift
 		}
 	}
 	return g, events, members, lines
+}
+
+func filterTypes(types []reflect.Type, keep func(reflect.Type) bool) []reflect.Type {
+	var out []reflect.Type
+	for _, t := range types {
+		if keep(t) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // withBodies adds each type's body to its family's members, but for the
@@ -237,7 +313,7 @@ func withBodies(g *swiftGen, members map[string]string) {
 // Methods is HostContract's HostAPI.swift: every exported method but the
 // full app's own (AppMethods), with the namespaces of all of them.
 func Methods(specs []rpc.Spec) string {
-	g, events, members, _ := methodsGen(specs, sharedExport)
+	g, events, members, _ := methodsGenFor(specs, sharedExport, true)
 	withBodies(g, members)
 	all, _, allMembers, _ := methodsGen(specs, nil)
 	withBodies(all, allMembers)
@@ -276,11 +352,14 @@ func Methods(specs []rpc.Spec) string {
 	return b.String()
 }
 
-// AppMethods is the full app's own methods (appOnlyExports) and the types only
-// they use, as extensions of HostContract's namespaces, for the app's target.
+// AppMethods is HostAppContract's HostAPI+App.swift: the full app's own methods
+// (appOnlyExports) and events (appOnlyEvents) with the types only they use,
+// as extensions of HostContract's namespaces.
 func AppMethods(specs []rpc.Spec) string {
-	shared, _, _, _ := methodsGen(specs, sharedExport)
-	all, _, _, lines := methodsGen(specs, nil)
+	shared, _, _, _ := methodsGenFor(specs, sharedExport, true)
+	all, events, _, lines := methodsGen(specs, nil)
+	catalog := hostemit.Catalog()
+	sharedEvents := eventGenerator(catalog, sharedEvent).bodies
 	members := map[string]string{}
 	for _, s := range specs {
 		if line, ok := lines[s.Name]; ok && appOnlyExports[s.Name] {
@@ -290,7 +369,7 @@ func AppMethods(specs []rpc.Spec) string {
 	for _, name := range all.order {
 		body, ok := all.bodies[name]
 		if !ok {
-			continue // the event file owns it
+			continue // an event owns it
 		}
 		if sharedBody, ok := shared.bodies[name]; ok {
 			if sharedBody != body {
@@ -301,6 +380,22 @@ func AppMethods(specs []rpc.Spec) string {
 		family, _, _ := strings.Cut(name, ".")
 		members[family] += "\n" + body
 	}
+	// What only the app's own events reach, in the events file's order.
+	names := make([]string, 0, len(events.bodies))
+	for name := range events.bodies {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if _, ok := sharedEvents[name]; ok {
+			continue // HostEvents.swift
+		}
+		if _, ok := shared.bodies[name]; ok {
+			continue // a shared method uses it: HostAPI.swift
+		}
+		family, _, _ := strings.Cut(name, ".")
+		members[family] += "\n" + events.bodies[name]
+	}
 	families := make([]string, 0, len(members))
 	for family := range members {
 		families = append(families, family)
@@ -308,11 +403,23 @@ func AppMethods(specs []rpc.Spec) string {
 	sort.Strings(families)
 	var b strings.Builder
 	b.WriteString("// Generated by `go test ./internal/rpc/conformance -update` in apps/host. Do not edit.\n")
-	b.WriteString("// The full app's own host methods (clientcontract.appOnlyExports), kept out of\n")
-	b.WriteString("// HostContract so the App Clip doesn't carry them.\n\nimport Foundation\nimport HostContract\n\n")
+	b.WriteString("// The full app's own host methods and events (clientcontract.appOnlyExports,\n")
+	b.WriteString("// appOnlyEvents), kept out of HostContract so the App Clip doesn't carry them.\n\nimport Foundation\nimport HostContract\n\n")
 	b.WriteString(swiftAppKey)
 	for _, family := range families {
 		fmt.Fprintf(&b, "\nextension HostAPI.%s {\n%s}\n", family, members[family])
+	}
+	for _, ev := range catalog {
+		name, ok := EventExports[ev.Method()]
+		if !ok || !appOnlyEvents[ev.Method()] {
+			continue
+		}
+		_, inEvents := sharedEvents[name]
+		_, inMethods := shared.bodies[name]
+		if inEvents || inMethods {
+			panic("app-only Swift event's type is HostContract's, so the event is too: " + ev.Method())
+		}
+		fmt.Fprintf(&b, "\nextension HostAPI.%s: HostEvent {\n  public static let method = %q\n}\n", name, ev.Method())
 	}
 	return b.String()
 }
@@ -1115,7 +1222,13 @@ var EventExports = map[string]string{
 	"plugins.logged":          "Plugins.Logged",
 }
 
-func eventGenerator(catalog []hostemit.Event) *swiftGen {
+// eventGenerator generates the exported events' types. Every exported event
+// names its types, so a name never depends on the split; include picks the
+// events whose types are written, nil taking them all.
+func eventGenerator(catalog []hostemit.Event, include func(string) bool) *swiftGen {
+	if include == nil {
+		include = func(string) bool { return true }
+	}
 	g := &swiftGen{names: map[reflect.Type]string{}, dirs: map[reflect.Type]int{}}
 	found := map[string]bool{}
 	for _, ev := range catalog {
@@ -1141,6 +1254,10 @@ func eventGenerator(catalog []hostemit.Event) *swiftGen {
 			if typ.NumField() == 1 && typ.Field(0).Anonymous {
 				g.names[typ.Field(0).Type] = name
 			}
+		}
+	}
+	for _, ev := range catalog {
+		if name, ok := EventExports[ev.Method()]; ok && include(ev.Method()) {
 			g.typeRef(reflect.TypeOf(ev), name)
 		}
 	}
@@ -1151,9 +1268,11 @@ func eventGenerator(catalog []hostemit.Event) *swiftGen {
 // EventFamilies preserve wire order when a consumer needs several event kinds.
 var EventFamilies = map[string]bool{"terminals": true, "forward": true, "chats": true}
 
-// Events owns shared snapshot types so a method and its push use one shape.
+// Events is HostContract's HostEvents.swift: every exported event but the full
+// app's own (AppMethods). It owns shared snapshot types so a method and its
+// push use one shape.
 func Events(catalog []hostemit.Event) string {
-	g := eventGenerator(catalog)
+	g := eventGenerator(catalog, sharedEvent)
 	var b strings.Builder
 	b.WriteString("// Generated by `go test ./internal/emit -update` in apps/host. Do not edit.\n\nimport Foundation\n")
 	names := make([]string, 0, len(g.bodies))
@@ -1166,8 +1285,17 @@ func Events(catalog []hostemit.Event) string {
 		fmt.Fprintf(&b, "\nextension HostAPI.%s {\n%s}\n", family, g.bodies[name])
 	}
 	for _, ev := range catalog {
-		if name, ok := EventExports[ev.Method()]; ok {
+		if name, ok := EventExports[ev.Method()]; ok && sharedEvent(ev.Method()) {
 			fmt.Fprintf(&b, "\nextension HostAPI.%s: HostEvent {\n  public static let method = %q\n}\n", name, ev.Method())
+		}
+	}
+	for method := range appOnlyEvents {
+		family, _, _ := strings.Cut(method, ".")
+		if EventExports[method] == "" {
+			panic("app-only Swift event isn't exported: " + method)
+		}
+		if EventFamilies[family] {
+			panic("an ordered event family is HostContract's whole: " + method)
 		}
 	}
 	for _, family := range []string{"terminals", "forward", "chats"} {
