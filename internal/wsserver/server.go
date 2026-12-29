@@ -280,7 +280,7 @@ func (s *Server) handleRemoteWS(w http.ResponseWriter, r *http.Request, unproven
 	var proven sync.Once
 	done := func() { proven.Do(func() { unproven.Add(-1) }) }
 	defer done()
-	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled})
+	c, err := wsconn.Upgrade(w, r, websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled})
 	if err != nil {
 		s.log.Warn("wsserver: remote accept failed", "err", err)
 		return
@@ -388,14 +388,14 @@ func (s *Server) handleLocalStream(w http.ResponseWriter, r *http.Request) {
 }
 
 // acceptLocal upgrades a loopback request; nil when it was refused.
-func (s *Server) acceptLocal(w http.ResponseWriter, r *http.Request) *websocket.Conn {
+func (s *Server) acceptLocal(w http.ResponseWriter, r *http.Request) *wsconn.Conn {
 	if !isLoopbackHost(r.Host) {
 		http.Error(w, "forbidden host", http.StatusForbidden)
 		return nil
 	}
 
 	// Origin only stops a browser from silently upgrading; a native client sends none.
-	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+	c, err := wsconn.Upgrade(w, r, websocket.AcceptOptions{
 		OriginPatterns:  []string{"localhost:*", "127.0.0.1:*", "[::1]:*"},
 		CompressionMode: websocket.CompressionDisabled,
 	})

@@ -52,8 +52,8 @@ type conn struct {
 	upgraded *handshake.Hello
 }
 
-func newConn(srv *Server, ws *websocket.Conn) *conn {
-	return &conn{srv: srv, ws: wsconn.Wrap(ws)}
+func newConn(srv *Server, ws *wsconn.Conn) *conn {
+	return &conn{srv: srv, ws: ws}
 }
 
 func (c *conn) who() rpc.Caller   { return c.caller }

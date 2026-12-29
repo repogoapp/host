@@ -12,6 +12,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,24 +27,33 @@ import (
 )
 
 const (
-	// WriteTimeout bounds every write. A peer that stops reading must not hold
-	// the sender's mutex forever.
+	// WriteTimeout bounds how long a write may go without progress. A peer that
+	// stops reading must not hold the sender's mutex forever.
 	WriteTimeout = 30 * time.Second
+
+	// maxSlow bounds what progress excuses: one message still being written, or
+	// a peer heard from that answers no ping.
+	maxSlow = 2 * time.Minute
+
+	// writePart is the most of a message sent in one frame. A ping or pong
+	// waits for the frame ahead of it, and the library gives a pong 5 s.
+	writePart = 32 << 10
 
 	// HandshakeTimeout bounds challenge → hello → accepted, so a peer that
 	// connects and then says nothing cannot hold a slot open.
 	HandshakeTimeout = 10 * time.Second
 )
 
-// Conn wraps a *websocket.Conn. coder/websocket forbids concurrent writes, so
-// every write takes one mutex, which also makes a slow peer stall its own
-// sender rather than grow a queue.
+// Conn serializes messages but lets control frames pass between their parts.
 type Conn struct {
 	ws      *websocket.Conn
 	writeMu sync.Mutex
-	// When the last frame arrived, in UnixNano: any frame proves the peer is
-	// alive, so a keepalive with Idle set pings only a quiet connection.
-	lastRead atomic.Int64
+	// Only upgraded server sockets split large replies and allow slow progress.
+	split bool
+	// Last inbound message or control frame, and last part written, in UnixNano.
+	lastRead, lastPart atomic.Int64
+	// WriteTimeout and maxSlow, which tests shorten.
+	stall, slowest time.Duration
 	// deflate is set once the handshake agreed to wirecodec framing.
 	deflate atomic.Bool
 }
@@ -50,7 +61,29 @@ type Conn struct {
 // Deflating reports whether the handshake agreed to wirecodec framing.
 func (c *Conn) Deflating() bool { return c.deflate.Load() }
 
-func Wrap(ws *websocket.Conn) *Conn { return &Conn{ws: ws} }
+func Wrap(ws *websocket.Conn) *Conn {
+	return &Conn{ws: ws, stall: WriteTimeout, slowest: maxSlow}
+}
+
+// Upgrade accepts a socket whose pings and pongs count as hearing from the
+// peer: while a long message is on its way they may be all it sends.
+func Upgrade(w http.ResponseWriter, r *http.Request, opts websocket.AcceptOptions) (*Conn, error) {
+	c := Wrap(nil)
+	c.split = os.Getenv("REPOGO_WHOLE_MESSAGES") != "1"
+	opts.OnPingReceived = func(context.Context, []byte) bool {
+		c.lastRead.Store(time.Now().UnixNano())
+		return true
+	}
+	opts.OnPongReceived = func(context.Context, []byte) {
+		c.lastRead.Store(time.Now().UnixNano())
+	}
+	ws, err := websocket.Accept(w, r, &opts)
+	if err != nil {
+		return nil, err
+	}
+	c.ws = ws
+	return c, nil
+}
 
 func (c *Conn) SetReadLimit(n int64) { c.ws.SetReadLimit(n) }
 
@@ -90,12 +123,14 @@ func (c *Conn) Read(ctx context.Context) (websocket.MessageType, []byte, error) 
 }
 
 // SinceRead is how long ago the last frame arrived; a long time before any has.
-func (c *Conn) SinceRead() time.Duration {
-	at := c.lastRead.Load()
-	if at == 0 {
+func (c *Conn) SinceRead() time.Duration { return since(&c.lastRead) }
+
+func since(at *atomic.Int64) time.Duration {
+	n := at.Load()
+	if n == 0 {
 		return time.Duration(1 << 62)
 	}
-	return time.Since(time.Unix(0, at))
+	return time.Since(time.Unix(0, n))
 }
 
 // ReadJSON decodes the next frame as JSON-RPC, accepting either frame type: a
@@ -118,16 +153,48 @@ func (c *Conn) SendJSON(ctx context.Context, m *jsonrpc.Message) error {
 }
 
 // Write is the one place bytes leave: serialized and bounded by WriteTimeout.
-// Once framing is agreed a text message goes as a binary wirecodec frame.
+// Once framing is agreed a text message goes as a binary wirecodec frame. A long
+// text message goes in parts; a media stream's binary ones stay whole.
 func (c *Conn) Write(ctx context.Context, typ websocket.MessageType, b []byte) error {
+	split := typ == websocket.MessageText && c.split
 	if typ == websocket.MessageText && c.deflate.Load() {
 		typ, b = websocket.MessageBinary, wirecodec.Encode(b)
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, WriteTimeout)
+	if split && len(b) > writePart {
+		return c.writeParts(ctx, typ, b)
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.stall)
 	defer cancel()
 	return c.ws.Write(ctx, typ, b)
+}
+
+// writeParts sends one message as several frames, which any WebSocket client
+// joins, so a slow link carries pings and pongs between them.
+func (c *Conn) writeParts(ctx context.Context, typ websocket.MessageType, b []byte) (err error) {
+	ctx, cancel := context.WithTimeout(ctx, c.slowest)
+	defer cancel()
+	stalled := time.AfterFunc(c.stall, cancel)
+	defer stalled.Stop()
+	w, err := c.ws.Writer(ctx, typ)
+	if err != nil {
+		return err
+	}
+	// The next message would be read as the rest of a half-sent one.
+	defer func() {
+		if err != nil {
+			c.ws.CloseNow()
+		}
+	}()
+	for part := range slices.Chunk(b, writePart) {
+		if _, err := w.Write(part); err != nil {
+			return err
+		}
+		c.lastPart.Store(time.Now().UnixNano())
+		stalled.Reset(c.stall)
+	}
+	return w.Close()
 }
 
 func (c *Conn) Ping(ctx context.Context) error { return c.ws.Ping(ctx) }
@@ -351,6 +418,7 @@ func (c *Conn) RunKeepalive(ctx context.Context, k Keepalive) {
 	defer timer.Stop()
 
 	misses := 0
+	answered := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
@@ -373,12 +441,19 @@ func (c *Conn) RunKeepalive(ctx context.Context, k Keepalive) {
 		err := c.ws.Ping(pingCtx)
 		cancel()
 		if err == nil {
+			answered = time.Now()
 			misses = 0
 			timer.Reset(k.Interval)
 			continue
 		}
 		if ctx.Err() != nil {
 			return // the connection is closing anyway
+		}
+		// A delayed pong can show progress, but only a matching answer to a
+		// pending ping resets the limit on how long we tolerate missed pings.
+		if c.split && time.Since(answered) < c.slowest && min(c.SinceRead(), since(&c.lastPart)) < k.Interval {
+			timer.Reset(timeout)
+			continue
 		}
 		misses++
 		if misses < tolerance {
