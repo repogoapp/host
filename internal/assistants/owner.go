@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/repogoapp/host/internal/randhex"
+	"github.com/repogoapp/host/internal/ids"
 )
 
 // ownerGrace is how long a session waits for the device that started it to
@@ -121,7 +121,7 @@ func (s *Service) own(id, device string) {
 		s.log.Debug("assistants: started, nobody's", "assistant", id)
 		return
 	}
-	o.by[id] = owner{device: device, session: randhex.New(8)}
+	o.by[id] = owner{device: device, session: ids.New()}
 	o.endWait(id)
 	showing := o.showing(device)
 	if !showing {
@@ -207,7 +207,7 @@ func (s *Service) tellLeft(id, device, name string) {
 	by, left := o.by[id], o.left
 	owned := device != "" && by.device == device
 	if owned {
-		o.by[id] = owner{device: device, session: randhex.New(8)}
+		o.by[id] = owner{device: device, session: ids.New()}
 	}
 	o.mu.Unlock()
 	if owned && left != nil {

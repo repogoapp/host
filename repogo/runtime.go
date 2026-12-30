@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/repogoapp/host/internal/apphome"
+	"github.com/repogoapp/host/internal/ids"
 	"github.com/repogoapp/host/internal/randhex"
 )
 
@@ -39,7 +40,7 @@ func loadOrCreateConf(path string) (*localConf, error) {
 	}
 	// A corrupt file is regenerated: clients re-read it, refusing to start is worse.
 
-	c = localConf{Token: randhex.New(32), ServerID: randhex.New(8)}
+	c = localConf{Token: randhex.New(32), ServerID: ids.New()}
 	if err := writeConf(path, &c); err != nil {
 		return nil, err
 	}

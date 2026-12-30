@@ -15,7 +15,7 @@ import (
 
 	"github.com/repogoapp/host/internal/emit"
 	"github.com/repogoapp/host/internal/errkind"
-	"github.com/repogoapp/host/internal/randhex"
+	"github.com/repogoapp/host/internal/ids"
 )
 
 func init() {
@@ -183,7 +183,7 @@ func (s *Service) Ask(ctx context.Context, a Approval, wait time.Duration) (Answ
 		return Answer{}, err
 	}
 	now := s.now()
-	a.ID, a.OpenedAt, a.ExpiresAt, a.Options = "apr_"+randhex.New(12), now.UnixMilli(), now.Add(wait).UnixMilli(), options
+	a.ID, a.OpenedAt, a.ExpiresAt, a.Options = ids.New(), now.UnixMilli(), now.Add(wait).UnixMilli(), options
 	e := &entry{approval: a, fields: fields, done: make(chan struct{})}
 	s.mu.Lock()
 	if a.From != "" && s.openFromLocked(a.From) >= maxOpenPerAsker {

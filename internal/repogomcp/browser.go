@@ -5,12 +5,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/emit"
 	"github.com/repogoapp/host/internal/errkind"
+	"github.com/repogoapp/host/internal/ids"
 )
 
 func init() {
@@ -190,7 +189,7 @@ func (b *Browser) Do(t agent.RunningTurn, a Action) (Result, string) {
 	c := &call{
 		to: t.Device,
 		req: Request{
-			RequestID: uuid.NewString(), Cwd: t.Cwd, Action: a,
+			RequestID: ids.New(), Cwd: t.Cwd, Action: a,
 			// Long enough for a phone that has to be woken: past it, pending drops it.
 			ExpiresAt: time.Now().Add(answer + wakeWait).UTC().Format(time.RFC3339),
 		},

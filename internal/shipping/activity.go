@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/repogoapp/host/internal/randhex"
+	"github.com/repogoapp/host/internal/ids"
 )
 
 // activitySchema is time spent on projects, one table for every kind since
@@ -216,7 +216,7 @@ func (l *Ledger) AgentStatus(ctx context.Context, s AgentStatus) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO activity
 			(id, kind, cwd, actor, label, chat_id, turn_id, started_at, updated_at)
 			VALUES (?, 'agent', ?, ?, ?, ?, ?, ?, ?)`,
-			randhex.New(16), filepath.Clean(s.Cwd), s.Agent, s.Agent, s.ChatID, s.TurnID, at, at); err != nil {
+			ids.New(), filepath.Clean(s.Cwd), s.Agent, s.Agent, s.ChatID, s.TurnID, at, at); err != nil {
 			return err
 		}
 	}

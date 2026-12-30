@@ -20,6 +20,7 @@ import (
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/emit"
 	"github.com/repogoapp/host/internal/errkind"
+	"github.com/repogoapp/host/internal/ids"
 	"github.com/repogoapp/host/internal/randhex"
 	"github.com/repogoapp/host/tunnelwire"
 )
@@ -535,7 +536,7 @@ func (t *Tokens) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	u, _ := url.Parse(redirect)
 	s := &SignIn{
-		ID: randhex.New(16), Client: client.Name, RedirectHost: u.Hostname(), Plugin: plugin, CreatedAt: t.now(),
+		ID: ids.New(), Client: client.Name, RedirectHost: u.Hostname(), Plugin: plugin, CreatedAt: t.now(),
 		redirectURI: redirect, state: q.Get("state"), challenge: q.Get("code_challenge"),
 		// Set by Fly's proxy, which ends TLS for the gateway today; a gateway
 		// off Fly must take it from the connection instead.

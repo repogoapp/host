@@ -4,9 +4,8 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/google/uuid"
-
 	"github.com/repogoapp/host/internal/errkind"
+	"github.com/repogoapp/host/internal/ids"
 )
 
 // ErrNoReminder is a reminder id this host does not hold.
@@ -49,7 +48,7 @@ func (s *Store) Reminders() ([]Reminder, error) {
 
 // AddReminder saves r with a new id, which it returns in the row.
 func (s *Store) AddReminder(r Reminder) (Reminder, error) {
-	r.ID = uuid.NewString()
+	r.ID = ids.New()
 	_, err := s.db.Exec(`INSERT INTO state.reminders (id, text, due_at, chat_id, path, set_by, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`, r.ID, r.Text, r.DueAt, r.ChatID, r.Path, r.SetBy, r.CreatedAt)
 	if err != nil {

@@ -8,7 +8,7 @@ import (
 	"sync"
 
 	"github.com/repogoapp/host/internal/device"
-	"github.com/repogoapp/host/internal/randhex"
+	"github.com/repogoapp/host/internal/ids"
 	"github.com/repogoapp/host/internal/wirejson"
 )
 
@@ -97,7 +97,7 @@ func New(t Transport, everyone func() []device.ID, log *slog.Logger) *Emitter {
 		log:      log,
 		// Per process: a restarted host's revisions start over, and a device
 		// holding the old epoch must take a fresh snapshot rather than compare.
-		epoch:   randhex.New(8),
+		epoch:   ids.New(),
 		members: map[Room]map[device.ID]struct{}{},
 		state:   map[Room]map[string]Stateful{},
 	}

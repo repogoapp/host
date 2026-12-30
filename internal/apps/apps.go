@@ -17,9 +17,9 @@ import (
 	"github.com/repogoapp/host/internal/errkind"
 	"github.com/repogoapp/host/internal/files"
 	gitcore "github.com/repogoapp/host/internal/git"
+	"github.com/repogoapp/host/internal/ids"
 	"github.com/repogoapp/host/internal/project"
 	"github.com/repogoapp/host/internal/projectwatch"
-	"github.com/repogoapp/host/internal/randhex"
 	"github.com/repogoapp/host/internal/screens"
 	"github.com/repogoapp/host/internal/store"
 )
@@ -282,7 +282,7 @@ func New(d Deps) (*Service, error) {
 	}
 	return &Service{d: d, moved: make(chan struct{}, 1), projects: map[string]source{}, code: map[string]code{},
 		running: map[string][]string{}, front: map[string]string{},
-		now: Snapshot{Epoch: randhex.New(8), Apps: []App{}, Installs: []Install{}, Builds: []Build{}, Phones: []Phone{}}}, nil
+		now: Snapshot{Epoch: ids.New(), Apps: []App{}, Installs: []Install{}, Builds: []Build{}, Phones: []Phone{}}}, nil
 }
 
 // List is every app here, and sends caller each change from then on; with no

@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/claudecode"
+	"github.com/repogoapp/host/internal/ids"
 )
 
 func (s *liveSession) askUserQuestion(ctx context.Context, p claudecode.PermissionRequest) (claudecode.PermissionResult, error) {
@@ -98,7 +98,7 @@ func (s *liveSession) elicitation(ctx context.Context, e claudecode.ElicitationR
 			questions[i].Text = e.Message
 		}
 	}
-	answer, err := s.ask(ctx, agent.Approval{CallID: uuid.NewString(), Title: e.Message, Kind: agent.ApprovalQuestion, Questions: questions})
+	answer, err := s.ask(ctx, agent.Approval{CallID: ids.New(), Title: e.Message, Kind: agent.ApprovalQuestion, Questions: questions})
 	if err != nil {
 		return claudecode.ElicitationResult{Action: "cancel"}, nil
 	}

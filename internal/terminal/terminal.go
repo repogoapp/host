@@ -18,12 +18,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/emit"
 	"github.com/repogoapp/host/internal/errkind"
 	"github.com/repogoapp/host/internal/files"
+	"github.com/repogoapp/host/internal/ids"
 	"github.com/repogoapp/host/internal/proctree"
 )
 
@@ -248,7 +247,7 @@ func (m *Manager) Create(caller device.ID, cwd string, cols, rows int) (Info, er
 
 func newSession(cwd, shell string, cmd *exec.Cmd, cols, rows int) *session {
 	return &session{
-		id: uuid.NewString(), cwd: cwd, shell: shell, cols: cols, rows: rows,
+		id: ids.New(), cwd: cwd, shell: shell, cols: cols, rows: rows,
 		createdAt: time.Now(), cmd: cmd,
 		watchers: map[device.ID]struct{}{},
 		launched: make(chan struct{}),

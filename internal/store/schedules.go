@@ -6,10 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/errkind"
+	"github.com/repogoapp/host/internal/ids"
 )
 
 // ErrNoSchedule is a schedule id this host does not hold.
@@ -69,7 +68,7 @@ func (s *Store) SaveSchedule(sc Schedule, at time.Time) (Schedule, error) {
 		return Schedule{}, fmt.Errorf("store: save schedule: %w", err)
 	}
 	if sc.ID == "" {
-		sc.ID = uuid.NewString()
+		sc.ID = ids.New()
 		_, err = s.db.Exec(`INSERT INTO state.schedules (id, title, prompt, path, agent, config, frequency,
 			hour, minute, weekday, timezone, enabled, saved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			sc.ID, sc.Title, sc.Prompt, sc.Path, sc.Agent, config, sc.Frequency,

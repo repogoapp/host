@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/repogoapp/host/internal/randhex"
+	"github.com/repogoapp/host/internal/ids"
 	"github.com/repogoapp/host/tunnelwire"
 )
 
@@ -164,5 +164,5 @@ func isWebSocketUpgrade(r *http.Request) bool {
 }
 
 func newSessionID() string {
-	return randhex.New(16)
+	return ids.New()
 }

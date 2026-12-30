@@ -6,7 +6,6 @@ package connect
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"log/slog"
 	"regexp"
@@ -19,6 +18,7 @@ import (
 	"github.com/repogoapp/host/internal/emit"
 	"github.com/repogoapp/host/internal/envsource"
 	"github.com/repogoapp/host/internal/errkind"
+	"github.com/repogoapp/host/internal/ids"
 	"github.com/repogoapp/host/internal/mcp"
 	"github.com/repogoapp/host/internal/redact"
 )
@@ -192,7 +192,7 @@ func (s *Service) Start(ctx context.Context, p StartParams) (Flow, error) {
 		return Flow{}, ErrInvalid.Errorf("a note is at most %d characters", maxNote)
 	}
 	f := &flow{
-		Flow:    Flow{ID: rand.Text(), Target: p.Target, Scope: p.Scope, State: Waiting},
+		Flow:    Flow{ID: ids.New(), Target: p.Target, Scope: p.Scope, State: Waiting},
 		project: p.Project, target: t, started: s.d.Now(), loopback: p.Loopback,
 	}
 	switch t.Kind {

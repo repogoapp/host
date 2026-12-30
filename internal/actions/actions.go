@@ -27,9 +27,9 @@ import (
 	"github.com/repogoapp/host/internal/envsource"
 	"github.com/repogoapp/host/internal/errkind"
 	"github.com/repogoapp/host/internal/files"
+	"github.com/repogoapp/host/internal/ids"
 	"github.com/repogoapp/host/internal/procscan"
 	"github.com/repogoapp/host/internal/proctree"
-	"github.com/repogoapp/host/internal/randhex"
 	"github.com/repogoapp/host/internal/redact"
 	"github.com/repogoapp/host/internal/store"
 	"github.com/repogoapp/host/internal/terminal"
@@ -434,7 +434,7 @@ func (s *Service) begin(caller device.ID, dir string, action declared, mode stri
 		}
 	}
 	run := store.ActionRun{
-		ID: randhex.New(8), Path: dir, Action: action.Name, Cmd: action.Cmd, Mode: mode,
+		ID: ids.New(), Path: dir, Action: action.Name, Cmd: action.Cmd, Mode: mode,
 		DeviceID: string(caller), Status: store.RunRunning, StartedAt: time.Now().UnixMilli(),
 	}
 	stop, err := spawn(&run)
