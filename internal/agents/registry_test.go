@@ -32,9 +32,9 @@ func TestRegistryConstructsIsolatedProviders(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close()
-	// Claude, Codex, Antigravity and, on a host built from a working tree as
-	// this test is, Grok each run turns, keep history and have a CLI to
-	// install, sign in, and read models, token history and hooks from.
+	// Claude, Codex, Antigravity and Grok each run turns, keep history and
+	// have a CLI to install, sign in, and read models, token history and
+	// hooks from.
 	if len(a.Agents) != 4 || len(a.Adapters) != 4 || len(a.Sessions) != 4 || len(a.Providers) != 4 || len(a.Hooks) != 4 || len(a.Catalogs) != 4 || len(a.Usage) != 4 || len(a.Shipping) != 4 {
 		t.Fatalf("incomplete registry: %+v", a)
 	}
@@ -232,9 +232,8 @@ func TestCatalogReadsAgainForAnotherInstall(t *testing.T) {
 	}
 }
 
-// A released host offers no Grok: it is added only to a host built from a
-// working tree.
-func TestAReleaseOffersNoGrok(t *testing.T) {
+// A released host offers Grok with the other agents.
+func TestAReleaseOffersGrok(t *testing.T) {
 	was := release.Version
 	release.Version = "1.2.3"
 	t.Cleanup(func() { release.Version = was })
@@ -243,12 +242,16 @@ func TestAReleaseOffersNoGrok(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
+	var found bool
 	for _, a := range r.Agents {
 		if a.Kind() == agent.KindGrok {
-			t.Fatal("a release lists Grok")
+			found = true
 		}
 	}
-	if len(r.Agents) != 3 {
-		t.Fatalf("a release has %d agents, want 3", len(r.Agents))
+	if !found {
+		t.Fatal("a release omits Grok")
+	}
+	if len(r.Agents) != 4 {
+		t.Fatalf("a release has %d agents, want 4", len(r.Agents))
 	}
 }
