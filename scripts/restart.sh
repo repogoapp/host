@@ -6,12 +6,17 @@
 #   scripts/restart.sh        rebuild + restart
 #   scripts/restart.sh -v     extra args go to `serve`
 #   scripts/restart.sh -lan   also serve phones on the local network, this run only
+#   scripts/restart.sh -build rebuild only; the running host is left alone
+#
+# A number in dev-version.txt (git-ignored, such as 0.1.0) is what the host
+# tells phones, to try their "needs an update" on it. Update on the phone
+# raises it by one and runs this script (repogo/devupdate.go).
 set -euo pipefail
 
 # Run from an action, this script is the host's own child: the host kills the
 # action's process group when it shuts down, taking this script with it. So
 # re-run in a new session and stream its output here until it finishes.
-if [ -z "${REPOGO_RESTART_DETACHED:-}" ]; then
+if [ -z "${REPOGO_RESTART_DETACHED:-}" ] && [ "${1:-}" != -build ]; then
   out="${TMPDIR:-/tmp}/repogo-restart.log"
   : > "$out"
   REPOGO_RESTART_DETACHED=1 nohup perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' \
@@ -46,7 +51,10 @@ if [ -f "internal/screens/capture/uhid/build/$uhid_arch/libsimcapuhid.a" ]; then
 else
   echo "  no simulator touch: run scripts/build-simcap-uhid.sh $uhid_arch to link it"
 fi
-go build ${tags[@]+"${tags[@]}"} -o "$BIN" ./repogo
+dev_version=$(tr -d '[:space:]' 2>/dev/null <dev-version.txt || true)
+go build ${tags[@]+"${tags[@]}"} -ldflags "-X github.com/repogoapp/host/internal/release.BundledVersion=$dev_version" \
+  -o "$BIN" ./repogo
+[ "${1:-}" = -build ] && exit 0
 
 # Dev only: Go profiles on loopback, for bench/monitor and `go tool pprof`.
 export REPOGO_PPROF="${REPOGO_PPROF:-127.0.0.1:6061}"
@@ -82,6 +90,8 @@ say "Starting host"
 export REPOGO_LOG_SERVER="${REPOGO_LOG_SERVER:-http://127.0.0.1:${REPOGO_LOG_SERVER_PORT:-3939}}"
 # Dev only: the plugins SDK in this checkout runs the project plugins in .repogo/plugins.
 export REPOGO_PLUGINS_SDK="${REPOGO_PLUGINS_SDK:-$PWD/plugins-sdk}"
+# Dev only: Update on a phone runs this script again.
+export REPOGO_RESTART_SCRIPT="$PWD/scripts/restart.sh"
 # A new session, so the host outlives this script and whatever launched it.
 nohup perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' \
   "$BIN" serve -port "$PORT" "$@" >>"$LOG" 2>&1 </dev/null &

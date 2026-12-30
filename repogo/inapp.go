@@ -27,6 +27,9 @@ func updateDeps(self restarter) hostupdate.Deps {
 		Version: release.Version, Root: self.root, Marker: self.marker,
 		Latest: release.Latest, Stage: release.Stage, Restart: self.restart,
 	}
+	if release.IsDev() {
+		return devUpdate(d, release.BundledVersion, os.Getenv(devRestartEnv), devRestartDelay)
+	}
 	app := release.InApp()
 	if app == "" {
 		return d
