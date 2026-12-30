@@ -3,10 +3,11 @@ package agent
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/repogoapp/host/internal/apphome"
+	"github.com/repogoapp/host/internal/ids"
 	"github.com/repogoapp/host/internal/uploads"
 )
 
@@ -58,10 +59,11 @@ func SaveUploads(in []Upload) ([]Attachment, error) {
 	}
 
 	// One directory per message, so two sends of "screenshot.png" keep both.
-	batch := uuid.NewString()
+	batch := ids.New()
+	taken := map[string]bool{}
 	out := make([]Attachment, 0, len(in))
 	for _, a := range in {
-		name := uploads.CleanName(a.Name, a.MimeType)
+		name := unusedName(linkable.Replace(uploads.CleanName(a.Name, a.MimeType)), taken)
 		path, err := apphome.MkdirAll(attachmentsDir, batch, name)
 		if err != nil {
 			return nil, err
@@ -76,4 +78,20 @@ func SaveUploads(in []Upload) ([]Attachment, error) {
 		out = append(out, Attachment{Name: name, MimeType: mime, Path: path})
 	}
 	return out, nil
+}
+
+// linkable drops the brackets that would end the Markdown link a prompt names
+// the file by: "photo (1).png" is "photo 1.png".
+var linkable = strings.NewReplacer("(", "", ")", "", "[", "", "]", "")
+
+// unusedName is name, numbered when the message already has a file called that,
+// and marks it taken. Case doesn't tell files apart on every disk.
+func unusedName(name string, taken map[string]bool) string {
+	ext := filepath.Ext(name)
+	stem := strings.TrimSuffix(name, ext)
+	for n := 2; taken[strings.ToLower(name)]; n++ {
+		name = fmt.Sprintf("%s %d%s", stem, n, ext)
+	}
+	taken[strings.ToLower(name)] = true
+	return name
 }

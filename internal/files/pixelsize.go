@@ -2,6 +2,7 @@ package files
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"io"
 	"math"
@@ -27,7 +28,11 @@ func pixelSize(r io.ReaderAt, size int64) (width, height int) {
 	case bytes.HasPrefix(head, []byte("GIF8")):
 		width, height = int(le.Uint16(head[6:])), int(le.Uint16(head[8:]))
 	case bytes.HasPrefix(head, []byte{0xff, 0xd8}):
-		width, height = jpegSize(r)
+		var orientation int
+		width, height, orientation = jpegHeader(r)
+		if orientation >= 5 {
+			width, height = height, width
+		}
 	case string(head[:4]) == "RIFF" && string(head[8:12]) == "WEBP":
 		width, height = webpSize(head)
 	case string(head[4:8]) == "ftyp", string(head[4:8]) == "moov", string(head[4:8]) == "wide":
@@ -41,16 +46,22 @@ func pixelSize(r io.ReaderAt, size int64) (width, height int) {
 	return width, height
 }
 
-// jpegSize walks the segments to the frame header, noting on the way the EXIF
-// orientation: a phone's portrait photo is stored on its side.
-func jpegSize(r io.ReaderAt) (int, int) {
-	turned := false
+// JPEGOrientation is how a JPEG's stored picture is turned to be drawn, EXIF's 1
+// to 8: 1 when it says nothing, as for any other format.
+func JPEGOrientation(r io.ReaderAt) int {
+	_, _, orientation := jpegHeader(r)
+	return max(orientation, 1)
+}
+
+// jpegHeader walks the segments to the frame header, noting on the way the EXIF
+// orientation, 0 without one: a phone's portrait photo is stored on its side.
+func jpegHeader(r io.ReaderAt) (width, height, orientation int) {
 	offset := int64(2)
 	for range maxParts {
 		var b [9]byte
 		n, _ := r.ReadAt(b[:], offset)
 		if n < 4 || b[0] != 0xff {
-			return 0, 0
+			return 0, 0, orientation
 		}
 		marker := b[1]
 		if marker == 0xff { // padding
@@ -62,29 +73,26 @@ func jpegSize(r io.ReaderAt) (int, int) {
 		case marker == 0xe1:
 			exif := make([]byte, length)
 			read, _ := r.ReadAt(exif, offset+4)
-			turned = turned || exifTurned(exif[:read])
+			orientation = cmp.Or(orientation, exifOrientation(exif[:read]))
 		case marker >= 0xc0 && marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc:
 			if n < len(b) {
-				return 0, 0
+				return 0, 0, orientation
 			}
-			height, width := int(binary.BigEndian.Uint16(b[5:])), int(binary.BigEndian.Uint16(b[7:]))
-			if turned {
-				return height, width
-			}
-			return width, height
+			return int(binary.BigEndian.Uint16(b[7:])), int(binary.BigEndian.Uint16(b[5:])), orientation
 		case marker == 0xda || marker == 0xd9:
-			return 0, 0
+			return 0, 0, orientation
 		}
 		offset += 2 + length
 	}
-	return 0, 0
+	return 0, 0, orientation
 }
 
-// exifTurned is whether an EXIF segment's orientation swaps width and height.
-func exifTurned(b []byte) bool {
+// exifOrientation is an EXIF segment's orientation, 5 and up swapping width and
+// height; 0 when it has none.
+func exifOrientation(b []byte) int {
 	tiff, ok := bytes.CutPrefix(b, []byte("Exif\x00\x00"))
 	if !ok || len(tiff) < 8 {
-		return false
+		return 0
 	}
 	var order binary.ByteOrder = binary.BigEndian
 	if tiff[0] == 'I' {
@@ -92,20 +100,22 @@ func exifTurned(b []byte) bool {
 	}
 	at := int64(order.Uint32(tiff[4:]))
 	if at+2 > int64(len(tiff)) {
-		return false
+		return 0
 	}
 	entries := tiff[at+2:]
 	for range order.Uint16(tiff[at:]) {
 		if len(entries) < 12 {
-			return false
+			return 0
 		}
 		if order.Uint16(entries) == 0x0112 {
-			value := order.Uint16(entries[8:])
-			return value >= 5 && value <= 8
+			if value := int(order.Uint16(entries[8:])); value <= 8 {
+				return value
+			}
+			return 0
 		}
 		entries = entries[12:]
 	}
-	return false
+	return 0
 }
 
 func webpSize(head []byte) (int, int) {

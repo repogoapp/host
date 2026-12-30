@@ -605,16 +605,20 @@ func looseFile(dir, path string) (string, string, bool) {
 	return full, base, true
 }
 
-// mediaExts are the images and videos a chat draws inline, by extension.
-var mediaExts = map[string]bool{
-	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".heic": true, ".svg": true,
-	".mp4": true, ".mov": true, ".m4v": true, ".webm": true,
-}
+// The images and videos a chat draws inline, by extension.
+var (
+	imageExts = map[string]bool{
+		".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".heic": true, ".svg": true,
+	}
+	videoExts = map[string]bool{".mp4": true, ".mov": true, ".m4v": true, ".webm": true}
+)
 
 // IsMedia reports whether path names an image or video by its extension.
-func IsMedia(path string) bool {
-	return mediaExts[strings.ToLower(filepath.Ext(path))]
-}
+func IsMedia(path string) bool { return IsImage(path) || IsVideo(path) }
+
+func IsImage(path string) bool { return imageExts[strings.ToLower(filepath.Ext(path))] }
+
+func IsVideo(path string) bool { return videoExts[strings.ToLower(filepath.Ext(path))] }
 
 // TempDirs is this machine's temp folders: $TMPDIR (macOS's per-user one) and,
 // off Windows, /tmp, where agents and scripts drop screenshots.

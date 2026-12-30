@@ -105,6 +105,29 @@ func (s *Service) Locate(ctx context.Context, a LocateParams, list Lister) (Loca
 	return out, ctx.Err()
 }
 
+// LocateExact is Locate for paths the host read itself: any number of them, the
+// project there or not, and none looked for anywhere but where it was written.
+func (s *Service) LocateExact(ctx context.Context, project string, paths []string) ([]Located, error) {
+	project = s.expand(project)
+	out := make([]Located, len(paths))
+	for i, path := range paths {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		full := s.expand(path)
+		if !filepath.IsAbs(full) {
+			full = filepath.Join(project, full)
+		}
+		// A missing file is dropped here: inspect would resolve every root for it.
+		if _, err := os.Stat(full); err != nil {
+			continue
+		}
+		// One that can't be read is left as not found.
+		out[i], _ = s.inspect(full)
+	}
+	return out, nil
+}
+
 // relativeTo is path under the first of dirs holding it, with slashes.
 func relativeTo(path string, dirs ...string) (string, bool) {
 	for _, dir := range dirs {

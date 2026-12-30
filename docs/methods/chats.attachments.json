@@ -1,0 +1,19 @@
+{
+  "attachments": [
+    {
+      "index": 1,
+      "from": "from",
+      "kind": "kind",
+      "name": "name",
+      "path": "path",
+      "thumb": "thumb",
+      "at": 1,
+      "size": 1,
+      "width": 1,
+      "height": 1
+    }
+  ],
+  "total": 1,
+  "next": 1,
+  "generation": 1
+}
