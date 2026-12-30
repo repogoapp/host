@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"github.com/repogoapp/host/internal/idempotency"
 )
 
 // IdempotencyKey is a finished request's hash and answer, ok false when
@@ -73,4 +75,23 @@ func (s *Store) PruneIdempotency(before int64) error {
 		}
 	}
 	return nil
+}
+
+// A switch reserves its answer inside the range transaction. Never replace
+// a previous answer, even if the same key arrived for another chat.
+func insertSwitchKey(tx *sql.Tx, k SwitchKey, data []byte, at int64) error {
+	res, err := tx.Exec(`INSERT INTO state.idempotency_keys(scope,method,key,request_hash,result,created_at)
+        VALUES(?,?,?,?,?,?) ON CONFLICT(scope,method,key) DO NOTHING`, k.Scope, switchMethod, k.Key, k.Hash, data, at)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		return idempotency.ErrReused
+	}
+	return err
+}
+
+func (s *Store) replaceSwitchResult(k SwitchKey, old, data []byte) (sql.Result, error) {
+	return s.db.Exec(`UPDATE state.idempotency_keys SET result=? WHERE scope=? AND method=? AND key=? AND request_hash=? AND result=?`, data, k.Scope, switchMethod, k.Key, k.Hash, old)
 }

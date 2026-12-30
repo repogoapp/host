@@ -3,6 +3,8 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -97,8 +99,9 @@ func chainOf(rows []row, n int) int64 {
 }
 
 // SyncBatch writes many sessions in one all-or-nothing transaction; a failed
-// batch is simply reparsed. The listener hears each chat the files brought in
-// or whose status or last turn they moved, which no hook or Manager reports.
+// batch is simply reparsed. A fork that no longer follows its own history is
+// left as it was and reported once the rest is written. The listener hears
+// each chat the files brought in or whose status or last turn they moved.
 func (s *Store) SyncBatch(entries []Entry) error {
 	b, err := s.newBatch()
 	if err != nil {
@@ -106,20 +109,47 @@ func (s *Store) SyncBatch(entries []Entry) error {
 	}
 	defer b.Close()
 
-	fresh := false
+	var fresh []newSession
 	var changed []ChatID
+	var held error
 	for _, e := range entries {
-		listed, moved, err := b.syncEntry(e)
+		native := chatID(string(e.Meta.Agent), e.Meta.ID)
+		if s.hasJoined.Load() && s.JoinedSource(native) {
+			continue
+		}
+		created := createdAt(e.Meta, e.Events)
+		var joined *history
+		if assigned, ok := s.forkedChat(native); ok {
+			joined, err = b.forkHistory(assigned, e)
+			if errors.Is(err, ErrBoundary) {
+				held = errors.Join(held, fmt.Errorf("%s: %w", native, err))
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if joined == nil {
+				continue
+			}
+			joined.entry.DeferSearch = e.DeferSearch
+			e, created = joined.entry, joined.startedAt
+		}
+		listed, moved, err := b.syncEntry(e, created, joined)
 		if err != nil {
 			return err
 		}
-		fresh = fresh || !listed
+		if !listed {
+			fresh = append(fresh, newSession{string(e.Meta.Agent), e.Meta.ID, created})
+		}
 		if moved {
 			changed = append(changed, ChatID(agent.ChatID(e.Meta.Agent, e.Meta.ID)))
 		}
 	}
 	// A new chat is numbered in the same write that lists it.
-	if fresh {
+	if len(fresh) > 0 {
+		if err := assignChatIDs(b.tx, fresh); err != nil {
+			return err
+		}
 		if err := s.assignVoiceNumbers(b.tx); err != nil {
 			return err
 		}
@@ -128,7 +158,7 @@ func (s *Store) SyncBatch(entries []Entry) error {
 		return err
 	}
 	s.notify(Change{Changed: changed})
-	return nil
+	return held
 }
 
 // batch is one SyncBatch transaction and the statements it runs per session.
@@ -164,10 +194,10 @@ func (s *Store) newBatch() (*batch, error) {
 		// Same guard as SetStatus: a hook or the Manager may already have said
 		// something newer about this chat, and the file must not roll that back.
 		{&b.setStatus, `UPDATE sessions SET status = ?, status_at = ? WHERE sid = ? AND status_at < ?`},
-		// The import's one write to the user's marks: a resolve older than a
+		// Besides keepTitle, the import's one write to the user's marks: a resolve older than a
 		// prompt in the file is cleared, and the row goes once nothing is set.
 		{&b.unresolve, `UPDATE state.chat_marks SET resolved_at = NULL WHERE agent = ? AND session_id = ? AND resolved_at < ?`},
-		{&b.dropEmptyMarks, `DELETE FROM state.chat_marks WHERE agent = ? AND session_id = ? AND resolved_at IS NULL AND pinned_at IS NULL AND parent_id IS NULL`},
+		{&b.dropEmptyMarks, `DELETE FROM state.chat_marks WHERE agent = ? AND session_id = ? AND resolved_at IS NULL AND pinned_at IS NULL AND parent_id IS NULL AND title IS NULL`},
 	} {
 		if *st.stmt, err = tx.Prepare(st.query); err != nil {
 			b.Close()
@@ -188,11 +218,31 @@ func (b *batch) Close() {
 	b.tx.Rollback()
 }
 
+// keptTitle is a title RepoGo keeps itself (OwnsTitle), empty until it's set.
+func keptTitle(r reader, alias ChatID) (string, error) {
+	var title sql.NullString
+	err := r.QueryRow(`SELECT title FROM state.chat_marks WHERE agent = ? AND session_id = ?`,
+		alias.Kind(), alias.SessionID()).Scan(&title)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return title.String, err
+}
+
+// keepTitle saves the title a chat's row shows as it is first handed off.
+func (b *batch) keepTitle(alias ChatID) error {
+	_, err := b.tx.Exec(`INSERT INTO state.chat_marks (agent, session_id, title)
+		SELECT agent, session_id, title FROM sessions WHERE agent = ? AND session_id = ? AND title <> ''
+		ON CONFLICT (agent, session_id) DO UPDATE SET title = excluded.title WHERE title IS NULL`,
+		alias.Kind(), alias.SessionID())
+	return err
+}
+
 // syncEntry brings one session's rows up to date, rewriting them only from
 // the first that changed. listed is whether the chat was already cached;
 // moved is whether its row reads differently: its first transcript, or a
 // changed status or last turn.
-func (b *batch) syncEntry(e Entry) (listed, moved bool, err error) {
+func (b *batch) syncEntry(e Entry, created int64, joined *history) (listed, moved bool, err error) {
 	kind, id := string(e.Meta.Agent), e.Meta.ID
 	// What we already had, so an append can be told from a rewrite.
 	var priorSID int64
@@ -215,18 +265,35 @@ func (b *batch) syncEntry(e Entry) (listed, moved bool, err error) {
 	}
 	// The sweep and a chat's flush parse the same file apart; the one that read
 	// it first can write last. Its shorter rows would read as a rewrite.
-	if syncedAt > 0 && readBefore(e, len(own), storedUpdated, storedSize, oldCount) {
+	if (joined == nil || !joined.switching) && syncedAt > 0 && readBefore(e, len(own), storedUpdated, storedSize, oldCount) {
 		return listed, false, nil
 	}
 	// A row a hook placed ahead of its file has no reply or events until now;
 	// at most the title and model write 1 took from the request.
 	moved = syncedAt == 0
 
-	rows := chained(withChatEvents(unchainedRows(e.Events), own))
+	var rows []row
+	active := e.Events
+	if joined != nil {
+		rows = joined.rows
+		active = joined.active
+	} else {
+		rows = unchainedRows(e.Events)
+	}
+	rows = chained(withChatEvents(rows, own))
 	keep := 0
 	if listed && oldCount > 0 {
 		if keep, err = b.kept(priorSID, rows, oldCount, storedHash); err != nil {
 			return false, false, err
+		}
+	}
+	if joined != nil {
+		if joined.switching && (keep < oldCount || oldCount != len(rows)-len(active)-1) {
+			return false, false, ErrBoundary
+		}
+		moved = moved || keep != oldCount || len(rows) != oldCount
+		if !moved && storedUpdated == e.Meta.UpdatedAt.UnixMilli() && storedSize == e.Meta.SizeBytes {
+			return true, false, nil
 		}
 	}
 	// Growth over unchanged rows is an append the client keeps; a changed or
@@ -250,7 +317,7 @@ func (b *batch) syncEntry(e Entry) (listed, moved bool, err error) {
 
 	// The same stamps a hook would have left, read off the file, so a chat
 	// indexed cold times its last turn like one the host watched live.
-	key, started, finished := mergeTurn(turnKey, turnStarted, turnFinished, transcriptTurn(e.Events))
+	key, started, finished := mergeTurn(turnKey, turnStarted, turnFinished, transcriptTurn(active))
 	// Only a model-bearing row from this turn can replace its live model:
 	// fresh output or a file timestamp may still accompany an older model.
 	model, modelLabel := e.Meta.Model, e.Meta.ModelLabel
@@ -270,7 +337,7 @@ func (b *batch) syncEntry(e Entry) (listed, moved bool, err error) {
 	var title string
 	agentTitled := collapseSpace(e.Meta.Title) != ""
 	if err := b.upsert.QueryRow(kind, id, e.Meta.Cwd, titleFor(e.Meta, e.Events), summaryOf(e.Events), e.Meta.Path,
-		createdAt(e.Meta, e.Events), e.Meta.UpdatedAt.UnixMilli(), e.Meta.SizeBytes, len(rows), chainOf(rows, len(rows)), b.now,
+		created, e.Meta.UpdatedAt.UnixMilli(), e.Meta.SizeBytes, len(rows), chainOf(rows, len(rows)), b.now,
 		e.Meta.ContextUsed, e.Meta.ContextSize, model, modelLabel, modelAt,
 		string(e.Meta.Settings.PermissionMode), e.Meta.Settings.Mode, e.Meta.Settings.ReasoningLevel, e.Meta.Settings.FastMode,
 		lastMessageAt(e.Events), b.s.rev.Add(1), agentTitled, bump).Scan(&sid, &title, &searchHash); err != nil {
@@ -303,7 +370,7 @@ func (b *batch) syncEntry(e Entry) (listed, moved bool, err error) {
 		}
 		moved = true
 	}
-	status, at := transcriptStatus(e.Events)
+	status, at := transcriptStatus(active)
 	if status == agent.ChatUnknown {
 		return listed, moved, nil
 	}
@@ -316,7 +383,7 @@ func (b *batch) syncEntry(e Entry) (listed, moved bool, err error) {
 	}
 	// A prompt after the resolve reopens the chat, as a send from a device
 	// does; the transcript is the only place a Codex CLI prompt shows up.
-	if started := lastTurnStart(e.Events); started > 0 {
+	if started := lastTurnStart(active); started > 0 {
 		if _, err := b.unresolve.Exec(kind, id, started); err != nil {
 			return false, false, err
 		}

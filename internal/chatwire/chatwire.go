@@ -6,6 +6,7 @@
 package chatwire
 
 import (
+	"cmp"
 	"encoding/json"
 	"path"
 	"reflect"
@@ -23,6 +24,9 @@ import (
 // Page is store.Page with its rows built for the phone: the result of
 // chats.messages and the body of chats.appended.
 type Page struct {
+	ActiveAgent   string `json:"active_agent,omitempty"`
+	AgentPosition int    `json:"agent_position,omitempty"`
+
 	ChatID store.ChatID `json:"chat_id"`
 	Events []Message    `json:"events" wire:"array"`
 
@@ -71,17 +75,37 @@ type ChatEvent struct {
 	Title string              `json:"title"`
 
 	// Fork is set on type fork.
-	Fork *store.ForkEvent `json:"fork,omitempty"`
+	Fork   *store.ForkEvent   `json:"fork,omitempty"`
+	Switch *store.SwitchEvent `json:"switch,omitempty"`
 }
 
 // chatEvent reads a chat_event row's text; nil when it isn't one.
-func chatEvent(text string) *ChatEvent {
+func (b *Builder) chatEvent(text string) *ChatEvent {
 	var saved store.ChatEvent
 	if json.Unmarshal([]byte(text), &saved) != nil {
 		return nil
 	}
 	out := &ChatEvent{Type: saved.Type}
 	switch saved.Type {
+	case store.ChatEventSwitch:
+		var provider agent.Kind
+		if len(saved.Data) > 0 && saved.Data[0] == '{' {
+			var change store.SwitchEvent
+			if json.Unmarshal(saved.Data, &change) != nil || change.From.Agent == "" || change.To.Agent == "" {
+				return nil
+			}
+			if b.ModelLabel != nil {
+				change.From.ModelLabel = b.ModelLabel(change.From.Agent, change.From.Model)
+				change.To.ModelLabel = b.ModelLabel(change.To.Agent, change.To.Model)
+			}
+			out.Switch = &change
+			provider = change.To.Agent
+		} else if json.Unmarshal(saved.Data, &provider) != nil {
+			return nil
+		}
+		out.Title = "Switched to " + string(provider)
+	case store.ChatEventMissing:
+		out.Title = "Session history unavailable"
 	case store.ChatEventFork:
 		out.Fork, out.Title = &store.ForkEvent{}, "Forked from another chat"
 		if json.Unmarshal(saved.Data, out.Fork) != nil {
@@ -200,7 +224,8 @@ const MaxOutput = 256 << 10
 // Builder turns stored rows into the chat lane, labelling each tool call by
 // the agent the chat belongs to.
 type Builder struct {
-	labelers map[agent.Kind]Labeler
+	ModelLabel func(agent.Kind, string) string
+	labelers   map[agent.Kind]Labeler
 }
 
 func New(labelers []Labeler) *Builder {
@@ -215,7 +240,7 @@ func New(labelers []Labeler) *Builder {
 func (b *Builder) Page(p store.Page) Page {
 	return Page{
 		ChatID: p.ChatID, Events: b.Messages(agent.Kind(p.Agent), p.Events),
-		Cwd: p.Cwd, Agent: p.Agent, Generation: p.Generation, CacheEpoch: p.CacheEpoch,
+		Cwd: p.Cwd, Agent: p.Agent, ActiveAgent: p.ActiveAgent, AgentPosition: p.AgentPosition, Generation: p.Generation, CacheEpoch: p.CacheEpoch,
 		EventCount: p.EventCount, NextIndex: p.NextIndex, FirstIndex: p.FirstIndex, HasBefore: p.HasBefore,
 	}
 }
@@ -245,25 +270,31 @@ func (b *Builder) Messages(kind agent.Kind, rows []store.Message) []Message {
 			out[i].Text = turnsummary.Strip(m.Text)
 		}
 		if m.Kind == string(agent.EventChatEvent) {
-			out[i].Text, out[i].Event = "", chatEvent(m.Text)
+			out[i].Text, out[i].Event = "", b.chatEvent(m.Text)
 		}
 		if m.Tool == "" {
 			continue
 		}
-		var call agent.ToolCall
+		var call store.RecordedTool
 		// sonic, since a call's whole output is decoded to send a few of its fields.
 		if sonic.UnmarshalString(m.Tool, &call) != nil {
 			continue
 		}
-		tool := b.row(kind, call)
+		tool := b.row(cmp.Or(call.Source, kind), call.ToolCall)
 		tool.CallID = call.CallID
-		tool.State = state(agent.EventKind(m.Kind), call)
+		tool.State = state(agent.EventKind(m.Kind), call.ToolCall)
 		a := answered(call.Output)
 		tool.RecordingID = a.RecordingID
 		tool.addMetadata(a.Metadata)
 		out[i].Tool = &tool
 	}
 	return out
+}
+
+// HistoryLabel uses the recording provider even after another agent takes over.
+func (b *Builder) HistoryLabel(kind agent.Kind, call agent.ToolCall) Tool {
+	call.Output, call.Result = "", nil
+	return b.row(kind, call)
 }
 
 // row asks the chat's agent to name the call; an agent this host no longer
@@ -283,17 +314,17 @@ func (b *Builder) row(kind agent.Kind, call agent.ToolCall) Tool {
 // in the order they were first seen.
 func (b *Builder) Details(kind agent.Kind, rows []store.Message) []ToolDetail {
 	var order []string
-	calls := map[string]*agent.ToolCall{}
+	calls := map[string]*store.RecordedTool{}
 	finished := map[string]bool{}
 	for _, m := range rows {
-		var row agent.ToolCall
+		var row store.RecordedTool
 		if json.Unmarshal([]byte(m.Tool), &row) != nil || row.CallID == "" {
 			continue
 		}
 		call, ok := calls[row.CallID]
 		if !ok {
 			order = append(order, row.CallID)
-			call = &agent.ToolCall{CallID: row.CallID}
+			call = &store.RecordedTool{ToolCall: agent.ToolCall{CallID: row.CallID}, Source: row.Source}
 			calls[row.CallID] = call
 		}
 		if call.Name == "" {
@@ -313,7 +344,8 @@ func (b *Builder) Details(kind agent.Kind, rows []store.Message) []ToolDetail {
 	}
 	out := make([]ToolDetail, 0, len(order))
 	for _, id := range order {
-		out = append(out, b.detail(kind, *calls[id], finished[id]))
+		call := calls[id]
+		out = append(out, b.detail(cmp.Or(call.Source, kind), call.ToolCall, finished[id]))
 	}
 	return out
 }
@@ -363,7 +395,7 @@ func cut(s string) string {
 // worked on.
 func Labeled(name string, label toollabel.Label, args map[string]any) Tool {
 	lines := label.Labels
-	row := Tool{Name: name, Kind: label.Kind, Icon: legacyIcon(label.Kind), Labels: &lines, File: fileName(args)}
+	row := Tool{Name: toollabel.RowName(name, args), Kind: label.Kind, Icon: legacyIcon(label.Kind), Labels: &lines, File: fileName(args)}
 	row.addMetadata(label.Metadata)
 	return row
 }

@@ -12,10 +12,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/repogoapp/host/internal/agent"
+	"github.com/repogoapp/host/internal/chatswitch"
 	"github.com/repogoapp/host/internal/chatsync"
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/errkind"
 	"github.com/repogoapp/host/internal/files"
+	"github.com/repogoapp/host/internal/redact"
 	"github.com/repogoapp/host/internal/session"
 	"github.com/repogoapp/host/internal/store"
 )
@@ -25,6 +27,9 @@ type Sender interface {
 	Send(req agent.TurnRequest) (agent.TurnStatus, error)
 	Steer(req agent.TurnRequest) (agent.TurnStatus, bool, error)
 	StopChat(chatID string) error
+	// DeleteChat runs remove while nothing can start in the chat, then drops
+	// the messages held there. It refuses while a turn runs or is about to.
+	DeleteChat(chatID string, remove func() error) error
 	List() []agent.TurnStatus
 	Wait(ctx context.Context, turnID string) (agent.TurnStatus, string, error)
 	// Fork copies an agent's session into a new one and answers its id.
@@ -35,8 +40,8 @@ type Sender interface {
 
 // Transcripts is the provider-file side of a chat: its session files.
 type Transcripts interface {
-	Delete(sessionID string) error
-	Rename(sessionID, title string) error
+	Delete(kind agent.Kind, sessionID string) error
+	Rename(kind agent.Kind, sessionID, title string) error
 }
 
 // Deps is everything a chat touches. Every field is required.
@@ -56,14 +61,20 @@ type Deps struct {
 
 	// Files contains a path before a chat starts in it.
 	Files files.Container
+	// Locate finds the files a chat names, relative to its folder or absolute.
+	Locate func(ctx context.Context, project string, paths []string) ([]files.Located, error)
+	// Thumbnails is each file's small picture, "" for one without.
+	Thumbnails func(context.Context, []files.Located) []string
 
-	// Log is where naming a new chat reports why it failed; nil logs nothing.
-	Log *slog.Logger
+	// Redact includes secrets known only to this host.
+	Redact *redact.Vault
+	Log    *slog.Logger
 }
 
 // Service is every chat workflow over its Deps.
 type Service struct {
-	d Deps
+	use providerUse
+	d   Deps
 }
 
 // New refuses Deps with a field unset rather than failing on first use.
@@ -74,7 +85,7 @@ func New(d Deps) (*Service, error) {
 		unset bool
 	}{
 		{"Self", d.Self == ""}, {"ModelLabel", d.ModelLabel == nil}, {"Cache", d.Cache == nil}, {"Sender", d.Sender == nil}, {"Sync", d.Sync == nil},
-		{"Transcripts", d.Transcripts == nil}, {"Files", d.Files == nil},
+		{"Transcripts", d.Transcripts == nil}, {"Files", d.Files == nil}, {"Locate", d.Locate == nil}, {"Thumbnails", d.Thumbnails == nil},
 	} {
 		if f.unset {
 			missing = append(missing, f.name)
@@ -88,6 +99,27 @@ func New(d Deps) (*Service, error) {
 
 // Self is the host these chats live on.
 func (s *Service) Self() device.ID { return s.d.Self }
+
+// ChatAlias is the common key for a request and its replies on the current wire.
+func (s *Service) ChatAlias(id store.ChatID) (store.ChatID, error) {
+	alias, err := s.d.Cache.ChatAlias(id)
+	// A first turn can be stopped by its temporary key before the
+	// provider reports a session and the store assigns a permanent ID.
+	if errors.Is(err, store.ErrNotFound) && s.running(id) {
+		return id, nil
+	}
+	return alias, err
+}
+
+// CallerAlias accepts an assigned chat id or the active agent's native id.
+// Closed sessions can't act for the chat they left.
+func (s *Service) CallerAlias(id store.ChatID) (store.ChatID, error) {
+	alias := s.d.Cache.HookAlias(id)
+	if alias == "" && id != "" {
+		return "", errkind.ErrDenied
+	}
+	return s.ChatAlias(alias)
+}
 
 // List is one page of chats. refresh re-sweeps the disk first: the periodic
 // sweep is 30s behind, and pull-to-refresh must not be.
@@ -159,6 +191,85 @@ func (s *Service) Messages(id store.ChatID, p Page) (store.Page, error) {
 // Outline is every prompt in one chat, for its timeline.
 func (s *Service) Outline(id store.ChatID) (store.Outline, error) { return s.d.Cache.Outline(id) }
 
+// AttachmentsQuery asks for one page of a chat's files.
+type AttachmentsQuery struct {
+	// From keeps one side's files, or both when empty.
+	From store.AttachmentFrom
+	// Before is the last page's Next, 0 for the newest files.
+	Before int
+	Limit  int
+}
+
+// AttachmentsPage is the files of one page, newest first.
+type AttachmentsPage struct {
+	Files []store.ChatAttachment
+	// Total counts every page's files.
+	Total int
+	// Next is what the following page is Before, 0 at the end.
+	Next       int
+	Generation int64
+}
+
+// Attachments is what one chat's gallery shows: the files sent in it and the
+// media its agent's replies show, newest first. A file no longer there is left
+// out, and one named several times is listed where it was last, which takes
+// reading the whole chat for any page. One message's files stay together, so a
+// page may run past its limit.
+func (s *Service) Attachments(ctx context.Context, id store.ChatID, q AttachmentsQuery) (AttachmentsPage, error) {
+	if q.From != "" && q.From != store.AttachmentFromUser && q.From != store.AttachmentFromAgent {
+		return AttachmentsPage{}, fmt.Errorf("%w: from is %q, not user or agent", errkind.ErrInvalid, q.From)
+	}
+	named, err := s.d.Cache.Attachments(id)
+	if err != nil {
+		return AttachmentsPage{}, err
+	}
+	var paths []string
+	asked := map[string]int{} // a path as written, and its place in paths
+	for _, f := range named.Files {
+		if _, ok := asked[f.Path]; !ok && !f.Web() {
+			asked[f.Path] = len(paths)
+			paths = append(paths, f.Path)
+		}
+	}
+	found, err := s.d.Locate(ctx, named.Cwd, paths)
+	if err != nil {
+		return AttachmentsPage{}, err
+	}
+	page := AttachmentsPage{Files: []store.ChatAttachment{}, Generation: named.Generation}
+	var shown []files.Located // each of the page's files
+	seen := map[string]bool{}
+	for _, f := range named.Files {
+		if q.From != "" && f.From != q.From {
+			continue
+		}
+		var at files.Located
+		if !f.Web() {
+			if at = found[asked[f.Path]]; !at.Found {
+				continue
+			}
+			f.Path, f.Size, f.Width, f.Height = at.Path, at.Size, at.Width, at.Height
+		}
+		if seen[f.Path] {
+			continue
+		}
+		seen[f.Path] = true
+		page.Total++
+		if q.Before > 0 && f.Index >= q.Before || page.Next > 0 {
+			continue
+		}
+		if n := len(page.Files); n >= q.Limit && f.Index != page.Files[n-1].Index {
+			page.Next = page.Files[n-1].Index
+			continue
+		}
+		page.Files = append(page.Files, f)
+		shown = append(shown, at)
+	}
+	for i, thumb := range s.d.Thumbnails(ctx, shown) {
+		page.Files[i].Thumb = thumb
+	}
+	return page, ctx.Err()
+}
+
 // Subagent is the transcript of an agent the call callID started, as the
 // cache holds it: with agentKey that agent of a workflow, else the call's
 // only one.
@@ -202,10 +313,15 @@ type Caller struct {
 	App string
 }
 
+// Empty reports whether there is nothing to send.
+func (t *Turn) Empty() bool {
+	return strings.TrimSpace(t.Prompt) == "" && len(t.Attachments) == 0
+}
+
 // check runs before the turn is queued, so an empty prompt never reaches an
 // agent, nor one broader than the agent that sent it.
 func (t *Turn) check() error {
-	if strings.TrimSpace(t.Prompt) == "" && len(t.Attachments) == 0 {
+	if t.Empty() {
 		return fmt.Errorf("%w: prompt is empty", errkind.ErrInvalid)
 	}
 	if t.From == nil {
@@ -284,7 +400,7 @@ func (s *Service) enqueue(t Turn, req agent.TurnRequest, steer bool) (agent.Turn
 // Send runs a turn in an existing chat. The reply arrives on the push lane like
 // any other append to the session file chatlive is tailing.
 func (s *Service) Send(id store.ChatID, t Turn) (agent.TurnStatus, error) {
-	status, _, err := s.send(id, t, false)
+	status, _, err := s.send(id, t, false, nil)
 	return status, err
 }
 
@@ -301,7 +417,7 @@ func (s *Service) MoveParent(id store.ChatID, parent string) error {
 // Only a device steers: the running turn keeps its own permission, so an
 // agent's words would run past the cap on what it sends. Its steer is sent.
 func (s *Service) Steer(id store.ChatID, t Turn) (status agent.TurnStatus, steered bool, err error) {
-	return s.send(id, t, t.From == nil)
+	return s.send(id, t, t.From == nil, nil)
 }
 
 // Stop stops whatever the chat runs on this host, a turn its agent started
@@ -322,7 +438,27 @@ func (s *Service) Stop(id store.ChatID) error {
 	return nil
 }
 
-func (s *Service) send(id store.ChatID, t Turn, steer bool) (agent.TurnStatus, bool, error) {
+// ProviderChat checks that a single-session operation still targets the
+// session the client sees. A stale alias must never resume a different agent.
+func (s *Service) ProviderChat(id store.ChatID) (store.Chat, error) {
+	current, err := s.d.Cache.CurrentSession(id)
+	if err != nil {
+		return store.Chat{}, err
+	}
+	if current != id || s.d.Cache.JoinedSource(id) {
+		return store.Chat{}, errkind.ErrUnavailable.Errorf("the active session has changed")
+	}
+	if (store.ChatSession{Session: current}).Placeholder() {
+		return store.Chat{}, errkind.ErrUnavailable.Errorf("no agent has this fork until its first message from the app")
+	}
+	return s.d.Cache.Info(current)
+}
+
+func (s *Service) send(id store.ChatID, t Turn, steer bool, expected *chatswitch.Head) (agent.TurnStatus, bool, error) {
+	if err := s.use.enter(id); err != nil {
+		return agent.TurnStatus{}, false, err
+	}
+	defer s.use.leave(id)
 	if text, ok := sideQuestion(t.Prompt); ok {
 		t.Prompt = text
 		steer = steer || t.From == nil
@@ -332,7 +468,22 @@ func (s *Service) send(id store.ChatID, t Turn, steer bool) (agent.TurnStatus, b
 	}
 	// Cwd and agent come from the chat, never the caller; that is why this is
 	// remote-reachable and turns.create is not.
-	info, err := s.d.Cache.Info(id)
+	var info store.Chat
+	var err error
+	native := id
+	if expected == nil {
+		info, err = s.ProviderChat(id)
+	} else {
+		_, active, readErr := s.d.Cache.WatchSource(id)
+		if readErr != nil {
+			return agent.TurnStatus{}, false, readErr
+		}
+		if active.Position != expected.Position || active.Session.Kind() != expected.Agent {
+			return agent.TurnStatus{}, false, chatswitch.ErrStale
+		}
+		native = active.Session
+		info, err = s.d.Cache.Info(id)
+	}
 	if err != nil {
 		return agent.TurnStatus{}, false, err
 	}
@@ -344,13 +495,14 @@ func (s *Service) send(id store.ChatID, t Turn, steer bool) (agent.TurnStatus, b
 	status, steered, err := s.enqueue(t, agent.TurnRequest{
 		ChatID: string(id),
 		Cwd:    info.CWD,
-		Agent:  agent.Kind(info.Agent),
+		Agent:  native.Kind(),
 		// Continue the provider's own conversation; otherwise a reply forks the chat.
-		SessionID: id.SessionID(),
+		SessionID: native.SessionID(),
 		// A child stays one, whoever sends: its tools stay limited.
 		Parent: string(info.ParentID),
 		// An outside app's send runs as the app; anyone else's as them.
-		App: senderApp(t),
+		App:    senderApp(t),
+		Picked: expected != nil && t.From == nil,
 	}, steer)
 	if err != nil {
 		return agent.TurnStatus{}, false, err
@@ -449,10 +601,8 @@ const titleMaxRunes = 120
 
 // Update applies the fields the caller set. A title is written to the
 // provider's own files, so `claude --resume` and Codex's picker show it too.
+// RepoGo keeps the title of a chat with no one file for it.
 func (s *Service) Update(id store.ChatID, u Update) (store.Chat, error) {
-	if _, err := s.d.Cache.Info(id); err != nil {
-		return store.Chat{}, err
-	}
 	if u.Title != nil {
 		if err := s.setTitle(id, *u.Title); err != nil {
 			return store.Chat{}, err
@@ -462,6 +612,14 @@ func (s *Service) Update(id store.ChatID, u Update) (store.Chat, error) {
 }
 
 func (s *Service) setTitle(id store.ChatID, title string) error {
+	id, err := s.ChatAlias(id)
+	if err != nil {
+		return err
+	}
+	if err := s.use.enter(id); err != nil {
+		return err
+	}
+	defer s.use.leave(id)
 	title = collapseTitle(title)
 	if title == "" {
 		return fmt.Errorf("%w: the title is empty", errkind.ErrInvalid)
@@ -469,8 +627,13 @@ func (s *Service) setTitle(id store.ChatID, title string) error {
 	if utf8.RuneCountInString(title) > titleMaxRunes {
 		return fmt.Errorf("%w: the title is over %d characters", errkind.ErrInvalid, titleMaxRunes)
 	}
-	if err := s.d.Transcripts.Rename(id.SessionID(), title); err != nil {
-		return err
+	if !s.d.Cache.OwnsTitle(id) {
+		if _, err := s.ProviderChat(id); err != nil {
+			return err
+		}
+		if err := s.d.Transcripts.Rename(id.Kind(), id.SessionID(), title); err != nil {
+			return err
+		}
 	}
 	return s.d.Cache.SetTitle(id, title)
 }
@@ -483,21 +646,33 @@ func collapseTitle(title string) string { return strings.Join(strings.Fields(tit
 // one that exits mid-turn never says so; that must not make a chat undeletable.
 const staleActivity = 2 * time.Minute
 
-// Delete removes a chat for good: the provider's session files, then the
-// cache row. A chat with a turn in flight is refused; stop it first.
+// Delete retires all ranges, preserving files continued outside the chat. Held
+// messages go with it; a turn running or about to start refuses it.
 func (s *Service) Delete(id store.ChatID) error {
+	id, err := s.ChatAlias(id)
+	if err != nil {
+		return err
+	}
+	if err := s.use.tryBegin(id); err != nil {
+		return err
+	}
+	defer s.use.end(id)
 	chat, err := s.d.Cache.Info(id)
 	if err != nil {
 		return err
 	}
-	fresh := chat.Status.Active() && time.Since(time.UnixMilli(chat.StatusAt)) < staleActivity
-	if fresh || s.running(id) {
-		return fmt.Errorf("%w: the chat has a turn in progress; stop it first", errkind.ErrInvalid)
+	if chat.Status.Active() && time.Since(time.UnixMilli(chat.StatusAt)) < staleActivity {
+		return agent.ErrWorking
 	}
-	if err := s.d.Transcripts.Delete(id.SessionID()); err != nil && !errors.Is(err, session.ErrNotFound) {
-		return err
-	}
-	return s.d.Cache.Delete(id)
+	return s.d.Sender.DeleteChat(string(id), func() error {
+		if s.d.Cache.JoinedSource(id) {
+			return s.d.Sync.DeleteJoined(id, chat.CWD)
+		}
+		if err := s.d.Transcripts.Delete(id.Kind(), id.SessionID()); err != nil && !errors.Is(err, session.ErrNotFound) {
+			return err
+		}
+		return s.d.Cache.Delete(id)
+	})
 }
 
 // running reports whether this host has a turn queued or running in the chat.

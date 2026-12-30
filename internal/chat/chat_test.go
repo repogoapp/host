@@ -53,6 +53,15 @@ func (r *recorder) Steer(req agent.TurnRequest) (agent.TurnStatus, bool, error) 
 
 func (r *recorder) StopChat(string) error { return agent.ErrNotFound }
 
+func (r *recorder) DeleteChat(chatID string, remove func() error) error {
+	for _, t := range r.live {
+		if t.ChatID == chatID && t.State == agent.StateRunning {
+			return agent.ErrWorking
+		}
+	}
+	return remove()
+}
+
 func (r *recorder) Wait(context.Context, string) (agent.TurnStatus, string, error) {
 	return agent.TurnStatus{}, "", agent.ErrNotFound
 }
@@ -63,12 +72,12 @@ type transcripts struct {
 	renamed []string
 }
 
-func (f *transcripts) Delete(sessionID string) error {
+func (f *transcripts) Delete(_ agent.Kind, sessionID string) error {
 	f.deleted = append(f.deleted, sessionID)
 	return nil
 }
 
-func (f *transcripts) Rename(sessionID, title string) error {
+func (f *transcripts) Rename(_ agent.Kind, sessionID, title string) error {
 	f.renamed = append(f.renamed, sessionID+": "+title)
 	return nil
 }
@@ -107,6 +116,22 @@ func TestNewNamesMissingDeps(t *testing.T) {
 	d.Cache, d.Files = nil, nil
 	if _, err := chat.New(d); err == nil || !strings.Contains(err.Error(), "Cache, Files") {
 		t.Fatalf("New = %v, want Cache and Files named", err)
+	}
+}
+
+func TestTemporaryChatAliasOnlyWhileRunning(t *testing.T) {
+	svc, rec, _ := newService(t, agent.KindClaude)
+	const pending = "0123456789abcdef0123456789abcdef"
+	rec.live = []agent.TurnStatus{{ChatID: pending, State: agent.StateRunning}}
+	if got, err := svc.ChatAlias(pending); err != nil || got != pending {
+		t.Fatalf("temporary alias = %q, %v", got, err)
+	}
+	if _, err := svc.Cache.ResolveChatID(pending); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("temporary ID reached the store: %v", err)
+	}
+	rec.live[0].ChatID = "claude:sess-1"
+	if _, err := svc.ChatAlias(pending); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("temporary ID outlived session discovery: %v", err)
 	}
 }
 

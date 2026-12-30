@@ -3,6 +3,7 @@ package rpc
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/repogoapp/host/internal/wiredoc"
@@ -30,6 +31,9 @@ func (r *Router) Describe() string {
 		if s.Detached {
 			b.WriteString("Detached: runs to completion if the caller disconnects.\n\n")
 		}
+		if s.MCPOnly {
+			b.WriteString("MCP only, scoped to the local running chat.\n\n")
+		}
 		if s.Tool != "" {
 			b.WriteString("Tool (" + s.Effect.String() + "): " + s.Tool + "\n\n")
 		}
@@ -45,13 +49,19 @@ func fieldList(t reflect.Type) string {
 	if list := wiredoc.List(t); list != "" {
 		return list
 	}
+	if t.Kind() == reflect.String {
+		return "- text\n"
+	}
 	return "- none\n"
 }
 
-// Examples renders every method's result as the files the client's tests decode.
+// Examples renders each client method's result for client decoding tests.
 func (r *Router) Examples() (map[string][]byte, error) {
 	out := map[string][]byte{}
 	for _, s := range r.Specs() {
+		if s.MCPOnly {
+			continue
+		}
 		if err := wiredoc.Examples(out, s.Name, s.Result); err != nil {
 			return nil, err
 		}
@@ -70,36 +80,39 @@ type ToolDef struct {
 	NotFromChild bool           `json:"not_from_child,omitempty"`
 	NotFromApp   bool           `json:"not_from_app,omitempty"`
 	NotRemote    bool           `json:"not_remote,omitempty"`
+	Unlisted     bool           `json:"unlisted,omitempty"`
 	InputSchema  map[string]any `json:"input_schema"`
 }
 
 // ToolName is a method's tool name: MCP clients take letters, digits, _ and -.
 func ToolName(method string) string { return strings.ReplaceAll(method, ".", "_") }
 
-// ToolDefs is every Tool method, in the router's order.
-func (r *Router) ToolDefs() []ToolDef {
+// ToolDefs lists shared tools for the catalog, in the router's order.
+func (r *Router) ToolDefs() []ToolDef { return r.toolDefs(false) }
+
+func (r *Router) toolDefs(includePrivate bool) []ToolDef {
 	defs := []ToolDef{}
 	for _, s := range r.Specs() {
-		if s.Tool == "" {
+		if s.Tool == "" || s.MCPOnly && !includePrivate {
 			continue
 		}
 		defs = append(defs, ToolDef{
 			Name: ToolName(s.Name), Method: s.Name, Description: s.Tool,
-			ReadOnly: s.Effect == Reads, MCP: s.MCP, NotFromChild: s.NotFromChild, NotFromApp: s.NotFromApp, NotRemote: s.NotRemote,
-			InputSchema: forAgents(wiredoc.Schema(s.Params)),
+			ReadOnly: s.Effect == Reads, MCP: s.MCP, NotFromChild: s.NotFromChild, NotFromApp: s.NotFromApp, NotRemote: s.NotRemote, Unlisted: s.Unlisted,
+			InputSchema: forAgents(wiredoc.Schema(s.Params), s.Hidden),
 		})
 	}
 	return defs
 }
 
-// agentHidden are the params a device sends that an agent never should: an
-// idempotency key is a phone's, for resending after a lost reply, and a key
-// a model picks (such as "1") would drop its next identical message.
+// agentHidden are the params of any method a device sends that an agent never
+// should: an idempotency key is a phone's, for resending after a lost reply,
+// and a key a model picks (such as "1") would drop its next identical message.
 var agentHidden = []string{"idempotency_key"}
 
-func forAgents(schema map[string]any) map[string]any {
+func forAgents(schema map[string]any, hidden []string) map[string]any {
 	if props, ok := schema["properties"].(map[string]any); ok {
-		for _, name := range agentHidden {
+		for _, name := range slices.Concat(agentHidden, hidden) {
 			delete(props, name)
 		}
 	}
@@ -109,6 +122,6 @@ func forAgents(schema map[string]any) map[string]any {
 // Tools renders every Tool method as the file the repogo MCP embeds, so what
 // agents see is reviewed in a diff and stays in step with the handlers.
 func (r *Router) Tools() ([]byte, error) {
-	b, err := json.MarshalIndent(r.ToolDefs(), "", "  ")
+	b, err := json.MarshalIndent(r.toolDefs(true), "", "  ")
 	return append(b, '\n'), err
 }

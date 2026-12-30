@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/store"
 )
 
@@ -161,5 +162,26 @@ func TestListNarrowsToAProject(t *testing.T) {
 	}
 	if all, _ := f.reminders.List(""); len(all) != 2 {
 		t.Fatalf("all %+v", all)
+	}
+}
+
+func TestAssignedChatAndAliasShareReminderLimitAndLink(t *testing.T) {
+	f := newFixture(t)
+	db := f.reminders.d.Store
+	const alias = "claude:chat-1"
+	if err := db.SetStatus(alias, "/srv/demo", agent.ChatWorking, f.clock, store.TurnObservation{}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := db.ResolveChatID(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range maxPerChat {
+		if row := f.create(t, New{Text: "check", In: "1h", ChatID: string(id)}); row.ChatID != alias {
+			t.Fatal(row.ChatID)
+		}
+	}
+	if _, err := f.reminders.Create(New{Text: "over", In: "1h", ChatID: alias}, "user"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("limit: %v", err)
 	}
 }

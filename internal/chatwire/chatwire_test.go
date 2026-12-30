@@ -340,3 +340,34 @@ func BenchmarkMessages(b *testing.B) {
 		builder.Messages("claude", rows)
 	}
 }
+
+func TestJoinedToolsUseTheOriginalProvider(t *testing.T) {
+	b := New([]Labeler{fake{agent.KindCodex}})
+	call := store.RecordedTool{ToolCall: agent.ToolCall{CallID: "1:x", Name: "exec"}, Source: agent.KindCodex}
+	tool, err := json.Marshal(call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := []store.Message{{Kind: string(agent.EventToolCall), Tool: string(tool)}}
+	label := b.Messages(agent.KindClaude, rows)[0].Tool
+	if label == nil || label.Kind != toollabel.KindShell || label.CallID != "1:x" {
+		t.Fatalf("label: %+v", label)
+	}
+	if detail := b.Details(agent.KindClaude, rows); len(detail) != 1 || detail[0].Name != "exec_command" {
+		t.Fatal(detail)
+	}
+}
+
+func TestSwitchEventModelsAndLegacyTitle(t *testing.T) {
+	b := New(nil)
+	b.ModelLabel = func(kind agent.Kind, id string) string { return string(kind) + " " + id }
+	rows := b.Messages(agent.KindClaude, []store.Message{
+		{Kind: "chat_event", Text: `{"type":"switch_agent","data":"codex"}`},
+		{Kind: "chat_event", Text: `{"type":"switch_agent","data":{"from":{"agent":"claude","model":"opus"},"to":{"agent":"codex","model":"gpt"}}}`},
+	})
+	old, next := rows[0].Event, rows[1].Event
+	if old == nil || old.Switch != nil || old.Title != "Switched to codex" || next == nil || next.Title != old.Title || next.Switch == nil ||
+		next.Switch.From.Model != "opus" || next.Switch.To.Model != "gpt" || next.Switch.To.ModelLabel != "codex gpt" {
+		t.Fatalf("legacy %+v switch %+v", old, next)
+	}
+}

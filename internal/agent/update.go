@@ -23,6 +23,9 @@ func (m *Manager) GuardUpdate(enabled, force bool) error {
 		return fmt.Errorf("%w: another update is in progress", ErrUpdating)
 	}
 	if !force {
+		if len(m.reserving) > 0 {
+			return fmt.Errorf("%w: a chat is switching agents", ErrUpdating)
+		}
 		for chat := range m.running {
 			return fmt.Errorf("%w: chat %s is active; wait or use update --now", ErrUpdating, chat)
 		}

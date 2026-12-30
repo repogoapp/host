@@ -90,6 +90,8 @@ const (
 	// would ignore them and push every row from since_index, so the phone
 	// sends them only here.
 	CapabilitySubscribeCursor = "subscribe_cursor"
+	// CapabilityChatAgent means chats.send honors the agent picked by the device.
+	CapabilityChatAgent = "chat_send_agent"
 	// CapabilityMultiSubscribe is a host that keeps several live chats for one
 	// device: chats.subscribe takes multi and chats.unsubscribe a chat_id. An
 	// older one ignores both, so its windows would take the chat from each other.
@@ -106,6 +108,9 @@ const (
 	// agent began a turn no one prompted (a background task reporting back),
 	// so a device can seat that turn as its own reply before the row lands.
 	CapabilityAgentTurnRows = "agent_turn_rows"
+	// CapabilityAttachments is a host whose chats.attachments lists a chat's
+	// files with their thumbnails, for its gallery.
+	CapabilityAttachments = "chat_attachments"
 	// CapabilityScreens is a host with live screens to show: its display on a
 	// Mac, simulators with Xcode, emulators with the Android SDK. screens.*
 	// lists, boots and stops them, and a /stream shows one.
@@ -124,6 +129,10 @@ const (
 	// phone's voice agent sends it only here; on an older host it asks the
 	// user before every call, reads included.
 	CapabilityAskWrites = "ask_writes"
+	// CapabilityForkAfterTurn is a host whose chats.send takes fork_after_turn
+	// and a fork with no message. An older one ignores the first, so the copy
+	// would have the whole chat.
+	CapabilityForkAfterTurn = "fork_after_turn"
 )
 
 // Battery is the machine's last power reading.
@@ -360,7 +369,7 @@ func discoverCapabilities(d Deps) []string {
 	probes.Wait()
 
 	caps := []string{CapabilityDevices, CapabilityUsage, CapabilityUsageProjects, CapabilityUsageRepos,
-		CapabilityUsageTime, CapabilityUsageTimeLocal, CapabilityAgentTime, CapabilitySubscribeCursor, CapabilityMultiSubscribe, CapabilityStreamAudioOnly, CapabilityAgentTurnRows, CapabilityPairInvite, CapabilityHosts, CapabilityAskWrites, CapabilityApprovals}
+		CapabilityUsageTime, CapabilityUsageTimeLocal, CapabilityAgentTime, CapabilitySubscribeCursor, CapabilityChatAgent, CapabilityMultiSubscribe, CapabilityStreamAudioOnly, CapabilityAgentTurnRows, CapabilityAttachments, CapabilityPairInvite, CapabilityHosts, CapabilityAskWrites, CapabilityApprovals, CapabilityForkAfterTurn}
 	if d.Trash {
 		caps = append(caps, CapabilityTrash)
 	}

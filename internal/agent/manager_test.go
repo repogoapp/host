@@ -251,11 +251,15 @@ func TestSteerQueuesForAnAgentThatCannot(t *testing.T) {
 // test can start a turn as the agent would by itself.
 type joiningAdapter struct {
 	blockingAdapter
-	adopt *func(chatID, cwd string)
+	adopt  *func(chatID, cwd string)
+	joined chan string
 }
 
 func (a joiningAdapter) OwnTurns(adopt func(chatID, cwd string)) { *a.adopt = adopt }
-func (a joiningAdapter) Join(ctx context.Context, _ string, io TurnIO) (Result, error) {
+func (a joiningAdapter) Join(ctx context.Context, native string, io TurnIO) (Result, error) {
+	if a.joined != nil {
+		a.joined <- native
+	}
 	io.Session("own", "")
 	<-ctx.Done()
 	return Result{}, ctx.Err()
@@ -591,4 +595,154 @@ func TestHandedOffResultMarksFinishedEvent(t *testing.T) {
 			t.Errorf("%q ended with %+v, want handed off %t", reason, last, want)
 		}
 	}
+}
+
+type reportingAdapter struct {
+	blockingAdapter
+	report string
+}
+
+func (a reportingAdapter) Send(_ context.Context, req TurnRequest, io TurnIO) (Result, error) {
+	if a.report == "" {
+		return Result{}, errors.New("startup failed")
+	}
+	if err := io.Session(a.report, ""); err != nil {
+		return Result{}, err
+	}
+	if err := io.Session(a.report, "chosen-model"); err != nil {
+		return Result{}, err
+	}
+	io.Emit(Event{Kind: EventText, Text: req.ChatID})
+	return Result{SessionID: a.report}, nil
+}
+
+func TestSwitchOrdinaryAdapter(t *testing.T) {
+	a := reportingAdapter{report: "chosen"}
+	m := NewManager(discard(), quiet(), a)
+	req := TurnRequest{ChatID: "codex:first", Agent: a.Kind(), Cwd: t.TempDir(), Prompt: "go"}
+	for _, resume := range []string{"", a.report} {
+		req.SessionID = resume
+		var reserved string
+		status, err := m.SendSwitch(t.Context(), req, func(id, turn string) error {
+			if id != a.report || turn == "" || reserved != "" {
+				return errors.New("unexpected reservation")
+			}
+			reserved = turn
+			return nil
+		})
+		if err != nil || status.TurnID != reserved {
+			t.Fatal(status, err)
+		}
+		done, text, err := m.Wait(t.Context(), status.TurnID)
+		if err != nil || done.ChatID != req.ChatID || done.SessionID != a.report || done.Model != "chosen-model" || text == req.ChatID || resume != "" && text != ChatID(a.Kind(), resume) {
+			t.Fatal(done, text, err)
+		}
+		testwait.For(t, "settled turn", func() bool { return m.ActiveChats() == 0 })
+	}
+}
+
+func TestSwitchRejectsBeforeDispatch(t *testing.T) {
+	a := reportingAdapter{report: "chosen"}
+	m := NewManager(discard(), quiet(), a)
+	req := TurnRequest{ChatID: "codex:first", Agent: a.Kind(), Cwd: t.TempDir(), Prompt: "go"}
+	rejected := errors.New("reservation failed")
+	reject := func(string, string) error { return rejected }
+	if _, err := m.SendSwitch(t.Context(), req, reject); !errors.Is(err, rejected) {
+		t.Fatal(err)
+	}
+	req.SessionID = "different"
+	if _, err := m.SendSwitch(t.Context(), req, reject); !errors.Is(err, ErrInvalidTurn) || len(m.List()) != 0 {
+		t.Fatal(err)
+	}
+	m = NewManager(discard(), quiet(), reportingAdapter{})
+	if _, err := m.SendSwitch(t.Context(), req, reject); err == nil || err.Error() != "startup failed" || len(m.List()) != 0 {
+		t.Fatal(err)
+	}
+}
+
+type pausedAdapter struct {
+	blockingAdapter
+	opening chan struct{}
+	release chan struct{}
+}
+
+func (a pausedAdapter) Send(ctx context.Context, req TurnRequest, io TurnIO) (Result, error) {
+	close(a.opening)
+	select {
+	case <-a.release:
+	case <-ctx.Done():
+		return Result{}, ctx.Err()
+	}
+	if err := io.ReportSession("chosen", ""); err != nil {
+		return Result{}, err
+	}
+	return a.blockingAdapter.Send(ctx, req, io)
+}
+
+func TestSwitchDisconnectOnlyCancelsOpening(t *testing.T) {
+	for _, before := range []bool{true, false} {
+		a := pausedAdapter{opening: make(chan struct{}), release: make(chan struct{})}
+		m := NewManager(discard(), quiet(), a)
+		ctx, cancel := context.WithCancel(t.Context())
+		req := TurnRequest{ChatID: "codex:first", Agent: a.Kind(), Cwd: t.TempDir(), Prompt: "go"}
+		done := make(chan error, 1)
+		var status TurnStatus
+		go func() {
+			var err error
+			status, err = m.SendSwitch(ctx, req, func(string, string) error { return nil })
+			done <- err
+		}()
+		<-a.opening
+		if before {
+			cancel()
+			if err := <-done; !errors.Is(err, context.Canceled) || len(m.List()) != 0 {
+				t.Fatal(err)
+			}
+			continue
+		}
+		close(a.release)
+		err := <-done
+		cancel()
+		if err != nil || status.State != StateRunning || status.SessionID != "chosen" {
+			t.Fatal(status, err)
+		}
+		if err := m.Stop(status.TurnID); err != nil {
+			t.Fatal(err)
+		}
+		st, _, err := m.Wait(t.Context(), status.TurnID)
+		if err != nil || st.State != StateStopped {
+			t.Fatal(st, err)
+		}
+	}
+}
+
+func TestAdoptSwitchedSession(t *testing.T) {
+	var adopt func(string, string)
+	joined := make(chan string, 1)
+	sessions := make(chan TurnStatus, 1)
+	hooks := quiet()
+	hooks.Session = func(st TurnStatus) { sessions <- st }
+	hooks.HookAlias = func(native string) string {
+		if native == "claude:own" {
+			return "codex:first"
+		}
+		return ""
+	}
+	m := NewManager(discard(), hooks, joiningAdapter{adopt: &adopt, joined: joined})
+	cwd := t.TempDir()
+	adopt("claude:closed", cwd)
+	if m.ActiveChats() != 0 {
+		t.Fatal("adopted a closed session")
+	}
+	adopt("claude:own", cwd)
+	if got := <-joined; got != "claude:own" {
+		t.Fatalf("joined %q", got)
+	}
+	if st := <-sessions; st.ChatID != "codex:first" || st.SessionID != "own" || st.Agent != KindClaude {
+		t.Fatalf("adopted %+v", st)
+	}
+	if err := m.StopChat("codex:first"); err != nil {
+		t.Fatal(err)
+	}
+	testwait.For(t, "adopted turn to stop", func() bool { return m.ActiveChats() == 0 })
 }

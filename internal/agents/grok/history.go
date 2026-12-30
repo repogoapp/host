@@ -77,6 +77,12 @@ func (h *history) Rename(m session.Meta, title string) error {
 	return h.host.Rename(session.Meta{ID: m.ID, Path: path}, title)
 }
 
+// Delete takes grok's own log with the host's file, unless a terminal has
+// continued it since.
+func (h *history) Delete(m session.Meta) error {
+	return h.host.DeleteWithLog(m, func(id string) string { return h.p.sessionsByID()[id].log })
+}
+
 // ParseLine reads a line of either file: grok's are ACP notifications, with
 // a method and params at the top.
 func (h *history) ParseLine(line []byte) ([]agent.Event, string) {

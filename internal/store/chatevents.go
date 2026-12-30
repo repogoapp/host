@@ -11,7 +11,7 @@ import (
 
 // ChatEvent is something RepoGo did to a chat that its transcript doesn't
 // say, kept in state.chat_events and imported among the chat's rows as an
-// EventChatEvent whose text is this JSON. Data is Type's own: a ForkEvent.
+// EventChatEvent whose text is this JSON. Switches and gaps use the same JSON shape.
 type ChatEvent struct {
 	Type ChatEventType   `json:"type"`
 	Data json.RawMessage `json:"data"`
@@ -20,7 +20,48 @@ type ChatEvent struct {
 // ChatEventType names what happened, and so the shape of ChatEvent.Data.
 type ChatEventType string
 
-const ChatEventFork ChatEventType = "fork"
+const (
+	ChatEventFork    ChatEventType = "fork"
+	ChatEventSwitch  ChatEventType = "switch_agent"
+	ChatEventMissing ChatEventType = "missing_history"
+)
+
+// chatEvent is the event m records when the row is RepoGo's own, "" for one
+// of an agent's.
+func (m Message) chatEvent() (ChatEventType, error) {
+	if m.Kind != string(agent.EventChatEvent) {
+		return "", nil
+	}
+	var event ChatEvent
+	err := json.Unmarshal([]byte(m.Text), &event)
+	return event.Type, err
+}
+
+// chatRows is every row of the chat root starts, in order.
+func chatRows(r reader, root ChatSession) ([]Message, error) {
+	_, sid, err := header(r, root.Session)
+	if err != nil {
+		return nil, err
+	}
+	return readEvents(r, eventSelect+` ORDER BY idx`, sid)
+}
+
+func rangeMarker(text string) bool {
+	var event ChatEvent
+	return json.Unmarshal([]byte(text), &event) == nil && (event.Type == ChatEventSwitch || event.Type == ChatEventMissing)
+}
+
+// A switch is self-contained because the preceding range may be off the page.
+type SwitchEvent struct {
+	From SwitchEndpoint `json:"from"`
+	To   SwitchEndpoint `json:"to"`
+}
+
+type SwitchEndpoint struct {
+	Agent      agent.Kind `json:"agent"`
+	Model      string     `json:"model"`
+	ModelLabel string     `json:"model_label,omitempty"`
+}
 
 // ForkEvent is a chat's start as a copy of another.
 type ForkEvent struct {
@@ -31,9 +72,10 @@ type ForkEvent struct {
 }
 
 // RecordFork is the one writer of state.chat_events: it marks where id was
-// forked and copies the events of the chat it came from, whose rows id has.
+// forked and copies the events before p of the chat it came from, whose rows
+// id has.
 // Call it before the copy's first import; a copy already imported is read again.
-func (s *Store) RecordFork(id ChatID, fork ForkEvent, at time.Time) error {
+func (s *Store) RecordFork(id ChatID, fork ForkEvent, p ForkPoint, at time.Time) error {
 	kind, sessionID, err := id.parts()
 	if err != nil {
 		return err
@@ -52,8 +94,8 @@ func (s *Store) RecordFork(id ChatID, fork ForkEvent, at time.Time) error {
 	}
 	defer tx.Rollback()
 	if _, err := tx.Exec(`INSERT OR IGNORE INTO state.chat_events (agent, session_id, at, type, data)
-		SELECT ?, ?, at, type, data FROM state.chat_events WHERE agent = ? AND session_id = ?`,
-		kind, sessionID, fromKind, fromSession); err != nil {
+		SELECT ?, ?, at, type, data FROM state.chat_events WHERE agent = ? AND session_id = ? ORDER BY at LIMIT ?`,
+		kind, sessionID, fromKind, fromSession, p.marks); err != nil {
 		return fmt.Errorf("store: copy chat events: %w", err)
 	}
 	if _, err := tx.Exec(`INSERT INTO state.chat_events (agent, session_id, at, type, data) VALUES (?, ?, ?, ?, ?)`,

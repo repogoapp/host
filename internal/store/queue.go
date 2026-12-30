@@ -16,6 +16,10 @@ type QueuedTurn struct {
 	Prompt      string             `json:"prompt"`
 	QueuedAt    time.Time          `json:"queued_at"`
 	Attachments []agent.Attachment `json:"attachments" wire:"array"`
+	Agent       string             `json:"agent,omitempty"`
+	Model       string             `json:"model,omitempty"`
+	// Problem is why the turn could not start. It waits for Send Now.
+	Problem string `json:"problem,omitempty"`
 }
 
 // Queue is a chat's queued turns, oldest first, and the version a device
@@ -43,9 +47,9 @@ func (s *Store) SaveQueue(chatID string, queued []agent.StoredTurn) error {
 		if err != nil {
 			return fmt.Errorf("store: save queue: %w", err)
 		}
-		if _, err := tx.Exec(`INSERT INTO state.queued_turns (turn_id, chat_id, position, queued_at, held, request)
-			VALUES (?, ?, ?, ?, ?, ?)`,
-			turn.TurnID, chatID, position, turn.QueuedAt.UnixMilli(), turn.Held, request); err != nil {
+		if _, err := tx.Exec(`INSERT INTO state.queued_turns (turn_id, chat_id, position, queued_at, held, request, problem)
+			VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, ''))`,
+			turn.TurnID, chatID, position, turn.QueuedAt.UnixMilli(), turn.Held, request, turn.Problem); err != nil {
 			return fmt.Errorf("store: save queue: %w", err)
 		}
 	}
@@ -65,7 +69,7 @@ func (s *Store) SaveQueue(chatID string, queued []agent.StoredTurn) error {
 
 // LoadQueues is every chat's queued turns in order, for the Manager to restore.
 func (s *Store) LoadQueues() (map[string][]agent.StoredTurn, error) {
-	rows, err := s.db.Query(`SELECT chat_id, turn_id, queued_at, held, request FROM state.queued_turns
+	rows, err := s.db.Query(`SELECT chat_id, turn_id, queued_at, held, request, COALESCE(problem, '') FROM state.queued_turns
 		ORDER BY chat_id, position`)
 	if err != nil {
 		return nil, fmt.Errorf("store: load queues: %w", err)
@@ -77,7 +81,7 @@ func (s *Store) LoadQueues() (map[string][]agent.StoredTurn, error) {
 		var queuedAt int64
 		var request []byte
 		var turn agent.StoredTurn
-		if err := rows.Scan(&chatID, &turn.TurnID, &queuedAt, &turn.Held, &request); err != nil {
+		if err := rows.Scan(&chatID, &turn.TurnID, &queuedAt, &turn.Held, &request, &turn.Problem); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(request, &turn.Request); err != nil {
@@ -106,7 +110,7 @@ func (s *Store) Queue(id ChatID) (Queue, error) {
 	if err != nil {
 		return Queue{}, fmt.Errorf("store: read queue: %w", err)
 	}
-	rows, err := tx.Query(`SELECT turn_id, queued_at, request FROM state.queued_turns
+	rows, err := tx.Query(`SELECT turn_id, queued_at, request, COALESCE(problem, '') FROM state.queued_turns
 		WHERE chat_id = ? ORDER BY position`, string(id))
 	if err != nil {
 		return Queue{}, fmt.Errorf("store: read queue: %w", err)
@@ -116,7 +120,7 @@ func (s *Store) Queue(id ChatID) (Queue, error) {
 		var turn QueuedTurn
 		var queuedAt int64
 		var request []byte
-		if err := rows.Scan(&turn.TurnID, &queuedAt, &request); err != nil {
+		if err := rows.Scan(&turn.TurnID, &queuedAt, &request, &turn.Problem); err != nil {
 			return Queue{}, err
 		}
 		var req agent.TurnRequest
@@ -125,6 +129,7 @@ func (s *Store) Queue(id ChatID) (Queue, error) {
 		}
 		turn.QueuedAt = time.UnixMilli(queuedAt)
 		turn.Prompt, turn.Attachments = req.Prompt, req.Attachments
+		turn.Agent, turn.Model = string(req.Agent), req.Config.Model
 		if turn.Attachments == nil {
 			turn.Attachments = []agent.Attachment{}
 		}

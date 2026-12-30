@@ -43,6 +43,11 @@ type Syncer struct {
 	mu   sync.Mutex
 	wake chan struct{}
 
+	// One fingerprint per source in range order, guarded by mu.
+	joined    map[store.ChatID][]sourceStamp
+	openingMu sync.Mutex
+	opening   map[openingKey]int
+
 	// One chat's children are written by one pass at a time: a sweep and a
 	// watching device's tick both sync them.
 	childMu sync.Mutex
@@ -139,6 +144,11 @@ func (s *Syncer) once(ctx context.Context, batchSize int) (stats syncStats) {
 		fingerprints = map[string]store.Fingerprint{}
 	}
 
+	if err := s.syncJoined(ctx, &metas, &stats); err != nil {
+		s.log.Warn("chatsync: could not read joined sessions", "err", err)
+		stats.errors++
+		return stats
+	}
 	pending := make([]store.Entry, 0, batchSize)
 	var pendingBytes int64
 
@@ -168,7 +178,7 @@ func (s *Syncer) once(ctx context.Context, batchSize int) (stats syncStats) {
 		}
 		// Size and mtime together: an append-only file that changed moved at
 		// least one of them, so an untouched session is never reparsed.
-		if fp, ok := fingerprints[store.Key(m)]; ok && store.Unchanged(fp, m) {
+		if fp, ok := fingerprints[store.Key(m)]; (ok && store.Unchanged(fp, m)) || (!ok && s.openingSession(m)) {
 			continue
 		}
 		changed[store.Key(m)] = true

@@ -3,6 +3,40 @@
 -- column, nothing is renamed or retyped, and the open checks every column
 -- (state.go). Plan 374.
 
+-- The cache can disappear or assign a different sid to the same transcript.
+-- Position zero owns the permanent id, original alias and creation time.
+CREATE TABLE IF NOT EXISTS chat_sessions (
+  chat_id     TEXT NOT NULL,
+  position    INTEGER NOT NULL CHECK (position >= 0),
+  agent       TEXT NOT NULL,
+  session_id  TEXT NOT NULL,
+  started_at  INTEGER NOT NULL,
+  start_idx   INTEGER NOT NULL CHECK (start_idx >= 0),
+  start_chain INTEGER NOT NULL,
+  end_idx     INTEGER,
+  end_chain   INTEGER,
+  end_size    INTEGER, -- file bytes and last write at handoff, for safe reuse
+  end_mtime   INTEGER, -- Unix nanoseconds
+  from_model  TEXT, -- outgoing model at handoff, NULL for a range without a snapshot
+  to_model    TEXT, -- incoming selection, empty for the provider default
+  before_agents TEXT, -- on the first range of a fork with a file in forks/, the agents whose whole visits it holds
+  PRIMARY KEY (chat_id, position),
+  CHECK (end_idx IS NULL OR end_idx >= start_idx),
+  CHECK ((end_idx IS NULL) = (end_chain IS NULL))
+) WITHOUT ROWID;
+
+-- A session can start only one chat, but may return in later ranges.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_sessions_root
+  ON chat_sessions(agent, session_id) WHERE position = 0;
+CREATE INDEX IF NOT EXISTS idx_chat_sessions_joined
+  ON chat_sessions(chat_id) WHERE position = 1;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_sessions_owner
+  ON chat_sessions(agent, session_id) WHERE end_idx IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_sessions_current
+  ON chat_sessions(chat_id) WHERE end_idx IS NULL;
+CREATE INDEX IF NOT EXISTS idx_chat_sessions_session
+  ON chat_sessions(agent, session_id);
+
 -- What RepoGo knows about a chat that its transcript doesn't. NULL is not
 -- set; an all-NULL row is deleted. One writer: updateChatMarks (marks.go).
 CREATE TABLE IF NOT EXISTS chat_marks (
@@ -11,6 +45,7 @@ CREATE TABLE IF NOT EXISTS chat_marks (
   resolved_at INTEGER,
   pinned_at   INTEGER,  -- pinned to the top of the list
   parent_id   TEXT,     -- the chat whose agent started this one, as a ChatID
+  title       TEXT,     -- set once a chat has been handed off: no one agent's file names it
   PRIMARY KEY (agent, session_id)
 );
 
@@ -85,7 +120,8 @@ CREATE TABLE IF NOT EXISTS queued_turns (
   -- Restored after a restart: waits for Send Now instead of running.
   held      INTEGER NOT NULL DEFAULT 0,
   -- agent.TurnRequest as JSON: the prompt, its settings and attachment paths.
-  request   TEXT    NOT NULL
+  request   TEXT    NOT NULL,
+  problem   TEXT    -- why the turn could not start, NULL for one only waiting
 );
 CREATE INDEX IF NOT EXISTS idx_queued_turns_chat ON queued_turns(chat_id, position);
 
@@ -205,8 +241,9 @@ CREATE TABLE IF NOT EXISTS mcp_retired_refresh (
 CREATE INDEX IF NOT EXISTS idx_mcp_retired_refresh_token ON mcp_retired_refresh(token_id);
 
 -- A request a phone may send again after its reply was lost, kept a day so
--- the repeat gets the first answer instead of running twice. A failed
--- request isn't kept. One writer: idempotency.go.
+-- the repeat gets the first answer instead of running twice. A switch
+-- keeps its delivery state from the moment the new range commits.
+-- One writer: idempotency.go.
 CREATE TABLE IF NOT EXISTS idempotency_keys (
   scope        TEXT    NOT NULL,  -- 'device:<id>'
   method       TEXT    NOT NULL,  -- 'chats.start'

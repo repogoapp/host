@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 )
 
@@ -44,10 +45,28 @@ func (s *Store) Delete(id ChatID) error {
 	if err := s.keepRevFloor(tx); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitChatDelete(tx, kind, sessionID); err != nil {
 		return err
 	}
+	s.dropFork(id)
 	s.notify(Change{Changed: freed, Removed: []ChatID{id}})
+	return nil
+}
+
+// dropUnstarted removes a fork its picked agent never took over.
+func (s *Store) dropUnstarted(id ChatID) error {
+	err := s.Delete(id)
+	if !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	// A rebuilt cache has no row for it.
+	if _, err := s.db.Exec(`DELETE FROM state.chat_events WHERE agent = ? AND session_id = ?`, id.Kind(), id.SessionID()); err != nil {
+		return err
+	}
+	if err := s.forgetRoot(id); err != nil {
+		return err
+	}
+	s.dropFork(id)
 	return nil
 }
 
@@ -75,7 +94,13 @@ func (s *Store) Prune(keep map[string]bool) (int, error) {
 	}
 	defer tx.Rollback()
 	var freed []ChatID
+	var removed []ChatID
 	for _, id := range stale {
+		// Its history is also in RepoGo's own files.
+		if _, forked := s.forkedChat(id); forked || s.JoinedSource(id) {
+			continue
+		}
+		removed = append(removed, id)
 		kind, sessionID, _ := id.split()
 		if _, err := tx.Exec(`DELETE FROM events WHERE sid IN (SELECT sid FROM sessions WHERE agent = ? AND session_id = ?)`, kind, sessionID); err != nil {
 			return 0, err
@@ -104,8 +129,8 @@ func (s *Store) Prune(keep map[string]bool) (int, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	s.notify(Change{Changed: freed, Removed: stale})
-	return len(stale), nil
+	s.notify(Change{Changed: freed, Removed: removed})
+	return len(removed), nil
 }
 
 // markDeleted records the deletion at the next revision, in the delete's
@@ -160,7 +185,7 @@ func (s *Store) dropChatState(tx *sql.Tx, kind, sessionID string) (freed []ChatI
 	if _, err := tx.Exec(`UPDATE state.chat_marks SET parent_id = NULL WHERE parent_id = ?`, parent); err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(`DELETE FROM state.chat_marks WHERE resolved_at IS NULL AND pinned_at IS NULL AND parent_id IS NULL`); err != nil {
+	if _, err := tx.Exec(`DELETE FROM state.chat_marks WHERE resolved_at IS NULL AND pinned_at IS NULL AND parent_id IS NULL AND title IS NULL`); err != nil {
 		return nil, err
 	}
 	for _, child := range freed {

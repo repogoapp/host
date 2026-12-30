@@ -68,7 +68,7 @@ func (s *Server) appTools(tok store.MCPToken, child bool) []tool {
 	}
 	if s.router() != nil {
 		for _, t := range hostToolList(child, s.hosts() != nil && g.allows(grantHosts)) {
-			if def, _ := hostTool(t.Name); externalOffers(tok, t.Name) && g.allowsMethod(def.Method) && !def.NotFromApp {
+			if def, _ := hostTool(t.Name); externalOffers(tok, t.Name) && g.offersMethod(def.Method) && !def.NotFromApp {
 				tools = append(tools, t)
 			}
 		}
@@ -162,8 +162,8 @@ func (s *Server) callApp(tok store.MCPToken, turn agent.RunningTurn, caller rpc.
 		}
 	}
 	if def, ok := hostTool(name); ok && s.router() != nil && externalOffers(tok, name) {
-		if !g.allowsMethod(def.Method) {
-			return switchedOff(def.Method)
+		if needs := methodNeeded(def.Method, args); !g.allowsMethod(needs) {
+			return switchedOff(needs)
 		}
 		host, rest, err := splitHost(args)
 		if err != nil {

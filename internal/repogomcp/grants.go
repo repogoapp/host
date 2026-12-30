@@ -42,6 +42,26 @@ func (g grants) allowsMethod(method string) bool {
 	return g.allows(method)
 }
 
+// offersMethod reports whether an app is shown a method's tool. chats.send
+// also starts chats, so either switch shows it and methodNeeded tells which.
+func (g grants) offersMethod(method string) bool {
+	return g.allowsMethod(method) || method == "chats.send" && g.allows("chats.start")
+}
+
+// methodNeeded is the switch a call needs: starting a chat has its own,
+// whichever tool does it.
+func methodNeeded(method string, args json.RawMessage) string {
+	var a struct {
+		Target struct {
+			Cwd string `json:"cwd"`
+		} `json:"target"`
+	}
+	if method == "chats.send" && json.Unmarshal(args, &a) == nil && a.Target.Cwd != "" {
+		return "chats.start"
+	}
+	return method
+}
+
 // anyPlugin reports whether plugins and plugin_call have a plugin to reach.
 func (g grants) anyPlugin() bool {
 	return g.all() || slices.ContainsFunc(g, func(name string) bool { return strings.HasPrefix(name, pluginPrefix) })

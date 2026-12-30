@@ -64,7 +64,11 @@ func (c *Client) requestControl(ctx context.Context, request any, out any) error
 
 func (c *Client) Initialize(ctx context.Context) (InitializeResponse, error) {
 	var out InitializeResponse
-	err := c.requestControl(ctx, map[string]any{"subtype": "initialize"}, &out)
+	request := map[string]any{"subtype": "initialize"}
+	if c.handlers.PromptContext != nil {
+		request["hooks"] = map[string]any{"UserPromptSubmit": []any{map[string]any{"hookCallbackIds": []string{"prompt-context"}}}}
+	}
+	err := c.requestControl(ctx, request, &out)
 	return out, err
 }
 func (c *Client) Interrupt(ctx context.Context) error {
@@ -136,6 +140,25 @@ func (c *Client) dispatchControl(ctx context.Context, raw json.RawMessage) (any,
 		return nil, err
 	}
 	switch request.Subtype {
+	case "hook_callback":
+		var p struct {
+			CallbackID string `json:"callback_id"`
+			Input      struct {
+				SessionID string `json:"session_id"`
+				Event     string `json:"hook_event_name"`
+			}
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		if p.CallbackID != "prompt-context" || p.Input.Event != "UserPromptSubmit" || c.handlers.PromptContext == nil {
+			return nil, errors.New("unexpected Claude hook callback")
+		}
+		text := c.handlers.PromptContext(p.Input.SessionID)
+		if text == "" {
+			return struct{}{}, nil
+		}
+		return map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": p.Input.Event, "additionalContext": text}}, nil
 	case "can_use_tool":
 		var p PermissionRequest
 		if err := json.Unmarshal(raw, &p); err != nil {

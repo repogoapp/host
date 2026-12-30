@@ -206,8 +206,9 @@ func (s *sender) Steer(req agent.TurnRequest) (agent.TurnStatus, bool, error) {
 	return st, false, err
 }
 
-func (*sender) StopChat(string) error    { return agent.ErrNotFound }
-func (*sender) List() []agent.TurnStatus { return nil }
+func (*sender) StopChat(string) error                          { return agent.ErrNotFound }
+func (*sender) DeleteChat(_ string, remove func() error) error { return remove() }
+func (*sender) List() []agent.TurnStatus                       { return nil }
 func (s *sender) Wait(context.Context, string) (agent.TurnStatus, string, error) {
 	return s.wait, "Looks good.", nil
 }
@@ -252,6 +253,57 @@ func TestStartFromAnAgentMakesAChild(t *testing.T) {
 	}
 	if got := start(rpc.Caller{Device: "phone", Scope: rpc.ScopeRemote}, true); got != "" {
 		t.Errorf("a device's start has parent %q, want none", got)
+	}
+}
+
+// chats.send starts a chat when its target is a folder, exactly as
+// chats.start does, and refuses a target that could mean two things.
+func TestSendToAFolderStartsAChat(t *testing.T) {
+	r, rec, root := recordingRouter(t)
+	by := rpc.Caller{Device: "phone", Scope: rpc.ScopeLocal, Agent: &rpc.AgentCaller{ChatID: "claude:parent"}}
+	turn := map[string]any{"prompt": "review this"}
+	send := func(params map[string]any) (chats.SendResult, error) {
+		t.Helper()
+		params["turn"] = turn
+		b, _ := json.Marshal(params)
+		out, err := r.Call(context.Background(), by, "chats.send", b)
+		var got chats.SendResult
+		if err == nil {
+			err = json.Unmarshal(out, &got)
+		}
+		return got, err
+	}
+	for parent, target := range map[string]map[string]any{
+		"claude:parent": {"cwd": root, "title": "Review"},
+		"":              {"cwd": root, "title": "Review", "child": false},
+	} {
+		got, err := send(map[string]any{"target": target, "agent": "codex"})
+		if err != nil || got.TurnID != "turn-1" || got.Agent != agent.KindCodex || got.ModelLabel != "Default" {
+			t.Fatalf("answered %+v, %v", got, err)
+		}
+		if last := rec.last; last.Parent != parent || last.Agent != agent.KindCodex || last.Title != "Review" || last.Cwd == "" || last.SessionID != "" {
+			t.Fatalf("started %+v", last)
+		}
+	}
+	rec.last = agent.TurnRequest{}
+	for name, params := range map[string]map[string]any{
+		"nothing":            {},
+		"an empty target":    {"target": map[string]any{}, "agent": "codex"},
+		"both":               {"target": map[string]any{"cwd": root, "chat_id": "claude:s2"}, "agent": "codex"},
+		"a chat outside too": {"chat_id": "claude:s2", "target": map[string]any{"cwd": root}, "agent": "codex"},
+		"no agent":           {"target": map[string]any{"cwd": root}},
+		"steering nothing":   {"target": map[string]any{"cwd": root}, "agent": "codex", "steer": true},
+		"naming a chat":      {"target": map[string]any{"chat_id": "claude:s2", "title": "Review"}},
+	} {
+		if _, err := send(params); !errors.Is(err, errkind.ErrInvalid) {
+			t.Errorf("%s: %v, want invalid", name, err)
+		}
+	}
+	if rec.last.Prompt != "" {
+		t.Fatalf("a refused target ran %+v", rec.last)
+	}
+	if _, err := send(map[string]any{"target": map[string]any{"chat_id": "claude:parent"}}); !errors.Is(err, errkind.ErrDenied) {
+		t.Errorf("its own chat as a target: %v", err)
 	}
 }
 

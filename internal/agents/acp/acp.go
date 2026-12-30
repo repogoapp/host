@@ -241,10 +241,11 @@ func (p *Provider) turn(ctx context.Context, proc *agentProcess, c chat, req age
 	}
 	if id, name := proc.modelInUse(cs); id != "" {
 		_ = c.file.append(line{Type: lineModel, Model: id, ModelName: name})
-		if io.Session != nil {
-			io.Session(c.id, id)
+		if err := io.ReportSession(c.id, id); err != nil {
+			return agent.Result{}, err
 		}
 	}
+	req.SelectHandoff(p.deps.Tools, cs.hasTools)
 	return proc.prompt(ctx, cs, req, io, func(tool string) bool {
 		return p.cfg.Allows != nil && p.cfg.Allows(req.Config, tool)
 	}, p.cfg)
@@ -281,8 +282,8 @@ func (p *Provider) open(req agent.TurnRequest, io agent.TurnIO) (chat, error) {
 			return chat{}, err
 		}
 		// Every turn names its chat: the phone's live view of a turn starts here.
-		if io.Session != nil {
-			io.Session(req.SessionID, "")
+		if err := io.ReportSession(req.SessionID, ""); err != nil {
+			return chat{}, err
 		}
 		return chat{id: req.SessionID, launch: m, file: &transcript{path: path}, session: info.Session, kind: p.cfg.Kind, cwd: info.Cwd}, nil
 	}
@@ -295,8 +296,8 @@ func (p *Provider) open(req agent.TurnRequest, io agent.TurnIO) (chat, error) {
 	if err != nil {
 		return chat{}, err
 	}
-	if io.Session != nil {
-		io.Session(id, "")
+	if err := io.ReportSession(id, ""); err != nil {
+		return chat{}, errors.Join(err, os.Remove(file.path))
 	}
 	return chat{id: id, launch: m, file: file, kind: p.cfg.Kind, cwd: req.Cwd}, nil
 }

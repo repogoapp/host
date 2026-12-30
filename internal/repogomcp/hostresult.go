@@ -13,6 +13,11 @@ import (
 // {"mime_type", "data"}} (a screen's screenshot), as an image beside the
 // rest, so the model sees the screen instead of reading base64.
 func hostResult(out json.RawMessage) toolResult {
+	// A method that answers prose is read as prose, not as an escaped string.
+	var text string
+	if json.Unmarshal(out, &text) == nil {
+		return toolResult{Content: []content{{Type: "text", Text: text}}}
+	}
 	out = compactScreens(out)
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(out, &fields) != nil || fields["image"] == nil {

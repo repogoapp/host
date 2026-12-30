@@ -47,6 +47,7 @@ func fakeAppServer() {
 	send := func(v any) { _ = out.Encode(v) }
 	notify := func(method string, params map[string]any) { send(map[string]any{"method": method, "params": params}) }
 	thread, turns := "", 0
+	injected := false
 	// The turn left running for steers, and whether it is planning.
 	active, planning := "", false
 	// ask sends Codex's own request and reads until the host answers it.
@@ -70,6 +71,7 @@ func fakeAppServer() {
 			ThreadID            string `json:"threadId"`
 			TurnID              string `json:"turnId"`
 			ExpectedTurnID      string `json:"expectedTurnId"`
+			LastTurnID          string `json:"lastTurnId"`
 			ClientUserMessageID string `json:"clientUserMessageId"`
 			Model               string `json:"model"`
 			CollaborationMode   *struct {
@@ -108,6 +110,9 @@ func fakeAppServer() {
 				continue
 			}
 			thread = "fork-of-" + p.ThreadID
+			if p.LastTurnID != "" {
+				thread += "-after-" + p.LastTurnID
+			}
 			reply(map[string]any{"thread": map[string]any{"id": thread}, "model": "gpt-5"})
 		case "turn/steer":
 			if active == "" || planning {
@@ -126,6 +131,27 @@ func fakeAppServer() {
 			active = ""
 			reply(map[string]any{})
 			notify("turn/completed", map[string]any{"threadId": thread, "turn": map[string]any{"id": p.TurnID, "status": "interrupted"}})
+		case "thread/inject_items":
+			var params struct{ Items []json.RawMessage }
+			if json.Unmarshal(f.Params, &params) != nil || len(params.Items) != 1 || p.ThreadID != thread {
+				os.Exit(20)
+			}
+			var item struct {
+				Type, Role string
+				Content    []codexappserver.Input
+			}
+			if json.Unmarshal(params.Items[0], &item) != nil || item.Type != "message" || item.Role != "user" || len(item.Content) != 1 || item.Content[0].Type != "input_text" {
+				os.Exit(21)
+			}
+			if strings.Contains(item.Content[0].Text, "reject-note") {
+				send(map[string]any{"id": f.ID, "error": map[string]any{"code": -32601, "message": "reject-note"}})
+				continue
+			}
+			if !isSyntheticCodexPrompt(item.Content[0].Text) || !strings.Contains(item.Content[0].Text, "private-note") || injected {
+				os.Exit(22)
+			}
+			injected = true
+			reply(map[string]any{})
 		case "turn/start":
 			turns++
 			turn := "turn-" + string(rune('0'+turns))
@@ -147,6 +173,13 @@ func fakeAppServer() {
 			}
 			reply(map[string]any{"turn": map[string]any{"id": turn, "status": "inProgress"}})
 			switch text {
+			case "handoff-check":
+				if injected {
+					delta(thread, "received")
+					injected = false
+				} else {
+					delta(thread, "ordinary")
+				}
 			case "model":
 				delta(thread, "["+p.Model+"]")
 			case "die":
@@ -569,5 +602,33 @@ func TestRunningNamesTheTurnAndItsDevice(t *testing.T) {
 	running, ok := s.Running()
 	if !ok || running.TurnID != "turn-1" || running.ChatID != "codex:t" || running.Device != "phone" || running.Cwd != "/w" {
 		t.Fatalf("running %#v", running)
+	}
+}
+
+func TestSessionRejectedBeforePrompt(t *testing.T) {
+	r := testRunner(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req := agent.TurnRequest{ChatID: "new", Cwd: t.TempDir(), Prompt: "hello"}
+	rejected := errors.New("session rejected")
+	io := agent.TurnIO{TurnID: "turn", RequireLocal: true, Session: func(id, _ string) error {
+		if id != "thread-new" {
+			t.Fatal(id)
+		}
+		return rejected
+	}}
+	if _, err := r.Send(ctx, req, io); !errors.Is(err, rejected) {
+		t.Fatal(err)
+	}
+	if _, ok := r.pool.Get(agent.ChatID(r.Kind(), "thread-new")); ok {
+		t.Fatal("aborted thread still pooled")
+	}
+	req.SessionID = "locked"
+	req.ChatID = agent.ChatID(r.Kind(), req.SessionID)
+	if _, err := r.Send(ctx, req, io); !errors.Is(err, errOpenElsewhere) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(r.home, "queued")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("switch queued a prompt to another writer")
 	}
 }

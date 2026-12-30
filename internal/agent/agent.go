@@ -63,7 +63,55 @@ type TurnConfig struct {
 	KeepModel bool `json:"-"`
 }
 
+// Handoff is private to a single provider send. Report takes only fixed
+// stage names, never transcript text or a provider's error payload.
+type Handoff struct {
+	Text   string
+	Lookup string
+	// Rebuild is needed only if an adapter cannot load its own history.
+	Rebuild func() string
+	Report  func(method, outcome string)
+}
+
+// A process can lack the built-in server even in a project that allows it.
+// Only advertise a tool the arriving session actually has.
+func (req *TurnRequest) SelectHandoff(tools Tools, attached bool) {
+	h := req.Handoff
+	if h == nil || h.Lookup == "" {
+		return
+	}
+	if attached && req.App == "" && tools != nil && tools.On(req.Cwd) {
+		h.Text = h.Lookup
+		h.Observe("context", "lookup")
+	} else {
+		h.Observe("context", "inline")
+		if h.Text == "" && h.Rebuild == nil {
+			req.Handoff = nil
+		}
+	}
+	h.Lookup = ""
+}
+
+// Take is called once by the adapter when forming the provider input.
+// Release the transcript slices before waiting for the answer.
+func (h *Handoff) Take(replay bool) string {
+	rebuild := h.Rebuild
+	h.Rebuild = nil
+	if replay && rebuild != nil {
+		return rebuild()
+	}
+	return h.Text
+}
+
+func (h *Handoff) Observe(method, outcome string) {
+	if h != nil && h.Report != nil {
+		h.Report(method, outcome)
+	}
+}
+
 type TurnRequest struct {
+	Handoff *Handoff `json:"-"`
+
 	// Serializes turns. Two sends against the same ChatID queue; different
 	// chats run concurrently.
 	ChatID string `json:"chat_id"`
@@ -99,6 +147,10 @@ type TurnRequest struct {
 	// caller and never from params: the turn's tools are that app's grant. A
 	// user's turn has none. Kept on a queued turn, so a restart can't drop it.
 	App string `json:"app,omitempty"`
+
+	// Picked is set when the sender chose Agent. A queued turn that didn't
+	// follows its chat to whichever agent has it by then.
+	Picked bool `json:"picked,omitempty"`
 }
 
 // Attachment is one file that came with a prompt. The bytes are read back
@@ -292,10 +344,12 @@ type TurnIO struct {
 	// Activity keeps a turn alive while the provider owns background work.
 	Activity func(busy bool)
 
-	// Session optionally reports the conversation id before the prompt runs so
-	// clients can open the chat. A model learned later is reported with the same
-	// id in another call.
-	Session func(sessionID, model string)
+	// Report the session before questions, transcript events or prompt dispatch.
+	// An error stops the send. A later report may supply the model.
+	Session func(sessionID, model string) error
+
+	// A locally owned turn cannot be forwarded to an external writer.
+	RequireLocal bool
 
 	// Ask blocks until the user answers or ctx ends: a JSON string naming the
 	// option, or an object of answers for a form. Returning an error declines.
@@ -312,6 +366,14 @@ type TurnIO struct {
 	App string
 }
 
+// ReportSession lets a caller reject the session before any prompt is sent.
+func (io TurnIO) ReportSession(id, model string) error {
+	if io.Session == nil {
+		return nil
+	}
+	return io.Session(id, model)
+}
+
 // Adapter is one coding agent. Implementations own their CLI's protocol and
 // nothing else — no queueing, no sequencing, no fan-out.
 type Adapter interface {
@@ -322,10 +384,16 @@ type Adapter interface {
 	// error instead of a failed turn.
 	Available() error
 
-	// Send runs one turn, calling io.Emit for each event, and returns when it is
-	// over. Cancelling ctx is stop; answers arrive through io.Ask. It must not
-	// emit EventTurnStarted/Finished/Failed; the Manager owns lifecycle.
+	// Send calls io.ReportSession before asking or sending, and stops on
+	// error. It emits each event through io.Emit until done or cancelled.
+	// The Manager owns EventTurnStarted/Finished/Failed.
 	Send(ctx context.Context, req TurnRequest, io TurnIO) (Result, error)
+}
+
+// Delegator is an Adapter that knows whether a chat's process still runs
+// agents of its own, which can go on after the turn that started them.
+type Delegator interface {
+	Delegating(chatID string) bool
 }
 
 // Steerer is an Adapter that adds input to its running turn turnID, read

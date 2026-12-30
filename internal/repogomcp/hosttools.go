@@ -15,7 +15,7 @@ import (
 
 const hostToolsInstructions = " The `chats_*` tools list, read, rename, pin, resolve, stop and message " +
 	"the chats on this environment, in every project, as the chat drawer does, and start another agent's chat " +
-	"(`agents_list`, `chats_start`) and wait for its answer (`chats_wait`); `projects_list` " +
+	"(`agents_list`, `chats_send`) and wait for its answer (`chats_wait`); `projects_list` " +
 	"and `tunnels_list` are the app's own reads; `schedules_*` list, save and delete the prompts the " +
 	"environment sends an agent on a timer, saved only when the user asks; " +
 	"`reminders_*` notify the user's phones at a set time, set only when the user asks; " +
@@ -46,7 +46,7 @@ func HostToolsFile() []byte { return hostToolsFile }
 func hostToolList(child, remote bool) []tool {
 	out := make([]tool, 0, len(hostTools))
 	for _, d := range hostTools {
-		if child && d.NotFromChild {
+		if d.Unlisted || child && d.NotFromChild {
 			continue
 		}
 		t := tool{Name: d.Name, Description: d.Description, InputSchema: d.InputSchema}

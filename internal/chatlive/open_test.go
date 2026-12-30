@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/store"
 	"github.com/repogoapp/host/internal/testwait"
@@ -202,7 +203,7 @@ func rowsTo(pub *capture, d device.ID) []int {
 // syncNow brings the cache up to date with live-1's file, as a sweep would.
 func syncNow(t *testing.T, m *Manager) {
 	t.Helper()
-	meta, _, err := m.sessions.Find("live-1")
+	meta, _, err := m.sessions.Find(agent.KindClaude, "live-1")
 	if err != nil {
 		t.Fatal(err)
 	}

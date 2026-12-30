@@ -78,7 +78,7 @@ func TypeScript(specs []rpc.Spec) string {
 
 	b.WriteString("\n/** Methods agents and cards may call: a read feeds a card's Data and reloads on its liveOn events. */\nexport const tools: Record<string, HostTool> = {\n")
 	for _, s := range specs {
-		if s.Tool == "" {
+		if s.Tool == "" || s.MCPOnly {
 			continue
 		}
 		events := make([]string, len(s.LiveOn))

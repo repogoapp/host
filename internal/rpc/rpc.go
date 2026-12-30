@@ -136,6 +136,8 @@ type Spec struct {
 	// MCP offers a Tool to agents as an MCP tool: this host's, and another
 	// host's through hosts.call. Without it a Tool is for cards and plugins.
 	MCP bool
+	// MCPOnly requires an active local agent. The caller supplies its own scope.
+	MCPOnly bool
 	// NotFromChild refuses an MCP tool to a chat another chat's agent started.
 	NotFromChild bool
 	// NotFromApp refuses an MCP tool to an outside app and its chats: one
@@ -144,6 +146,11 @@ type Spec struct {
 	// NotRemote refuses an MCP tool to another host's agent, for a method
 	// that would read its chat ID as one on this host.
 	NotRemote bool
+	// Unlisted keeps an MCP tool working by name but off the list agents
+	// are offered, for the sessions and apps that already know it.
+	Unlisted bool
+	// Hidden are params agents aren't shown: a device's, or a second way to say one.
+	Hidden []string
 
 	Effect Effect
 	// LiveOn is the events after which a Read may answer differently, so a
@@ -183,9 +190,11 @@ var (
 	Plugins  Option = func(s *Spec) { s.Plugins = true }
 
 	MCP          Option = func(s *Spec) { s.MCP = true }
+	MCPOnly      Option = func(s *Spec) { s.MCPOnly = true }
 	NotFromChild Option = func(s *Spec) { s.NotFromChild = true }
 	NotFromApp   Option = func(s *Spec) { s.NotFromApp = true }
 	NotRemote    Option = func(s *Spec) { s.NotRemote = true }
+	Unlisted     Option = func(s *Spec) { s.Unlisted = true }
 
 	Read  Option = func(s *Spec) { s.Effect = Reads }
 	Write Option = func(s *Spec) { s.Effect = Writes }
@@ -193,6 +202,9 @@ var (
 
 // Tool offers a method to agents (the repogo MCP) and to plugins (ctx.host).
 func Tool(description string) Option { return func(s *Spec) { s.Tool = description } }
+
+// Hide leaves params out of what agents are shown of a Tool.
+func Hide(params ...string) Option { return func(s *Spec) { s.Hidden = params } }
 
 // LiveOn names the events that change a Read's answer.
 func LiveOn(events ...string) Option { return func(s *Spec) { s.LiveOn = events } }
@@ -210,9 +222,11 @@ func (s Spec) check() {
 		panic("rpc: Tool " + s.Name + " is limited to local or paired callers")
 	case len(s.LiveOn) > 0 && s.Effect != Reads:
 		panic("rpc: " + s.Name + " is LiveOn but not a Read")
+	case s.MCPOnly && (!s.MCP || !s.NotFromApp || !s.NotRemote || s.Plugins):
+		panic("rpc: " + s.Name + " needs a local agent")
 	case s.MCP && s.Tool == "":
 		panic("rpc: " + s.Name + " is MCP without Tool")
-	case (s.NotFromChild || s.NotFromApp || s.NotRemote) && !s.MCP:
+	case (s.NotFromChild || s.NotFromApp || s.NotRemote || s.Unlisted) && !s.MCP:
 		panic("rpc: " + s.Name + " has an agent rule without MCP")
 	}
 }
@@ -226,8 +240,9 @@ var errChild = errkind.New(errkind.Denied, "another chat started this one, so it
 func (s Spec) allows(c Caller) error {
 	agent := c.Agent
 	switch {
-	// The host always builds a token caller agent-shaped and never as a
-	// plugin; this holds if a future one doesn't.
+	case s.MCPOnly && (c.Scope != ScopeLocal || agent == nil || agent.ChatID == "" || c.Plugin != ""):
+		return errkind.ErrDenied
+	// Token callers cannot impersonate a device or a plugin.
 	case c.Scope == ScopeToken && (agent == nil || c.Plugin != ""):
 		return errkind.New(errkind.Denied, "a token reaches only RepoGo's MCP tools")
 	case s.Access == LocalOnly && c.Scope != ScopeLocal:

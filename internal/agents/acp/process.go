@@ -64,7 +64,8 @@ type chatSession struct {
 	file *transcript
 	turn *turnState
 	// release ends RepoGo's tools for the session, when it was given them.
-	release func()
+	release  func()
+	hasTools bool
 	// loading is set while session/load replays history the file already has.
 	loading bool
 	// replay hands the chat so far to the first prompt of a session that
@@ -360,6 +361,7 @@ func (p *Provider) servers(ctx context.Context, c chat, proc *agentProcess, req 
 		if p.cfg.OwnTools && p.deps.Tools != nil && p.deps.Tools.On(req.Cwd) {
 			entry, release := p.deps.Tools.Attach(cs, req, "")
 			cs.release = release
+			cs.hasTools = true
 			list = append(list, entry)
 		}
 		for _, server := range list {
@@ -435,6 +437,7 @@ func (proc *agentProcess) prompt(ctx context.Context, cs *chatSession, req agent
 	// The call outlives ctx: a stopped turn still waits for the agent's reply.
 	call := context.WithoutCancel(ctx)
 	wait := proc.send(call, cs.id, blocks)
+	req.Handoff.Observe("session/prompt", "submitted")
 	var got promptAnswer
 	for {
 		select {
@@ -516,11 +519,11 @@ func (proc *agentProcess) steer(chatKey, turnID string, req agent.TurnRequest) e
 // see, and a link to every other file.
 func (proc *agentProcess) blocks(cs *chatSession, req agent.TurnRequest, turnID string, replay bool) ([]contentBlock, error) {
 	text := req.Prompt
-	if replay {
+	if replay && req.Handoff == nil {
 		events, _ := readEvents(cs.file.path)
 		text = earlier(events, turnID) + text
 	}
-	var out []contentBlock
+	out := handoffBlocks(req.Handoff, replay)
 	if text != "" {
 		out = append(out, contentBlock{Type: "text", Text: text})
 	}

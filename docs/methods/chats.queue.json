@@ -11,7 +11,10 @@
           "mime_type": "mime_type",
           "path": "path"
         }
-      ]
+      ],
+      "agent": "agent",
+      "model": "model",
+      "problem": "problem"
     }
   ]
 }

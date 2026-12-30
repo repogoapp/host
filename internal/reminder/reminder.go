@@ -106,6 +106,11 @@ func (r *Reminders) Create(n New, setBy string) (store.Reminder, error) {
 		return store.Reminder{}, err
 	}
 	if n.ChatID != "" {
+		alias, err := r.d.Store.ChatAlias(store.ChatID(n.ChatID))
+		if err != nil {
+			return store.Reminder{}, err
+		}
+		n.ChatID = string(alias)
 		pending, err := r.d.Store.Reminders()
 		if err != nil {
 			return store.Reminder{}, err

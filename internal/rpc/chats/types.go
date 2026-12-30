@@ -78,6 +78,29 @@ type OutlineResult struct {
 	Generation int64                 `json:"generation"`
 }
 
+// AttachmentsParams asks for one page of a chat's files.
+type AttachmentsParams struct {
+	ChatID store.ChatID `json:"chat_id"`
+	// From is "user" for files sent, "agent" for what replies show, "" for both.
+	From store.AttachmentFrom `json:"from,omitempty"`
+	// Before is the last page's next; 0 or absent starts at the newest.
+	Before int `json:"before,omitempty"`
+	// Limit is 30 when absent, at most 100; one message's files may run past it.
+	Limit int `json:"limit,omitempty"`
+}
+
+// AttachmentsResult is one page of the files sent in the chat and the images
+// and videos its replies show that are still there, newest message first, and
+// the generation their indexes were read from.
+type AttachmentsResult struct {
+	Attachments []store.ChatAttachment `json:"attachments" wire:"array"`
+	// Total counts every page's files.
+	Total int `json:"total"`
+	// Next is the following page's before, absent at the end.
+	Next       int   `json:"next,omitempty"`
+	Generation int64 `json:"generation"`
+}
+
 type ToolsSubscribeParams struct {
 	ChatID  store.ChatID `json:"chat_id"`
 	CallIDs []string     `json:"call_ids" wire:"array"`
@@ -142,7 +165,27 @@ type SendParams struct {
 	Steer bool `json:"steer" doc:"Add it to the running turn instead of queueing it"`
 	// IdempotencyKey names this send, so a repeat after a lost reply runs it
 	// once. Only a device's counts; agents never see it.
-	IdempotencyKey string `json:"idempotency_key,omitempty" doc:"The sender's key for this send; a repeat with it within a day gets the first answer"`
+	IdempotencyKey string     `json:"idempotency_key,omitempty" doc:"The sender's key for this send; a repeat with it within a day gets the first answer"`
+	Agent          agent.Kind `json:"agent,omitempty" doc:"The agent to answer from now on, as agents.list names it. A new chat needs one; omit it to continue a chat with the agent it's on"`
+	AgentPosition  *int       `json:"agent_position,omitempty" doc:"Optional last seen handoff position, zero before the first switch"`
+	// Fork sends the turn into a copy of the chat, made as it stands, and
+	// leaves this one and its running turn alone. An agent picked switches
+	// the copy. A device forks, or an agent here, which may fork its own chat.
+	Fork bool `json:"fork,omitempty" doc:"Send it into a new copy of the chat instead, leaving this one as it is. A chat can fork itself"`
+	// ForkAfterTurn ends the copy at that turn's last row, as a message names
+	// its turn; without it the copy has the whole chat. A device's fork
+	// with an empty turn sends nothing: the copy waits for its first message.
+	ForkAfterTurn string `json:"fork_after_turn,omitempty" doc:"With fork: the last turn the copy keeps, as the chat's messages name it. Omit it to copy the whole chat"`
+	// Target is ChatID, or the project of a new chat.
+	Target *SendTarget `json:"target,omitempty" doc:"Where the message goes: exactly one of chat_id, for a chat there is, or cwd, for a new one"`
+}
+
+// SendTarget is a chat there is, or where to start one.
+type SendTarget struct {
+	ChatID store.ChatID `json:"chat_id,omitempty" doc:"An existing chat's id, as chats.list gives it"`
+	Cwd    string       `json:"cwd,omitempty" doc:"Start a new chat in this project folder; it needs agent"`
+	Title  string       `json:"title,omitempty" doc:"With cwd: the new chat's name; empty has its agent name it"`
+	Child  *bool        `json:"child,omitempty" doc:"With cwd: false opens a normal chat for the user; omit to start one under this chat"`
 }
 
 type SendResult struct {
@@ -150,6 +193,14 @@ type SendResult struct {
 	State  agent.TurnState `json:"state"`
 	// Steered means the running turn TurnID took it; otherwise it was queued or started.
 	Steered bool `json:"steered"`
+	// ChatID is the copy a fork made. SendError is why the message didn't go
+	// into it: the copy exists, so a client sends to it again rather than
+	// forking twice, and TurnID and State are then empty.
+	ChatID    store.ChatID `json:"chat_id,omitempty"`
+	SendError string       `json:"send_error,omitempty"`
+	// Agent is who answers; ModelLabel is the model a new chat runs on.
+	Agent      agent.Kind `json:"agent,omitempty"`
+	ModelLabel string     `json:"model_label,omitempty"`
 }
 
 // StartParams starts a chat in the folder at Cwd, as chats.list filters by it. Title is the
@@ -158,7 +209,7 @@ type SendResult struct {
 type StartParams struct {
 	Turn  chat.Turn `json:"turn" doc:"The first message"`
 	Cwd   string    `json:"cwd" doc:"The project's folder"`
-	Agent string    `json:"agent" doc:"claude or codex"`
+	Agent string    `json:"agent" doc:"The agent to run, as agents.list names it"`
 	Title string    `json:"title" doc:"The chat's name; empty has its agent name it after the start"`
 	// Child is for an agent starting a chat: unset or true starts one under
 	// the calling chat, out of the drawer; false opens one for the user.
@@ -177,30 +228,10 @@ type StartResult struct {
 	ModelLabel string          `json:"model_label,omitempty"`
 }
 
-// ForkParams copies the chat ChatID as it stands into a new one, which Turn is
-// then sent into; without a Turn the copy waits for its first message.
-type ForkParams struct {
-	ChatID store.ChatID `json:"chat_id"`
-	Turn   *chat.Turn   `json:"turn,omitempty"`
-	// IdempotencyKey names this fork, so a repeat after a lost reply makes one
-	// chat. Only a device's counts.
-	IdempotencyKey string `json:"idempotency_key,omitempty"`
-}
-
-// ForkResult is the new chat and its turn; TurnID and State are empty when
-// nothing was sent. SendError is why the message didn't go: the chat exists,
-// so a client sends to it again rather than forking twice.
-type ForkResult struct {
-	ChatID    store.ChatID    `json:"chat_id"`
-	TurnID    string          `json:"turn_id,omitempty"`
-	State     agent.TurnState `json:"state,omitempty"`
-	SendError string          `json:"send_error,omitempty"`
-}
-
 // WaitParams names a turn, as chats.start and chats.send return it. TimeoutMS
 // is how long to wait; zero is waitDefault, and it is capped at waitMax.
 type WaitParams struct {
-	TurnID    string `json:"turn_id" doc:"The turn_id chats.start or chats.send returned"`
+	TurnID    string `json:"turn_id" doc:"The turn_id chats.send returned"`
 	TimeoutMS int    `json:"timeout_ms" doc:"How long to wait; default 50000, at most 300000"`
 }
 

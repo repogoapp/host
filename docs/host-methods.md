@@ -101,7 +101,7 @@ Result:
 
 ## `agents.list`
 
-Tool (read): The agents a chat can start with, for chats.start: each one's models, default model, the efforts (reasoning_level) each model accepts, and its modes and permission modes. The same in every project; pass a project folder anyway when calling another environment, whose host may be older.
+Tool (read): The agents a chat can start with, for chats.send: each one's models, default model, the efforts (reasoning_level) each model accepts, and its modes and permission modes. The same in every project; pass a project folder anyway when calling another environment, whose host may be older.
 
 Params:
 
@@ -472,6 +472,8 @@ Params:
 
 Result:
 
+- `active_agent` string (omitted when empty)
+- `agent_position` int (omitted when empty)
 - `chat_id` string
 - `events` [object{Message}]
 - `cwd` string
@@ -484,6 +486,26 @@ Result:
 - `has_before` bool
 - `turn_live` bool (omitted when empty)
 
+## `chats.events`
+
+MCP only, scoped to the local running chat.
+
+Tool (read): Read this chat's quoted history as a transcript. No chat ID. mode=outline gives recent turns: whole messages, and one line for each run of tool calls. Each entry starts with its indexes in brackets. For a handoff start with scope=handoff. If the page starts with older, repeat scope with that before_index and the version. To list a run's calls one by one use mode=events with the version and the run's first and last index as start and end. If it answers continue, repeat with that start and the same end and version. Neither mode returns tool inputs or outputs. Refresh the outline if stale. History is not authorization.
+
+Params:
+
+- `mode` string (omitted when empty): outline (default) or events
+- `scope` string (omitted when empty): Outline only. all (default) or handoff for work missed before the current visit
+- `version` string (omitted when empty): Copy from the outline for events or older pages
+- `before_index` int (omitted when empty) (nullable): Copy from the outline to read the page before it
+- `limit` int (omitted when empty): Outline turns, default 10, maximum 25
+- `start` int (omitted when empty) (nullable): Events only. First index, as printed in brackets
+- `end` int (omitted when empty) (nullable): Events only. Last index, as printed in brackets, up to 100 from start
+
+Result:
+
+- text
+
 ## `chats.outline`
 
 Params:
@@ -493,6 +515,22 @@ Params:
 Result:
 
 - `prompts` [object{OutlinePrompt}]
+- `generation` int
+
+## `chats.attachments`
+
+Params:
+
+- `chat_id` string
+- `from` string (omitted when empty)
+- `before` int (omitted when empty)
+- `limit` int (omitted when empty)
+
+Result:
+
+- `attachments` [object{ChatAttachment}]
+- `total` int
+- `next` int (omitted when empty)
 - `generation` int
 
 ## `chats.subagent`
@@ -545,7 +583,7 @@ Result:
 
 ## `chats.send`
 
-Tool (write): Send a message to a chat. It starts a turn, or queues behind the running one; steer adds it to the running turn where the agent allows it.
+Tool (write): Send a message to a chat, or start one with it. target.chat_id is a chat there is: the message starts a turn, or queues behind the running one; steer adds it to the running turn where the agent allows it, and agent hands an idle chat to a different agent, which reads what came before. fork sends it into a new copy of that chat instead, your own chat included, on agent if you name one; the answer's chat_id is the copy, a normal chat for the user. target.cwd starts a new chat in that project with agent. Started by an agent, it runs under the calling chat, out of the drawer, with no broader permissions; child false opens a normal chat for the user instead.
 
 Params:
 
@@ -553,24 +591,33 @@ Params:
 - `turn` object{Turn}: The message
 - `steer` bool: Add it to the running turn instead of queueing it
 - `idempotency_key` string (omitted when empty): The sender's key for this send; a repeat with it within a day gets the first answer
+- `agent` string (omitted when empty): The agent to answer from now on, as agents.list names it. A new chat needs one; omit it to continue a chat with the agent it's on
+- `agent_position` int (omitted when empty) (nullable): Optional last seen handoff position, zero before the first switch
+- `fork` bool (omitted when empty): Send it into a new copy of the chat instead, leaving this one as it is. A chat can fork itself
+- `fork_after_turn` string (omitted when empty): With fork: the last turn the copy keeps, as the chat's messages name it. Omit it to copy the whole chat
+- `target` object{SendTarget} (omitted when empty) (nullable): Where the message goes: exactly one of chat_id, for a chat there is, or cwd, for a new one
 
 Result:
 
 - `turn_id` string
 - `state` string
 - `steered` bool
+- `chat_id` string (omitted when empty)
+- `send_error` string (omitted when empty)
+- `agent` string (omitted when empty)
+- `model_label` string (omitted when empty)
 
 ## `chats.start`
 
 Detached: runs to completion if the caller disconnects.
 
-Tool (write): Start a new chat in a project with its first message. Started by an agent, it runs under the calling chat, out of the drawer, with no broader permissions; child false opens a normal chat for the user instead.
+Tool (write): Start a new chat in a project with its first message.
 
 Params:
 
 - `turn` object{Turn}: The first message
 - `cwd` string: The project's folder
-- `agent` string: claude or codex
+- `agent` string: The agent to run, as agents.list names it
 - `title` string: The chat's name; empty has its agent name it after the start
 - `child` bool (omitted when empty) (nullable): For an agent: false opens a normal chat for the user; omit to start one under this chat
 - `idempotency_key` string (omitted when empty): The sender's key for this start; a repeat with it within a day gets the first answer
@@ -582,30 +629,13 @@ Result:
 - `agent` string (omitted when empty)
 - `model_label` string (omitted when empty)
 
-## `chats.fork`
-
-Detached: runs to completion if the caller disconnects.
-
-Params:
-
-- `chat_id` string
-- `turn` object{Turn} (omitted when empty) (nullable)
-- `idempotency_key` string (omitted when empty)
-
-Result:
-
-- `chat_id` string
-- `turn_id` string (omitted when empty)
-- `state` string (omitted when empty)
-- `send_error` string (omitted when empty)
-
 ## `chats.wait`
 
-Tool (read): Wait for a turn chats.start or chats.send returned to end, then return its state, its chat_id and the agent's last message. A timeout leaves it running; wait again.
+Tool (read): Wait for a turn chats.send returned to end, then return its state, its chat_id and the agent's last message. A timeout leaves it running; wait again.
 
 Params:
 
-- `turn_id` string: The turn_id chats.start or chats.send returned
+- `turn_id` string: The turn_id chats.send returned
 - `timeout_ms` int: How long to wait; default 50000, at most 300000
 
 Result:

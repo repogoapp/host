@@ -324,7 +324,7 @@ func TestADeclineNeverReusesABroaderSession(t *testing.T) {
 	defer cancel()
 	pick := agent.TrustYes
 	req := agent.TurnRequest{ChatID: "new", Cwd: run.cwd, Prompt: "hello"}
-	turnIO := agent.TurnIO{TurnID: "turn", Emit: func(agent.Event) {}, Session: func(id, _ string) { req.SessionID = id },
+	turnIO := agent.TurnIO{TurnID: "turn", Emit: func(agent.Event) {}, Session: func(id, _ string) error { req.SessionID = id; return nil },
 		Ask: func(context.Context, agent.Approval) (json.RawMessage, error) { return json.Marshal(pick) }}
 	first, err := run.r.Send(ctx, req, turnIO)
 	if err != nil {

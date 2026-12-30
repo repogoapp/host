@@ -25,6 +25,13 @@ it that way.
   done that way, add a `user_version` migration runner then, append-only, not before.
   `HOST-MIGRATIONS.md` covers all three databases and keeping old and new phones working.
 
+## Chats: read first
+
+- `docs/chat-storage.md` before changing `store`, `chatsync` or how messages are read: the ids, `chat_sessions`, `forks/`, the import, deletes.
+- `docs/chat-switching.md` before changing sends, forks, agent switches or the queue: the cases, why each works as it does, known limits, what to test.
+
+Update them in the same change.
+
 ## Testability
 
 Everything shipped must be testable with repeatable tests on temporary data, never
@@ -71,6 +78,7 @@ them; comments explain why, in one line, only where it isn't obvious.
 | `rpc/registry` | Wiring table only; every service required | needs helper funcs |
 | `host` | Build and wire every service (`New`), admit devices (`Listen`), run owned workers (`Start`), stop admission, cancel, wait, then close storage (`Close`) | a second assembly anywhere else |
 | `testhost` | `host.New` on temporary dirs with process-level integrations stubbed | wiring of its own |
+| `chatswitch` | Decide whether an explicit provider change can proceed | transport, storage or provider calls |
 | `chat` | Chat workflows: send, start, fork, resolve, delete, ship | a transport type |
 | `repogo` | Flags, runtime file, production `host.Config`, update/restart, start | over ~200 lines |
 | `hostinfo`, `hostsetup`, `hostupdate`, `release`, `service` | The host itself: health, whether the machine is ready, verified releases, self-update with rollback, the background service | chat or project state |
@@ -81,14 +89,14 @@ them; comments explain why, in one line, only where it isn't obvious.
 | `clitool`, `clilogin`, `binfetch`, `nodejs`, `agentcatalog`, `agentusage` | The CLIs on this machine: find, install, update and sign in; what each offers (models, modes) and how much of its limits is spent | running a turn |
 | `clientprompt`, `catalog`, `toollabel`, `turnsummary` | What a chat shows: the system prompt for the client's renderer, what an environment or project offers to call as text, tool-call labels, the turn's summary for chat lists, voice and alerts | a transport type |
 | `session` | Shared transcript reading, tailing, and caching; provider interfaces | provider-specific parsing or kind dispatch |
-| `store` | `cache.db`, the disposable SQLite cache of what `session` parsed (drop and reparse, never migrate), and `state.db`, what the user made (added to, never wiped; one writer per table) | a version ledger; state in the cache |
+| `store` | `cache.db`, the disposable SQLite cache of what `session` parsed (drop and reparse, never migrate), and `state.db`, what the user made (added to, never wiped; one writer per table). `forks/` holds a file for each fork whose session lacks part of its chat: the import joins the two, so it is as permanent as `state.db`, and goes only when its fork is deleted | a version ledger; state in the cache |
 | `store` (projects) | The project list's order: by `used_at` (last prompt or pick), then never-used by `activity_at`; pinned projects are always listed, and devices order the pins themselves. A name or pin carries the time the device set it (`name_updated_at`, `pinned_updated_at`); an older write is ignored, and devices show the newest across a project's checkouts | ordering pins on the host; a name or pin without its time |
 | `schedule` | The user's schedules: validates them, computes each next run, and on a minute ticker starts every due one as a new chat; rows in `state.db` through `store` | writing SQL itself |
 | `chatsync`, `chatlive`, `projectwatch`, `projectsync` | Triggers that call `store.Sync`; the store's one listener announces chat rows. No parsing | a caller publishing a chat row itself |
 | `git`, `github` | Git reporting and shipping, `gh` wrapper and PRs. One git runner in `git` | a second `exec.Command("git"` |
-| leaf services (`approvals`, `files`, `device`, `notify`, `push`, `liveactivity`, `ports`, `forward`, `terminal`, `actions`, `apps`, `hints`, `envsource`, `connect`, `mcp`, `repogomcp`, `plugins`, `tunnel`, `handoff`, `power`, `procscan`, `project`, `projectagent`, `reminder`, `remotehost`, `screens`, `simulators`, `micdriver`, `assistants`, `stepactivity`, `uploads`) | One resource each | |
+| leaf services (`approvals`, `files`, `device`, `notify`, `push`, `liveactivity`, `ports`, `forward`, `terminal`, `actions`, `apps`, `hints`, `envsource`, `connect`, `mcp`, `repogomcp`, `plugins`, `tunnel`, `handoff`, `power`, `procscan`, `project`, `projectagent`, `reminder`, `remotehost`, `screens`, `simulators`, `micdriver`, `assistants`, `stepactivity`, `thumbnail`, `uploads`) | One resource each | |
 | `shipping` | The usage ledger (`usage.db`, one row per API request, kept after transcripts go; not disposable, a `user_version` bump re-reads every file) and its history and yearly report; provider folders own transcript token parsing | resolving provider homes itself |
-| `emit`, `errkind`, `outcome`, `par`, `sqlitedb`, `syscmd`, `proctree`, `randhex`, `redact`, `idempotency`, `apphome`, `devlog` | Shared plumbing, one way each: device events, error kinds, what a plugin method or MCP tool answers, fan-out, SQLite pragmas, short system tools, a command as the head of its own process tree, random ids and tokens, masking secrets in text the host keeps or shows, running a request a caller may send again once, `~/.repogo`, dev log copies | a second way to do the same |
+| `emit`, `errkind`, `outcome`, `par`, `sqlitedb`, `syscmd`, `proctree`, `ids`, `randhex`, `redact`, `idempotency`, `apphome`, `devlog` | Shared plumbing, one way each: device events, error kinds, what a plugin method or MCP tool answers, fan-out, SQLite pragmas, short system tools, a command as the head of its own process tree, opaque host IDs, random hex for tokens, masking secrets in text the host keeps or shows, running a request a caller may send again once, `~/.repogo`, dev log copies | a second way to do the same |
 | `wiredoc`, `clientcontract`, `lint`, `testwait` | Development only: the generated wire docs and the clients' contracts (Swift, Kotlin and TypeScript), the code standards as tests, polling in tests | imported by production code |
 
 Errors: a core sentinel says its kind with `errkind.New` (invalid, not found,

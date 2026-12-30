@@ -63,6 +63,10 @@ func TestSweepPicksUpASessionCreatedLater(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := beforePage.Chats
+	firstID, err := db.ResolveChatID("claude:first")
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// A brand-new chat, started while the app is running.
 	writeSession(t, home, "second", "started in a terminal")
@@ -85,6 +89,13 @@ func TestSweepPicksUpASessionCreatedLater(t *testing.T) {
 	}
 	if !found {
 		t.Error("the newly created chat is missing from the list")
+	}
+	secondID, err := db.ResolveChatID("claude:second")
+	if err != nil || secondID == firstID {
+		t.Fatalf("terminal chat got %q, %v, first chat was %q", secondID, err, firstID)
+	}
+	if got, err := db.ResolveChatID("claude:first"); err != nil || got != firstID {
+		t.Fatalf("sweep changed first chat id to %q, %v", got, err)
 	}
 }
 
@@ -183,6 +194,9 @@ func TestObserveTurnListsTitleAndModel(t *testing.T) {
 	}
 	if chat.Title != "fix the build" || chat.Model != "sonnet" {
 		t.Fatalf("title %q model %q; want the turn's prompt and model", chat.Title, chat.Model)
+	}
+	if id, err := db.ResolveChatID(chat.ID); err != nil || id == chat.ID {
+		t.Fatalf("turn without a transcript got %q, %v", id, err)
 	}
 }
 

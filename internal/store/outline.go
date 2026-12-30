@@ -35,8 +35,8 @@ func (s *Store) Outline(id ChatID) (out Outline, err error) {
 		}
 		out = Outline{Prompts: []OutlinePrompt{}, Generation: page.Generation}
 		rows, err := r.Query(`SELECT idx, kind, COALESCE(text, '') FROM events
-			WHERE sid = ? AND kind IN (?, ?) ORDER BY idx`,
-			sid, string(agent.EventUserMessage), string(agent.EventText))
+			WHERE sid = ? AND kind IN (?, ?, ?) ORDER BY idx`,
+			sid, string(agent.EventUserMessage), string(agent.EventText), string(agent.EventChatEvent))
 		if err != nil {
 			return fmt.Errorf("store: outline: %w", err)
 		}
@@ -45,8 +45,9 @@ func (s *Store) Outline(id ChatID) (out Outline, err error) {
 		// The last words before the next prompt are the answer; those before
 		// them are often narration between tool calls.
 		var reply string
+		var inTurn bool
 		endReply := func() {
-			if n := len(out.Prompts); n > 0 {
+			if n := len(out.Prompts); inTurn {
 				out.Prompts[n-1].Reply = clipped(turnsummary.Text(reply), outlineMaxChars)
 			}
 			reply = ""
@@ -57,11 +58,17 @@ func (s *Store) Outline(id ChatID) (out Outline, err error) {
 			if err := rows.Scan(&idx, &kind, &text); err != nil {
 				return fmt.Errorf("store: outline: %w", err)
 			}
-			if kind == string(agent.EventUserMessage) {
+			if kind == string(agent.EventChatEvent) {
+				if rangeMarker(text) {
+					endReply()
+					inTurn = false
+				}
+			} else if kind == string(agent.EventUserMessage) {
 				endReply()
+				inTurn = true
 				prompt := clipped(previewOf(promptWords(text)), outlineMaxChars)
 				out.Prompts = append(out.Prompts, OutlinePrompt{Index: idx, Prompt: prompt})
-			} else if text != "" {
+			} else if inTurn && text != "" {
 				reply = text
 			}
 		}

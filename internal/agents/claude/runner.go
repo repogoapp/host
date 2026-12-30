@@ -53,11 +53,15 @@ func (r *runner) Send(ctx context.Context, req agent.TurnRequest, io agent.TurnI
 	if id == "" {
 		id = uuid.NewString()
 	}
+	if err := io.ReportSession(id, ""); err != nil {
+		return agent.Result{}, err
+	}
 	s, err := r.acquireSession(ctx, req, id, r.settingSources(ctx, req, io, id))
 	if err != nil {
 		return agent.Result{}, err
 	}
 	defer r.pool.Release(s.key, s)
+	req.SelectHandoff(r.deps.Tools, s.release != nil)
 	result, err := s.send(ctx, req, io)
 	if err != nil {
 		r.pool.Retire(s.key, s)
@@ -75,6 +79,20 @@ func (r *runner) Steer(ctx context.Context, turnID string, req agent.TurnRequest
 	}
 	defer r.pool.Release(req.ChatID, s)
 	return s.steer(ctx, turnID, req)
+}
+
+func (r *runner) Delegating(chatID string) bool {
+	s, ok := r.pool.Get(chatID)
+	if !ok {
+		return false
+	}
+	defer r.pool.Release(chatID, s)
+	select {
+	case <-s.client.Done():
+		return false
+	default:
+		return s.delegating()
+	}
 }
 
 func (r *runner) OwnTurns(adopt func(chatID, cwd string)) { r.adopt = adopt }
@@ -189,7 +207,7 @@ func (r *runner) startSession(ctx context.Context, req agent.TurnRequest, newID 
 	} else {
 		options.ResumeID = id
 	}
-	client, err := claudecode.Start(r.deps.Context, options, claudecode.Handlers{CanUseTool: s.respond, Elicitation: s.elicitation})
+	client, err := claudecode.Start(r.deps.Context, options, claudecode.Handlers{CanUseTool: s.respond, Elicitation: s.elicitation, PromptContext: s.promptContext})
 	if err != nil {
 		if s.release != nil {
 			s.release()

@@ -17,6 +17,9 @@ func TestHostResultShowsAnImage(t *testing.T) {
 	if !strings.Contains(res.Content[0].Text, "/tmp/a.png") || strings.Contains(res.Content[0].Text, "AAEC") {
 		t.Fatalf("text = %s", res.Content[0].Text)
 	}
+	if prose := hostResult(json.RawMessage(`"[1] user\n<b>"`)); len(prose.Content) != 1 || prose.Content[0].Text != "[1] user\n<b>" {
+		t.Fatalf("prose answer = %+v", prose.Content)
+	}
 	plain := hostResult(json.RawMessage(`{"chats":[]}`))
 	if len(plain.Content) != 1 || plain.Content[0].Type != "text" {
 		t.Fatalf("plain = %+v", plain.Content)

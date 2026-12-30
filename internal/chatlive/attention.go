@@ -32,7 +32,10 @@ func (m *Manager) attendHook(n notify.Notice, final string) {
 	if n.Origin == notify.OriginApp {
 		return
 	}
-	chatID := store.ChatID(n.ChatID())
+	chatID := m.db.HookAlias(store.ChatID(n.ChatID()))
+	if chatID == "" {
+		return
+	}
 	_, turnID := n.Turn()
 	switch {
 	case n.AsksPermission():

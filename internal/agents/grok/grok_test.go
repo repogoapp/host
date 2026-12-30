@@ -419,6 +419,43 @@ func TestTerminalSessionsAreListedAndRead(t *testing.T) {
 	}
 }
 
+// A deleted chat takes grok's own log with it, or the next listing would show
+// that as a new chat; one a terminal continued since is kept and shown.
+func TestDeleteTakesGroksOwnLog(t *testing.T) {
+	for name, outside := range map[string]bool{"RepoGo's": false, "continued outside": true} {
+		root, cwd := t.TempDir(), t.TempDir()
+		p := New(agent.Dependencies{Root: root})
+		defer p.Close()
+		log := writeSession(t, p.home, cwd, "s1", update(1765700000000000, "session/update", `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"hi"}}`))
+		own, err := p.run.Chats().Adopt("s1", cwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// RepoGo's own chats have an id of the host's, not grok's.
+		host := filepath.Join(filepath.Dir(own), "host-id.jsonl")
+		if err := os.Rename(own, host); err != nil {
+			t.Fatal(err)
+		}
+		if outside {
+			later := time.Now().Add(time.Hour)
+			if err := os.Chtimes(log, later, later); err != nil {
+				t.Fatal(err)
+			}
+		}
+		sessions := p.Sessions()
+		metas, err := sessions.List()
+		if err != nil || len(metas) != 1 || metas[0].ID != "host-id" {
+			t.Fatalf("%s: listed %+v %v", name, metas, err)
+		}
+		if err := sessions.(session.Deleter).Delete(metas[0]); err != nil {
+			t.Fatal(err)
+		}
+		if metas, _ := sessions.List(); (len(metas) == 1 && metas[0].ID == "s1") != outside || len(metas) > 1 {
+			t.Fatalf("%s: after the delete, listed %+v", name, metas)
+		}
+	}
+}
+
 // A thought with no call beside it is read as a loose one, whether the log is
 // read whole or as grok writes it, one row at a time. The log's last thought
 // waits for what follows it.

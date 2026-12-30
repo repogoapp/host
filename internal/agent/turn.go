@@ -17,6 +17,11 @@ type turn struct {
 	// Restored after a restart: advance skips it until Send Now. Guarded by
 	// the Manager's mu, as req is while queued.
 	held bool
+	// opening is set while Hooks.Open settles a queued turn's session, retry is
+	// its next try, and problem why the last one failed. Guarded as held is.
+	opening bool
+	retry   *time.Timer
+	problem string
 
 	mu         sync.Mutex
 	status     TurnStatus
@@ -119,17 +124,24 @@ func (t *turn) appendLocked(e Event) (changed bool, status TurnStatus, activity 
 }
 
 func (t *turn) settle(state TurnState, errMsg string, usage *Usage, sessionID string) {
+	if status, activity, now, ok := t.end(state, errMsg, usage, sessionID); ok {
+		t.onStatus(status, activity, now)
+	}
+}
+
+// end is settle without telling the chat; false when t had already ended.
+func (t *turn) end(state TurnState, errMsg string, usage *Usage, sessionID string) (TurnStatus, ChatStatus, time.Time, bool) {
 	kind := EventTurnFinished
 	if state == StateFailed {
 		kind = EventTurnFailed
 	}
 	now := time.Now()
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	// A turn settles once: a second settle must neither publish another
 	// terminal event nor overwrite the real outcome.
 	if t.status.EndedAt != nil {
-		t.mu.Unlock()
-		return
+		return TurnStatus{}, "", now, false
 	}
 	stop := t.status.ProviderStopReason
 	t.appendLocked(Event{Kind: kind, Error: errMsg, Usage: usage, SessionID: sessionID,
@@ -156,9 +168,7 @@ func (t *turn) settle(state TurnState, errMsg string, usage *Usage, sessionID st
 		delete(t.subs, ch)
 		close(ch)
 	}
-	status, activity := t.status, t.chatStatus
-	t.mu.Unlock()
-	t.onStatus(status, activity, now)
+	return t.status, t.chatStatus, now, true
 }
 
 func (t *turn) subscribe() (<-chan Event, func()) {

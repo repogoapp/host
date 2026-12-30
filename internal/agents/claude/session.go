@@ -49,6 +49,7 @@ type liveSession struct {
 	modelPinned bool
 	// limits keeps the rate_limit_events this session's turns carry.
 	limits            *rateLimits
+	handoff           *agent.Handoff
 	promptID          string
 	planRejected      string
 	planRejectionSeen bool
@@ -84,20 +85,20 @@ func (s *liveSession) send(ctx context.Context, req agent.TurnRequest, io agent.
 	turnCtx, outcome, finish := s.beginLocked(ctx, io)
 	s.mu.Unlock()
 	defer finish()
-	if io.Session != nil {
-		io.Session(s.id, "")
-	}
 	configCtx, configCancel := context.WithTimeout(turnCtx, 20*time.Second)
 	err := s.applyConfig(configCtx, req.Config)
 	configCancel()
 	if err != nil {
 		return agent.Result{SessionID: s.id}, err
 	}
-	if _, model := s.selectedModel(); model != "" && io.Session != nil {
-		io.Session(s.id, model)
+	if _, model := s.selectedModel(); model != "" {
+		if err := io.ReportSession(s.id, model); err != nil {
+			return agent.Result{}, err
+		}
 	}
 	message := userMessage(req, s.id)
 	s.mu.Lock()
+	s.handoff = req.Handoff
 	s.promptID = message.UUID
 	s.promptSent = true
 	s.mu.Unlock()
@@ -113,7 +114,7 @@ func (s *liveSession) send(ctx context.Context, req agent.TurnRequest, io agent.
 // turn ends starts one Claude runs by itself, which the Manager adopts.
 func (s *liveSession) steer(ctx context.Context, turnID string, req agent.TurnRequest) error {
 	s.mu.Lock()
-	running := !s.closed && s.io != nil && s.outcome != nil && s.promptSent && s.io.TurnID == turnID
+	running := !s.closed && s.io != nil && s.outcome != nil && s.handoff == nil && s.promptSent && s.io.TurnID == turnID
 	s.mu.Unlock()
 	if !running {
 		return errors.New("no Claude turn to steer")
@@ -134,8 +135,8 @@ func (s *liveSession) join(ctx context.Context, io agent.TurnIO) (agent.Result, 
 	s.promptSent = true
 	s.mu.Unlock()
 	defer finish()
-	if io.Session != nil {
-		io.Session(s.id, "")
+	if err := io.ReportSession(s.id, ""); err != nil {
+		return agent.Result{}, err
 	}
 	return s.wait(ctx, outcome)
 }
@@ -169,6 +170,8 @@ func (s *liveSession) beginLocked(ctx context.Context, io agent.TurnIO) (context
 	finish := func() {
 		cancel()
 		s.mu.Lock()
+		pending := s.handoff
+		s.handoff = nil
 		s.io = nil
 		s.turnCtx = nil
 		s.turnCancel = nil
@@ -176,6 +179,7 @@ func (s *liveSession) beginLocked(ctx context.Context, io agent.TurnIO) (context
 		s.joined = false
 		s.lastActivity = time.Now()
 		s.mu.Unlock()
+		pending.Observe("UserPromptSubmit", "missed")
 	}
 	return turnCtx, s.outcome, finish
 }

@@ -32,6 +32,9 @@ type ThreadParams struct {
 	// thread/fork's answer. We read only its id and settings, and a long thread's history
 	// passed the 16 MiB message cap, so it could never reopen.
 	ExcludeTurns bool `json:"excludeTurns,omitempty"`
+	// LastTurnID is the last turn thread/fork copies, one that has ended;
+	// empty copies them all.
+	LastTurnID string `json:"lastTurnId,omitempty"`
 }
 
 // ThreadResponse is what thread/start, thread/resume and thread/fork answer with.
@@ -156,4 +159,13 @@ func (c *Client) Raw(ctx context.Context, method string, params any) (json.RawMe
 	var out json.RawMessage
 	err := c.Call(ctx, method, params, &out)
 	return out, err
+}
+
+// InjectText appends user-level context to a loaded thread before turn/start.
+func (c *Client) InjectText(ctx context.Context, threadID, text string) error {
+	return c.Call(ctx, "thread/inject_items", map[string]any{
+		"threadId": threadID,
+		"items": []any{map[string]any{"type": "message", "role": "user",
+			"content": []Input{{Type: "input_text", Text: text}}}},
+	}, nil)
 }

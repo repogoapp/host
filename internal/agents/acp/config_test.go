@@ -104,7 +104,7 @@ func TestSteerJoinsTheRunningTurn(t *testing.T) {
 				once.Do(func() { close(started) })
 			}
 		},
-		Session: func(id, _ string) { mu.Lock(); chat = id; mu.Unlock() },
+		Session: func(id, _ string) error { mu.Lock(); chat = id; mu.Unlock(); return nil },
 		Ask:     func(context.Context, agent.Approval) (json.RawMessage, error) { return nil, nil },
 	}
 	type outcome struct {

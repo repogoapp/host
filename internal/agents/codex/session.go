@@ -111,8 +111,11 @@ func (s *liveSession) send(ctx context.Context, req agent.TurnRequest, io agent.
 		s.lastActivity = time.Now()
 		s.mu.Unlock()
 	}()
-	if io.Session != nil {
-		io.Session(s.id, model)
+	if err := io.ReportSession(s.id, model); err != nil {
+		return agent.Result{}, err
+	}
+	if err := s.inject(turnCtx, req.Handoff); err != nil {
+		return agent.Result{SessionID: s.id}, err
 	}
 	turn, err := s.client.TurnStart(turnCtx, params)
 	if err != nil {

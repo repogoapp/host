@@ -61,6 +61,10 @@ func TestHostToolsAreListed(t *testing.T) {
 	if strings.Contains(names, "chats_delete") {
 		t.Errorf("chats.delete is not a Tool: %s", names)
 	}
+	// A session from before chats_send took a cwd still has the name.
+	if _, ok := hostTool("chats_start"); !ok || strings.Contains(names, "chats_start") {
+		t.Errorf("chats_start is callable %v, listed in %s", ok, names)
+	}
 }
 
 // A host tool runs its method for the phone that sent the turn, and answers
@@ -202,7 +206,7 @@ func TestATurnAnAppSentHasTheAppsGrant(t *testing.T) {
 	token := strings.TrimPrefix(entry.Headers[0].Value, "Bearer ")
 
 	names := "," + toolNames(t, s, token) + ","
-	if !strings.Contains(names, ",chats_pin,") || strings.Contains(names, ",chats_start,") || strings.Contains(names, ",browser,") {
+	if !strings.Contains(names, ",chats_pin,") || strings.Contains(names, ",chats_send,") || strings.Contains(names, ",browser,") {
 		t.Fatalf("an app's chat lists %s", names)
 	}
 	if got := callTool(t, s, token, "chats_start", map[string]any{"chat_id": "claude:other"}); !got.IsError {
@@ -229,7 +233,7 @@ func TestATurnAnAppSentHasTheAppsGrant(t *testing.T) {
 	}
 	// The user's next turn on the same session runs as the user.
 	session.turn = agent.RunningTurn{Ctx: t.Context(), TurnID: "t2", ChatID: "codex:apps", Cwd: cwd, Device: "phone"}
-	if names := "," + toolNames(t, s, token) + ","; !strings.Contains(names, ",chats_start,") || !strings.Contains(names, ",browser,") {
+	if names := "," + toolNames(t, s, token) + ","; !strings.Contains(names, ",chats_send,") || !strings.Contains(names, ",browser,") {
 		t.Fatalf("the user's turn lists %s", names)
 	}
 }

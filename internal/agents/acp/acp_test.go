@@ -17,6 +17,7 @@ import (
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/session"
+	"github.com/repogoapp/host/internal/testwait"
 )
 
 func TestMain(m *testing.M) {
@@ -140,6 +141,9 @@ func fakeAgent() {
 			_ = json.Unmarshal(f.Params, &p)
 			session = p.SessionID
 			full := p.Prompt[0].Text
+			if len(p.Prompt) == 2 && strings.TrimSpace(full) == "private-note" && p.Prompt[1].Text == "handoff-check" {
+				full = "hello"
+			}
 			// A restarted session's prompt leads with the conversation so far;
 			// the command is its last paragraph, and an unknown one echoes it all.
 			text := full[strings.LastIndex(full, "\n\n")+1:]
@@ -323,7 +327,7 @@ func send(t *testing.T, p *Provider, req agent.TurnRequest, answer func(agent.Ap
 				}
 			}
 		},
-		Session: func(id, _ string) { out.chat = id },
+		Session: func(id, _ string) error { out.chat = id; return nil },
 		Ask: func(_ context.Context, a agent.Approval) (json.RawMessage, error) {
 			mu.Lock()
 			out.asked = append(out.asked, a)
@@ -353,7 +357,7 @@ func sendRaw(t *testing.T, p *Provider, req agent.TurnRequest, reply json.RawMes
 				text.WriteString(e.Text)
 			}
 		},
-		Session: func(id, _ string) { out.chat = id },
+		Session: func(id, _ string) error { out.chat = id; return nil },
 		Ask:     func(context.Context, agent.Approval) (json.RawMessage, error) { return reply, nil },
 	}
 	out.result, out.err = p.Send(ctx, req, stream)
@@ -742,5 +746,55 @@ func TestRenameKeepsTheNewestTitle(t *testing.T) {
 	metas, _ = p.Sessions().List()
 	if len(metas) != 1 || metas[0].ID != got.chat || metas[0].Title != "Second" || metas[0].Cwd != dir {
 		t.Fatalf("metas %+v", metas)
+	}
+}
+
+func TestSwitchACPReservesTranscriptBeforePrompt(t *testing.T) {
+	dir, root := project(t)
+	p := provider(t, root, "REPOGO_FAKE_ACP_MODELS=1")
+	m := agent.NewManager(p.deps.Log, agent.Hooks{
+		Session:   func(agent.TurnStatus) {},
+		Status:    func(agent.TurnStatus, agent.ChatStatus, time.Time) {},
+		SaveQueue: func(string, []agent.StoredTurn) error { return nil },
+	}, p)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req := agent.TurnRequest{Agent: p.Kind(), ChatID: "claude:first", Cwd: dir, Prompt: "hello"}
+	rejected := errors.New("cannot reserve")
+	if _, err := m.SendSwitch(ctx, req, func(string, string) error { return rejected }); !errors.Is(err, rejected) {
+		t.Fatal(err)
+	}
+	if metas, err := p.Sessions().List(); err != nil || len(metas) != 0 {
+		t.Fatal("orphan transcript", metas, err)
+	}
+
+	for i := 0; i < 2; i++ {
+		var reserved string
+		status, err := m.SendSwitch(ctx, req, func(id, turn string) error {
+			if id == "" || reserved != "" || req.SessionID != "" && req.SessionID != id {
+				return errors.New("unexpected session")
+			}
+			file, err := os.ReadFile(p.sessions.path(id))
+			if err != nil {
+				return err
+			}
+			if strings.Count(string(file), string(agent.EventUserMessage)) != i {
+				return errors.New("prompt written before reservation")
+			}
+			reserved = id
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done, reply, err := m.Wait(ctx, status.TurnID)
+		if err != nil || done.State != agent.StateDone || done.ChatID != req.ChatID || done.SessionID != reserved || reply != "Hello" {
+			t.Fatal(done, reply, err)
+		}
+		testwait.For(t, "settled ACP turn", func() bool { return m.ActiveChats() == 0 })
+		req.SessionID = reserved
+	}
+	if metas, err := p.Sessions().List(); err != nil || len(metas) != 1 || len(history(t, p, req.SessionID)) != 8 {
+		t.Fatal(metas, err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/session"
@@ -108,6 +109,28 @@ func (s *Sessions) Links() map[string]Link {
 		}
 	}
 	return out
+}
+
+// outsideGap is how much later than the host's file an agent's own record is
+// written only by work done outside RepoGo: a turn writes both at once.
+const outsideGap = time.Minute
+
+// DeleteWithLog removes a chat and log, the agent's own record of it, which
+// would otherwise be listed as an outside chat once no file names it. The
+// record goes first, so a failure keeps the chat to delete again.
+func (s *Sessions) DeleteWithLog(m session.Meta, log func(session string) string) error {
+	host := s.path(m.ID)
+	if info, err := readInfo(host); err == nil && info.Session != "" {
+		path := log(info.Session)
+		ours, hostErr := os.Stat(host)
+		theirs, logErr := os.Stat(path)
+		if hostErr == nil && logErr == nil && theirs.ModTime().Sub(ours.ModTime()) < outsideGap {
+			if err := session.RemoveFiles(session.Meta{Path: path}); err != nil {
+				return err
+			}
+		}
+	}
+	return session.RemoveFiles(m)
 }
 
 // Adopt starts the host's file for a chat the agent began on its own, named

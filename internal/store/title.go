@@ -110,9 +110,16 @@ func questionAnswers(text string) string {
 	return strings.Join(answers, " · ")
 }
 
-// withoutAttachments drops the `[@name](file:///…)` links the bridges write
-// for each attachment (`https://` for a v1 image).
+// withoutAttachments is a prompt's words without its attachment links.
 func withoutAttachments(text string) string {
+	words, _ := splitAttachments(text)
+	return words
+}
+
+// splitAttachments takes a prompt apart into its words and the
+// `[@name](file:///…)` links the bridges write for each attachment
+// (`https://` for a v1 image).
+func splitAttachments(text string) (words string, files []attachmentLink) {
 	var out strings.Builder
 	rest := text
 	for {
@@ -121,19 +128,38 @@ func withoutAttachments(text string) string {
 			break
 		}
 		name, after, ok := strings.Cut(rest[open+2:], "](")
-		target, tail, closed := strings.Cut(after, ")")
+		target, tail, closed := cutTarget(name, after)
 		if !ok || !closed {
 			break
 		}
 		out.WriteString(rest[:open])
-		isLink := strings.HasPrefix(target, "file:///") || strings.HasPrefix(target, "https://")
+		path, isFile := strings.CutPrefix(target, "file://")
+		isLink := isFile && strings.HasPrefix(path, "/") || strings.HasPrefix(target, "https://")
 		if name == "" || strings.Contains(name, "\n") || !isLink {
 			out.WriteString(rest[open : len(rest)-len(tail)])
+		} else {
+			files = append(files, attachmentLink{name: name, path: path})
 		}
 		rest = tail
 	}
 	out.WriteString(rest)
-	return out.String()
+	return out.String(), files
+}
+
+// attachmentLink is one file a prompt links: its path here, or its https URL.
+type attachmentLink struct{ name, path string }
+
+// cutTarget cuts a link's target from what follows it. A target ending in the
+// link's own name ends there, since a name like "photo (1).png" holds a ")".
+func cutTarget(name, after string) (target, tail string, ok bool) {
+	target, tail, ok = strings.Cut(after, ")")
+	if !strings.Contains(name, ")") {
+		return target, tail, ok
+	}
+	if dir, rest, found := strings.Cut(after, "/"+name+")"); found && !strings.ContainsAny(dir, "\n)") {
+		return dir + "/" + name, rest, true
+	}
+	return target, tail, ok
 }
 
 func collapseSpace(s string) string { return strings.Join(strings.Fields(s), " ") }

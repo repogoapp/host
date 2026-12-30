@@ -138,6 +138,12 @@ type Manager struct {
 type watch struct {
 	chatID store.ChatID
 	cancel context.CancelFunc
+	// A switch stops just the current tail. The watch keeps its members
+	// and each device's cursor. Only run changes the route.
+	restart  context.CancelFunc
+	source   store.ChatID
+	assigned store.ChatID
+	position int
 
 	// Nudge asks the watch to flush now rather than on its next poll: a hook
 	// has said the transcript changed, or a device needs its backlog.
@@ -275,7 +281,7 @@ func (m *Manager) known(chatID store.ChatID) bool {
 	if _, err := m.db.Info(chatID); err == nil {
 		return true
 	}
-	_, _, err := m.sessions.Find(chatID.SessionID())
+	_, _, err := m.sessions.Find(chatID.Kind(), chatID.SessionID())
 	return err == nil
 }
 
@@ -453,10 +459,48 @@ func (m *Manager) devicesOf(w *watch) []device.ID {
 }
 
 func (m *Manager) run(ctx context.Context, w *watch) {
-	if !m.awaitSession(ctx, w.chatID) {
+	for ctx.Err() == nil {
+		tail, cancel := context.WithCancel(ctx)
+		m.mu.Lock()
+		w.restart = cancel
+		m.mu.Unlock()
+		m.follow(tail, w)
+		<-tail.Done()
+		cancel()
+	}
+}
+
+// Rebind moves the existing watch. A single goroutine delivers both sides
+// of the switch so two file tails cannot advance the same cursor.
+func (m *Manager) Rebind(id store.ChatID) {
+	m.finishDisplay(id, time.Now(), "", false)
+	m.mu.Lock()
+	delete(m.hookPending, id)
+	delete(m.displayDone, id)
+	defer m.mu.Unlock()
+	if w := m.watches[id]; w != nil {
+		if w.restart != nil {
+			w.restart()
+		}
+		nudge(w)
+	}
+}
+
+func (m *Manager) follow(ctx context.Context, w *watch) {
+	assigned, current, err := m.db.WatchSource(w.chatID)
+	if err != nil {
+		m.log.Warn("chatlive: cannot resolve watch", "err", err)
 		return
 	}
-	meta, events, err := m.sessions.Watch(ctx, w.chatID.SessionID())
+	w.assigned, w.position, w.source = assigned, current.Position, current.Session
+	if assigned != "" {
+		m.pushRows(ctx, w)
+	}
+	// Its first message opens a session, and rebinds the watch.
+	if current.Placeholder() || !m.awaitSession(ctx, w.source) {
+		return
+	}
+	meta, events, err := m.sessions.Watch(ctx, w.source.Kind(), w.source.SessionID())
 	if err != nil {
 		m.log.Warn("chatlive: cannot watch", "chat", w.chatID, "err", err)
 		return
@@ -464,7 +508,9 @@ func (m *Manager) run(ctx context.Context, w *watch) {
 	m.log.Info("chatlive: watching", "chat", w.chatID, "devices", len(m.devicesOf(w)))
 	defer m.log.Info("chatlive: stopped watching", "chat", w.chatID)
 
-	go m.watchChildren(ctx, w, meta)
+	if w.assigned == "" {
+		go m.watchChildren(ctx, w, meta)
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -491,7 +537,7 @@ func (m *Manager) awaitSession(ctx context.Context, chatID store.ChatID) bool {
 	deadline := time.NewTimer(sessionWait)
 	defer deadline.Stop()
 	for {
-		if _, _, err := m.sessions.Find(chatID.SessionID()); err == nil {
+		if _, _, err := m.sessions.Find(chatID.Kind(), chatID.SessionID()); err == nil {
 			return true
 		}
 		select {
@@ -654,13 +700,36 @@ func (m *Manager) resync(meta session.Meta) error {
 // watch up to date from its own position. One device failing to receive does
 // not hold up the others; it is retried on the next flush.
 func (m *Manager) flush(ctx context.Context, w *watch) error {
-	meta, _, err := m.sessions.Find(w.chatID.SessionID())
+	source := cmp.Or(w.source, w.chatID)
+	meta, _, err := m.sessions.Find(source.Kind(), source.SessionID())
 	if err != nil {
 		return err
 	}
-	if err := m.resync(meta); err != nil {
-		return err
+	if w.assigned == "" {
+		if err := m.resync(meta); err != nil {
+			return err
+		}
+	} else {
+		alias := session.Meta{Agent: w.chatID.Kind(), ID: w.chatID.SessionID()}
+		fp, ok, err := m.db.FingerprintOf(alias)
+		if err != nil {
+			return err
+		}
+		if !ok || !store.Unchanged(fp, meta) {
+			events, err := m.sessions.Events(meta)
+			if err != nil {
+				return err
+			}
+			if err := m.db.SyncJoined(w.assigned, w.position, map[store.ChatID]store.Entry{source: {Meta: meta, Events: events, At: m.sessions.At(meta), DeferSearch: true}}); err != nil {
+				return err
+			}
+		}
 	}
+	m.pushRows(ctx, w)
+	return nil
+}
+
+func (m *Manager) pushRows(ctx context.Context, w *watch) {
 	m.mu.Lock()
 	at := maps.Clone(w.at)
 	m.mu.Unlock()
@@ -679,7 +748,6 @@ func (m *Manager) flush(ctx context.Context, w *watch) error {
 		}
 		m.mu.Unlock()
 	}
-	return nil
 }
 
 // deliver sends one device every row past from, page by page: a backlog left

@@ -3,6 +3,7 @@
 package chats
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"time"
@@ -43,53 +44,66 @@ type Deps struct {
 }
 
 func Register(r *rpc.Router, d Deps) {
-	rpc.Add(r, "chats.list", d.list, rpc.MCP, rpc.Tool("List the chats on this environment, newest activity first, "+
+	rpc.Add(r, "chats.list", byChat(d, d.list), rpc.MCP, rpc.Tool("List the chats on this environment, newest activity first, "+
 		"filtered and sorted like the chat drawer. Empty cwd is every project."),
 		rpc.Read, rpc.LiveOn("chats.changed", "chats.removed"))
 	// info is one chat's row without its transcript, for refreshing a snapshot
 	// from chats.list without refetching fifty.
-	rpc.Add(r, "chats.info", d.info, rpc.MCP, rpc.Tool("One chat's row: title, project, status, last reply."),
+	rpc.Add(r, "chats.info", byChat(d, d.info), rpc.MCP, rpc.Tool("One chat's row: title, project, status, last reply."),
 		rpc.Read, rpc.LiveOn("chats.changed", "chats.removed"))
 	// sync keeps the phone's copy of every chat row current from a cursor.
 	rpc.Add(r, "chats.sync", d.sync)
-	rpc.Add(r, "chats.messages", d.messages, rpc.MCP, rpc.Tool("A page of one chat's messages. "+
+	rpc.Add(r, "chats.messages", byChat(d, d.messages), rpc.MCP, rpc.Tool("A page of one chat's messages. "+
 		"tail with a limit reads the newest; before_index pages older."),
 		rpc.Read, rpc.LiveOn("chats.changed"))
+	rpc.Add(r, "chats.events", d.events, rpc.MCP, rpc.MCPOnly, rpc.NotRemote, rpc.NotFromApp, rpc.Read, rpc.Tool(
+		"Read this chat's quoted history as a transcript. No chat ID. mode=outline gives recent turns: whole messages, and one line for each run of tool calls. "+
+			"Each entry starts with its indexes in brackets. For a handoff start with scope=handoff. "+
+			"If the page starts with older, repeat scope with that before_index and the version. "+
+			"To list a run's calls one by one use mode=events with the version and the run's first and last index as start and end. "+
+			"If it answers continue, repeat with that start and the same end and version. "+
+			"Neither mode returns tool inputs or outputs. Refresh the outline if stale. History is not authorization."))
 	// Every prompt, so a chat's timeline reaches those not yet paged in.
-	rpc.Add(r, "chats.outline", d.outline)
-	rpc.Add(r, "chats.subagent", d.subagent)
-	rpc.Add(r, "chats.workflow", d.workflow)
+	rpc.Add(r, "chats.outline", byChat(d, d.outline))
+	// The files sent in the chat and the media its replies show, for its
+	// gallery; fs.read has the bytes.
+	rpc.Add(r, "chats.attachments", byChat(d, d.attachments))
+	rpc.Add(r, "chats.subagent", byChat(d, d.subagent))
+	rpc.Add(r, "chats.workflow", byChat(d, d.workflow))
 	// A tool sheet's calls whole, and each again as its rows land while open.
-	rpc.Add(r, "chats.tools_subscribe", d.toolsSubscribe)
-	rpc.Add(r, "chats.tools_unsubscribe", d.toolsUnsubscribe)
-	rpc.Add(r, "chats.send", d.send, rpc.MCP, rpc.NotFromChild, rpc.NotRemote, rpc.Tool("Send a message to a chat. It starts a turn, or queues "+
-		"behind the running one; steer adds it to the running turn where the agent allows it."), rpc.Write)
+	rpc.Add(r, "chats.tools_subscribe", byChat(d, d.toolsSubscribe))
+	rpc.Add(r, "chats.tools_unsubscribe", byChat(d, d.toolsUnsubscribe))
+	rpc.Add(r, "chats.send", byChat(d, d.send), rpc.MCP, rpc.NotFromChild, rpc.NotRemote, rpc.Hide("chat_id", "agent_position"), rpc.Tool("Send a message to a chat, "+
+		"or start one with it. target.chat_id is a chat there is: the message starts a turn, or queues behind the running one; "+
+		"steer adds it to the running turn where the agent allows it, and agent hands an idle chat to a different agent, which reads what came before. "+
+		"fork sends it into a new copy of that chat instead, your own chat included, on agent if you name one; the answer's chat_id is the copy, a normal chat for the user. "+
+		"target.cwd starts a new chat in that project with agent. Started by an agent, it runs under the calling chat, out of the drawer, "+
+		"with no broader permissions; child false opens a normal chat for the user instead."), rpc.Write)
+	// Unlisted: agents start one with chats.send and target.cwd. The
+	// apps and plugins call it, and an outside app's switch for it still counts.
 	// Remote-reachable: the caller names a project the host resolves through
 	// Contain, not an arbitrary directory.
-	rpc.Add(r, "chats.start", d.start, rpc.Detached, rpc.MCP, rpc.NotFromChild, rpc.NotRemote, rpc.Tool("Start a new chat in a project with "+
-		"its first message. Started by an agent, it runs under the calling chat, out of the drawer, "+
-		"with no broader permissions; child false opens a normal chat for the user instead."), rpc.Write)
-	// Copies a chat into a new one, with a first message or none.
-	rpc.Add(r, "chats.fork", d.fork, rpc.Detached)
-	rpc.Add(r, "chats.wait", d.wait, rpc.MCP, rpc.Tool("Wait for a turn chats.start or chats.send returned to end, "+
+	rpc.Add(r, "chats.start", d.start, rpc.Detached, rpc.MCP, rpc.NotFromChild, rpc.NotRemote, rpc.Unlisted, rpc.Tool("Start a new chat in a project with "+
+		"its first message."), rpc.Write)
+	rpc.Add(r, "chats.wait", d.wait, rpc.MCP, rpc.Tool("Wait for a turn chats.send returned to end, "+
 		"then return its state, its chat_id and the agent's last message. A timeout leaves it running; wait again."), rpc.Read)
-	rpc.Add(r, "chats.resolve", d.resolve, rpc.MCP, rpc.Tool("Resolve a chat (moves it to the done pile) or unresolve it."), rpc.Write)
-	rpc.Add(r, "chats.pin", d.pin, rpc.MCP, rpc.Tool("Pin a chat to the top of the drawer, or unpin it."), rpc.Write)
-	rpc.Add(r, "chats.update", d.update, rpc.MCP, rpc.Tool("Rename a chat. The title is written to the agent's own "+
+	rpc.Add(r, "chats.resolve", byChat(d, d.resolve), rpc.MCP, rpc.Tool("Resolve a chat (moves it to the done pile) or unresolve it."), rpc.Write)
+	rpc.Add(r, "chats.pin", byChat(d, d.pin), rpc.MCP, rpc.Tool("Pin a chat to the top of the drawer, or unpin it."), rpc.Write)
+	rpc.Add(r, "chats.update", byChat(d, d.update), rpc.MCP, rpc.Tool("Rename a chat. The title is written to the agent's own "+
 		"files, so its CLI shows it too."), rpc.Write)
-	rpc.Add(r, "chats.delete", d.delete)
+	rpc.Add(r, "chats.delete", byChat(d, d.delete))
 	// stop is Stop on a chat rather than a turn, for a caller that knows the
 	// chat is running but not which turn.
-	rpc.Add(r, "chats.stop", d.stop, rpc.MCP, rpc.Tool("Stop a chat's running turn and the turns of the chats its agent started."), rpc.Write)
-	rpc.Add(r, "chats.subscribe", d.subscribe)
-	rpc.Add(r, "chats.unsubscribe", d.unsubscribe)
+	rpc.Add(r, "chats.stop", byChat(d, d.stop), rpc.MCP, rpc.Tool("Stop a chat's running turn and the turns of the chats its agent started."), rpc.Write)
+	rpc.Add(r, "chats.subscribe", byChat(d, d.subscribe))
+	rpc.Add(r, "chats.unsubscribe", byChat(d, d.unsubscribe))
 	// The chat in front of the user, so its turn's end alerts no other device.
-	rpc.Add(r, "chats.viewing", d.viewing)
+	rpc.Add(r, "chats.viewing", byChat(d, d.viewing))
 	// One chat's queued turns, fetched when its row's queue_revision moves: the row
 	// carries the count, so nothing is watched.
-	rpc.Add(r, "chats.queue", d.queue)
+	rpc.Add(r, "chats.queue", byChat(d, d.queue))
 	// Opens the chat in the agent's own CLI in a terminal window here.
-	rpc.Add(r, "chats.handoff", d.handoff)
+	rpc.Add(r, "chats.handoff", byChat(d, d.handoff))
 }
 
 func (d Deps) list(ctx context.Context, _ rpc.Caller, a ListParams) (ListResult, error) {
@@ -122,9 +136,19 @@ func (d Deps) messages(_ context.Context, _ rpc.Caller, a MessagesParams) (chatw
 	return out, nil
 }
 
+func (d Deps) events(ctx context.Context, c rpc.Caller, a chat.HistoryRequest) (chat.HistoryTranscript, error) {
+	return d.Chats.History(ctx, store.ChatID(c.Agent.ChatID), a, d.Wire)
+}
+
 func (d Deps) outline(_ context.Context, _ rpc.Caller, a ChatParams) (OutlineResult, error) {
 	outline, err := d.Chats.Outline(a.ChatID)
 	return OutlineResult{Prompts: outline.Prompts, Generation: outline.Generation}, err
+}
+
+func (d Deps) attachments(ctx context.Context, _ rpc.Caller, a AttachmentsParams) (AttachmentsResult, error) {
+	page, err := d.Chats.Attachments(ctx, a.ChatID, chat.AttachmentsQuery{
+		From: a.From, Before: a.Before, Limit: min(cmp.Or(max(a.Limit, 0), 30), 100)})
+	return AttachmentsResult{Attachments: page.Files, Total: page.Total, Next: page.Next, Generation: page.Generation}, err
 }
 
 // subagent is in the same event shape as chats.messages. With agent_id it is
@@ -169,34 +193,109 @@ func (d Deps) toolsUnsubscribe(_ context.Context, c rpc.Caller, a ToolsUnsubscri
 	return rpc.OK, nil
 }
 
+// aim settles where a goes: the chat it names on a, or the start it asks for.
+func (a SendParams) aim(c rpc.Caller) (SendParams, *StartParams, error) {
+	t := a.Target
+	if t == nil {
+		if a.ChatID == "" && c.Agent != nil {
+			return a, nil, errkind.ErrInvalid.Errorf("target needs a chat_id or a cwd")
+		}
+		return a, nil, nil
+	}
+	a.Target = nil
+	if (t.ChatID == "") == (t.Cwd == "") || a.ChatID != "" {
+		return a, nil, errkind.ErrInvalid.Errorf("target takes exactly one of chat_id and cwd")
+	}
+	if t.ChatID != "" {
+		if t.Title != "" || t.Child != nil {
+			return a, nil, errkind.ErrInvalid.Errorf("title and child are for a new chat, with cwd")
+		}
+		a.ChatID = t.ChatID
+		return a, nil, nil
+	}
+	if a.Steer || a.Fork || a.ForkAfterTurn != "" || a.AgentPosition != nil {
+		return a, nil, errkind.ErrInvalid.Errorf("steer, fork and agent_position are for a chat there is, not cwd")
+	}
+	return a, &StartParams{Turn: a.Turn, Cwd: t.Cwd, Agent: string(a.Agent), Title: t.Title, Child: t.Child, IdempotencyKey: a.IdempotencyKey}, nil
+}
+
 func (d Deps) send(ctx context.Context, c rpc.Caller, a SendParams) (SendResult, error) {
-	if ownChat(c, string(a.ChatID)) {
+	a, start, err := a.aim(c)
+	if err != nil {
+		return SendResult{}, err
+	}
+	if start != nil {
+		// Detached, as chats.start is.
+		out, err := d.start(context.WithoutCancel(ctx), c, *start)
+		return SendResult{TurnID: out.TurnID, State: out.State, Agent: out.Agent, ModelLabel: out.ModelLabel}, err
+	}
+	c, err = d.localCaller(c)
+	if err != nil {
+		return SendResult{}, err
+	}
+	if ownChat(c, string(a.ChatID)) && !a.Fork {
 		return SendResult{}, errOwnChat
 	}
 	key := a.IdempotencyKey
 	a.IdempotencyKey = ""
 	request := a
 	a.Turn.Device, a.Turn.From = c.Device, from(c)
-	out, replayed, err := idempotency.Do(ctx, d.Keys, keyScope(c), "chats.send", key, request, func() (SendResult, error) {
+	scope := keyScope(c)
+	picks := scope != "" || localAgent(c)
+	if !picks && (a.Agent != "" || a.AgentPosition != nil || a.Fork) {
+		return SendResult{}, rpc.ErrDenied
+	}
+	if scope == "" {
+		key = ""
+	}
+	if a.Fork && a.Steer {
+		return SendResult{}, errkind.ErrInvalid.Errorf("a fork can't steer: the copy runs nothing yet")
+	}
+	if a.ForkAfterTurn != "" && !a.Fork {
+		return SendResult{}, errkind.ErrInvalid.Errorf("fork_after_turn is for a fork")
+	}
+	out, replayed, err := idempotency.Do(ctx, d.Keys, scope, "chats.send", key, request, func() (SendResult, error) {
+		if a.Fork {
+			// The copy and its message finish even if the phone's link drops,
+			// so a repeat finds one fork rather than making a second.
+			turn := &a.Turn
+			if c.Device != "" && turn.Empty() {
+				turn = nil
+			}
+			f, err := d.Chats.Fork(context.WithoutCancel(ctx), a.ChatID, c.Device, turn, a.Agent, a.ForkAfterTurn)
+			out := SendResult{ChatID: f.ChatID, TurnID: f.Turn.TurnID, State: f.Turn.State}
+			if f.SendErr != nil {
+				out.SendError = f.SendErr.Error()
+			}
+			return out, err
+		}
 		if parent, ok := sender(c); ok {
 			if err := d.Chats.MoveParent(a.ChatID, parent); err != nil {
 				return SendResult{}, err
 			}
 		}
+		if picks {
+			status, steered, err := d.Chats.SendPicked(ctx, a.ChatID, a.Turn, a.Steer, a.Agent, a.AgentPosition, key)
+			return SendResult{TurnID: status.TurnID, State: status.State, Agent: status.Agent, Steered: steered}, err
+		}
 		if a.Steer {
 			status, steered, err := d.Chats.Steer(a.ChatID, a.Turn)
-			return SendResult{TurnID: status.TurnID, State: status.State, Steered: steered}, err
+			return SendResult{TurnID: status.TurnID, State: status.State, Agent: status.Agent, Steered: steered}, err
 		}
 		status, err := d.Chats.Send(a.ChatID, a.Turn)
-		return SendResult{TurnID: status.TurnID, State: status.State}, err
+		return SendResult{TurnID: status.TurnID, State: status.State, Agent: status.Agent}, err
 	})
-	if replayed {
+	if replayed && out.TurnID != "" {
 		out.State = d.stateNow(out.TurnID)
 	}
 	return out, err
 }
 
 func (d Deps) start(ctx context.Context, c rpc.Caller, a StartParams) (StartResult, error) {
+	c, err := d.localCaller(c)
+	if err != nil {
+		return StartResult{}, err
+	}
 	key := a.IdempotencyKey
 	a.IdempotencyKey = ""
 	request := a
@@ -232,29 +331,6 @@ func (d Deps) start(ctx context.Context, c rpc.Caller, a StartParams) (StartResu
 	return out, err
 }
 
-func (d Deps) fork(ctx context.Context, c rpc.Caller, a ForkParams) (ForkResult, error) {
-	key := a.IdempotencyKey
-	a.IdempotencyKey = ""
-	out, replayed, err := idempotency.Do(ctx, d.Keys, keyScope(c), "chats.fork", key, a, func() (ForkResult, error) {
-		turn := a.Turn
-		if turn != nil {
-			sent := *turn
-			sent.Device, sent.From = c.Device, from(c)
-			turn = &sent
-		}
-		f, err := d.Chats.Fork(ctx, a.ChatID, c.Device, turn)
-		out := ForkResult{ChatID: f.ChatID, TurnID: f.Turn.TurnID, State: f.Turn.State}
-		if f.SendErr != nil {
-			out.SendError = f.SendErr.Error()
-		}
-		return out, err
-	})
-	if replayed && out.TurnID != "" {
-		out.State = d.stateNow(out.TurnID)
-	}
-	return out, err
-}
-
 // errOwnChat refuses an agent messaging or stopping the chat its turn runs in.
 var errOwnChat = errkind.New(errkind.Denied, "that is this chat; it can't message or stop itself")
 
@@ -262,6 +338,12 @@ var errOwnChat = errkind.New(errkind.Denied, "that is this chat; it can't messag
 // host's chat IDs are that host's, so they never match one here.
 func ownChat(c rpc.Caller, chatID string) bool {
 	return c.Agent != nil && c.Agent.HostID == "" && c.Agent.ChatID == chatID
+}
+
+// localAgent reports whether c is an agent in a chat on this host, acting for
+// the user: not an outside app's, a plugin's or another host's.
+func localAgent(c rpc.Caller) bool {
+	return c.Agent != nil && c.Agent.ChatID != "" && c.Agent.App == "" && c.Agent.HostID == "" && c.Plugin == ""
 }
 
 // keyScope is whose idempotency key a call carries: a device's, never an
@@ -356,6 +438,10 @@ func (d Deps) delete(_ context.Context, _ rpc.Caller, a ChatParams) (rpc.Ack, er
 }
 
 func (d Deps) stop(_ context.Context, c rpc.Caller, a ChatParams) (rpc.Ack, error) {
+	c, err := d.localCaller(c)
+	if err != nil {
+		return rpc.Ack{}, err
+	}
 	if ownChat(c, string(a.ChatID)) {
 		return rpc.Ack{}, errOwnChat
 	}
@@ -388,7 +474,7 @@ func (d Deps) queue(_ context.Context, _ rpc.Caller, a ChatParams) (store.Queue,
 }
 
 func (d Deps) handoff(ctx context.Context, _ rpc.Caller, a ChatParams) (rpc.Ack, error) {
-	c, err := d.Chats.Info(a.ChatID)
+	c, err := d.Chats.ProviderChat(a.ChatID)
 	if err != nil {
 		return rpc.Ack{}, err
 	}

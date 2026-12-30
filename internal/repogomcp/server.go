@@ -239,7 +239,11 @@ func initialized(req rpcRequest, instructions string) map[string]any {
 
 // instructions is what an agent in cwd is told of its tools.
 func (s *Server) instructions(cwd string) string {
-	return s.toolInstructions(instructions, s.withMCP(cwd))
+	text := s.toolInstructions(instructions, s.withMCP(cwd))
+	if s.router() != nil {
+		text += " Use chats_events to recover earlier turns and tool summaries from this chat after compaction."
+	}
+	return text
 }
 
 // toolInstructions is base and a line for each kind of tool a session gets.

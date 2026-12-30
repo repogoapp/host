@@ -83,8 +83,48 @@ func TestSwitchedOffToolsAreHiddenAndRefused(t *testing.T) {
 	if all, _, err := s.SetAppTools(t.Context(), made.Token.ID, true, nil); err != nil || !all {
 		t.Fatalf("back to everything: %v %v", all, err)
 	}
-	if listed := listedTools(t, s, made.Access); !slices.Contains(listed, "chats_start") {
+	if listed := listedTools(t, s, made.Access); !slices.Contains(listed, "chats_send") || slices.Contains(listed, "chats_start") {
 		t.Fatalf("after all, listed %v", listed)
+	}
+}
+
+// Starting a chat keeps its own switch when chats_send does it.
+func TestSendingDoesntGrantStarting(t *testing.T) {
+	calls := map[string]rpc.Caller{}
+	tokens := testTokens(true)
+	s := externalServer(t, hostRouter(t, calls), tokens)
+	made, err := tokens.create("Claude", agent.PermissionApprovalRequired, "", everything)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(target map[string]any) (string, bool) {
+		t.Helper()
+		clear(calls)
+		rec := postExternal(t, s, made.Access, "tools/call", map[string]any{"name": "chats_send", "arguments": map[string]any{"target": target}})
+		_, ran := calls["chats.send"]
+		return rec.Body.String(), ran
+	}
+	fresh, existing := map[string]any{"cwd": "/srv/demo"}, map[string]any{"chat_id": "codex:a"}
+	for _, test := range []struct {
+		on              string
+		allowed, denied map[string]any
+		refusal         string
+	}{
+		{"chats.send", existing, fresh, "isn't allowed chats.start"},
+		{"chats.start", fresh, existing, "isn't allowed chats.send"},
+	} {
+		if _, _, err := s.SetAppTools(t.Context(), made.Token.ID, false, []string{test.on}); err != nil {
+			t.Fatal(err)
+		}
+		if listed := listedTools(t, s, made.Access); !slices.Contains(listed, "chats_send") {
+			t.Errorf("%s alone lists %v", test.on, listed)
+		}
+		if body, ran := send(test.denied); ran || !strings.Contains(body, test.refusal) {
+			t.Errorf("%s alone answered %s", test.on, body)
+		}
+		if body, ran := send(test.allowed); !ran {
+			t.Errorf("%s alone refused %s", test.on, body)
+		}
 	}
 }
 

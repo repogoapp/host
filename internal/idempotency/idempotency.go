@@ -85,7 +85,7 @@ func Do[T any](ctx context.Context, k *Keys, scope, method, key string, request 
 		out, err = run()
 		return out, false, err
 	}
-	hash, err := hashOf(request)
+	hash, err := RequestHash(request)
 	if err != nil {
 		return out, false, err
 	}
@@ -165,7 +165,8 @@ func (k *Keys) pruneLocked() {
 	_ = k.store.PruneIdempotency(now.Add(-Keep).UnixMilli())
 }
 
-func hashOf(request any) ([]byte, error) {
+// RequestHash binds a key to the request without persisting the prompt.
+func RequestHash(request any) ([]byte, error) {
 	b, err := wirejson.Marshal(request)
 	if err != nil {
 		return nil, fmt.Errorf("idempotency: encode the request: %w", err)

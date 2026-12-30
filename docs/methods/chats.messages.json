@@ -1,4 +1,6 @@
 {
+  "active_agent": "active_agent",
+  "agent_position": 1,
   "chat_id": "chat_id",
   "events": [
     {
@@ -47,6 +49,18 @@
         "fork": {
           "from_chat": "from_chat",
           "mid_reply": true
+        },
+        "switch": {
+          "from": {
+            "agent": "agent",
+            "model": "model",
+            "model_label": "model_label"
+          },
+          "to": {
+            "agent": "agent",
+            "model": "model",
+            "model_label": "model_label"
+          }
         }
       },
       "at": 1

@@ -11,10 +11,14 @@ import (
 // ObserveHook commits chat metadata before the bridge acknowledges its drop.
 func (s *Syncer) ObserveHook(notice notify.Notice) error {
 	id := store.ChatID(notice.ChatID())
+	alias := s.db.HookAlias(id)
+	if alias == "" {
+		return nil
+	}
 	if notice.RepeatsAsk() {
 		// Claude's permission notification follows the hook that asked, and
 		// can't tell a question from an approval: it never renames one.
-		if chat, err := s.db.Info(id); err == nil && chat.Status == agent.ChatAwaitingUser {
+		if chat, err := s.db.Info(alias); err == nil && chat.Status == agent.ChatAwaitingUser {
 			return nil
 		}
 	}
@@ -70,7 +74,7 @@ func (s *Syncer) keepStartTitle(id store.ChatID, turn agent.TurnStatus) {
 	if err != nil || chat.Title != turn.Title {
 		return
 	}
-	if err := s.sessions.Rename(turn.SessionID, turn.Title); err != nil {
+	if err := s.sessions.Rename(turn.Agent, turn.SessionID, turn.Title); err != nil {
 		s.log.Warn("chat title write failed", "chat", id, "err", err)
 	}
 }

@@ -9,8 +9,9 @@ import (
 // Change is what one committed write did to the chat list: rows that read
 // differently now, and rows that are gone.
 type Change struct {
-	Changed []ChatID
-	Removed []ChatID
+	Changed  []ChatID
+	Removed  []ChatID
+	Switched ChatID
 }
 
 // Notify sets the one listener told after each commit that moved the chat

@@ -52,11 +52,18 @@ func (m *Manager) Display(f notify.DisplayFrame) {
 	if f.Origin == notify.OriginApp {
 		return
 	}
-	chatID := store.ChatID(agent.ChatID(f.Agent, f.SessionID))
+	native := store.ChatID(agent.ChatID(f.Agent, f.SessionID))
+	chatID := m.db.HookAlias(native)
+	if chatID == "" {
+		return
+	}
 	turnID := cmp.Or(f.PromptID, f.TurnID)
 
 	stream := m.lockStream(chatID)
 	defer m.unlockStream(stream)
+	if m.db.HookAlias(native) != chatID {
+		return
+	}
 	m.mu.Lock()
 	t, ok := m.openDisplayLocked(stream, turnID, f.At)
 	if !ok {
@@ -229,7 +236,10 @@ func (m *Manager) WatchNotices(ctx context.Context, bridge *notify.Bridge) {
 }
 
 func (m *Manager) observeNotice(n notify.Notice) {
-	chatID := store.ChatID(n.ChatID())
+	chatID := m.db.HookAlias(store.ChatID(n.ChatID()))
+	if chatID == "" {
+		return
+	}
 	_, turnID := n.Turn()
 	final := ""
 	switch {

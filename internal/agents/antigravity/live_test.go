@@ -58,7 +58,7 @@ func TestLiveAgy(t *testing.T) {
 					}
 				}
 			},
-			Session: func(id, _ string) { mu.Lock(); chat = id; mu.Unlock() },
+			Session: func(id, _ string) error { mu.Lock(); chat = id; mu.Unlock(); return nil },
 			Ask: func(_ context.Context, a agent.Approval) (json.RawMessage, error) {
 				mu.Lock()
 				asked = append(asked, a)

@@ -278,7 +278,8 @@ plugins-sdk/   `@repogo/plugins`, the package plugins are written with
 tunnelwire/    wire types between the host and the tunnel gateway
 internal/      the host's packages: transport and encryption, RPC methods,
                agent runners, transcript reading, git, files, terminals
-docs/          generated method and event references
+docs/          how chats are saved and switched, and generated method and event
+               references
 ```
 
 ## Contributing

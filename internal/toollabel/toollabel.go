@@ -397,6 +397,7 @@ func fallback(name string) Label {
 // matched; a start that names no agent is an ordinary MCP call, and a message
 // reads as one but names its chat.
 func agentChat(name string, args map[string]any) (Label, bool) {
+	name = RowName(name, args)
 	if !strings.HasPrefix(name, "mcp__") {
 		return Label{}, false
 	}
@@ -412,11 +413,25 @@ func agentChat(name string, args map[string]any) (Label, bool) {
 		return label, true
 	case strings.HasSuffix(name, "__chats_send"):
 		label, ok := mcp(name)
-		label.Metadata.ChatID = String(args, "chat_id")
-		label.Metadata.Agent, _, _ = strings.Cut(label.Metadata.ChatID, ":")
+		target, _ := args["target"].(map[string]any)
+		label.Metadata.ChatID = cmp.Or(String(target, "chat_id"), String(args, "chat_id"))
+		// The agent it's handed to, else the one the chat began on.
+		began, _, _ := strings.Cut(label.Metadata.ChatID, ":")
+		label.Metadata.Agent = cmp.Or(String(args, "agent"), began)
 		return label, ok
 	}
 	return Label{}, false
+}
+
+// RowName is the name a call's row carries. A chats_send that starts a chat
+// is named chats_start, the name every app draws a started chat by.
+func RowName(name string, args map[string]any) string {
+	server, ok := strings.CutSuffix(name, "__chats_send")
+	target, _ := args["target"].(map[string]any)
+	if !ok || !strings.HasPrefix(name, "mcp__") || String(target, "cwd") == "" {
+		return name
+	}
+	return server + "__chats_start"
 }
 
 // mcp labels `mcp__<server>__<tool>`: the tool humanized, qualified by its

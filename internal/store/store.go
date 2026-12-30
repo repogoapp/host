@@ -25,10 +25,26 @@ import (
 type Store struct {
 	db *sql.DB
 
+	// Set before the first join commits. False saves every ordinary import
+	// and status hook a query on a host with only single-session chats.
+	hasJoined atomic.Bool
+	// Terminal display frames arrive many times per second. Resolve their
+	// native ids without querying SQLite or scanning other chats.
+	routeMu sync.RWMutex
+	routes  map[ChatID]ChatID
+
 	// The sync surface, seeded once at Open. See sync.go.
 	epoch  string
 	rev    atomic.Int64
 	syncMu sync.Mutex
+
+	// Forks with a file of earlier history, by session, under routeMu. last
+	// is the file read last, which a live chat reads on every flush.
+	forks struct {
+		dir   string
+		chats map[ChatID]ChatID
+		last  atomic.Pointer[savedHistory]
+	}
 
 	// Told what each commit did to the chat list; see notify.go.
 	onChange func(Change)
@@ -82,6 +98,7 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{db: db, kept: kept}
+	s.forks.dir = filepath.Join(dir, ForksDir)
 	if err := s.openSync(); err != nil {
 		db.Close()
 		return nil, err
@@ -90,7 +107,11 @@ func Open(dir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if err := s.numberChats(); err != nil {
+	if err := s.identifyChats(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := s.listPlaceholders(); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -159,6 +180,10 @@ func (s *Store) Close() error { return s.db.Close() }
 type Entry struct {
 	Meta   session.Meta
 	Events []agent.Event
+
+	// At reads the session as it stood at a size in bytes, for a chat that
+	// left it there. Nil when the caller can't.
+	At func(size int64) ([]agent.Event, error)
 
 	// DeferSearch leaves the chat's search row to the next sweep's
 	// IndexStale: a live flush writes too often to rebuild it each time.

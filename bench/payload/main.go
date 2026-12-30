@@ -279,7 +279,7 @@ func main() {
 	var stringPages, objectPages, labelPages, turnTexts []any
 	used := 0
 	for _, meta := range metas {
-		_, events, err := st.Read(meta.ID)
+		_, events, err := st.Read(meta.Agent, meta.ID)
 		if err != nil || len(events) == 0 {
 			continue
 		}

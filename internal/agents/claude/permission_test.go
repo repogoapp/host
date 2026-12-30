@@ -52,11 +52,27 @@ func TestPermissionRejectsUnrelatedOrMalformedSuggestions(t *testing.T) {
 	}
 }
 
+func TestElicitationAssignsHostCallID(t *testing.T) {
+	s, _, _ := boundSession(t)
+	s.turnCtx = t.Context()
+	var callID string
+	s.io.Ask = func(_ context.Context, a agent.Approval) (json.RawMessage, error) {
+		callID = a.CallID
+		return json.RawMessage(`{"name":"demo"}`), nil
+	}
+	result, err := s.elicitation(t.Context(), claudecode.ElicitationRequest{
+		Message: "Name?", Schema: json.RawMessage(`{"properties":{"name":{"type":"string"}}}`),
+	})
+	if err != nil || result.Action != "accept" || len(callID) != 32 {
+		t.Fatalf("elicitation call %q: %+v, %v", callID, result, err)
+	}
+}
+
 func TestAskUserQuestionAnswers(t *testing.T) {
 	s, _, _ := boundSession(t)
 	s.turnCtx = t.Context()
 	s.io.Ask = func(_ context.Context, a agent.Approval) (json.RawMessage, error) {
-		if len(a.Questions) != 2 || a.Questions[0].CustomID != "question_0_custom" {
+		if a.CallID != "ask" || len(a.Questions) != 2 || a.Questions[0].CustomID != "question_0_custom" {
 			t.Fatal(a)
 		}
 		return json.RawMessage(`{"question_0":"One","question_0_custom":"a note","question_1":["A, B"],"question_1_custom":"C"}`), nil

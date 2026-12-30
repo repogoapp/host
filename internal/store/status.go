@@ -46,6 +46,12 @@ func (s *Store) SetStatus(id ChatID, cwd string, status agent.ChatStatus, at tim
 		return err
 	}
 	defer tx.Rollback()
+	// A late hook from a closed range cannot claim the active turn.
+	id = s.HookAlias(id)
+	if id == "" {
+		return nil
+	}
+	provider, sessionID, _ = id.split()
 	var key, priorModelKey string
 	var started, finished sql.NullInt64
 	err = tx.QueryRow(`SELECT last_turn_key, last_turn_started_at, last_turn_finished_at, model_turn_key
@@ -99,6 +105,9 @@ func (s *Store) SetStatus(id ChatID, cwd string, status agent.ChatStatus, at tim
 		}
 	}
 	if fresh {
+		if err := assignChatIDs(tx, []newSession{{provider, sessionID, at.UnixMilli()}}); err != nil {
+			return err
+		}
 		if err := s.assignVoiceNumbers(tx); err != nil {
 			return err
 		}

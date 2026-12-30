@@ -88,21 +88,36 @@ func ReadAll(m Meta, p Provider) ([]agent.Event, error) {
 	if reader, ok := p.(SnapshotReader); ok {
 		return reader.Snapshot(m)
 	}
-	events, err := readSegments(m, p)
-	if err != nil {
-		return events, err
-	}
-	if normalizer, ok := p.(Normalizer); ok {
-		events = normalizer.Normalize(events)
-	}
-	return events, nil
-}
-
-func readSegments(m Meta, p Provider) ([]agent.Event, error) {
 	segments := slices.Clone(m.Base)
 	for _, path := range m.Files() {
 		segments = append(segments, Segment{Path: path, End: math.MaxInt64})
 	}
+	return readSegments(m, p, segments)
+}
+
+// readAt is ReadAll as it answered when the session's files held size bytes,
+// before anything appended since. The caller checks the result: files that
+// were rewritten, or grew other than at the end, read as something else.
+func readAt(m Meta, p Provider, size int64) ([]agent.Event, error) {
+	if _, ok := p.(SnapshotReader); ok {
+		return nil, ErrNotFound
+	}
+	segments := slices.Clone(m.Base)
+	for _, path := range m.Files() {
+		if size <= 0 {
+			break
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, err
+		}
+		segments = append(segments, Segment{Path: path, End: min(size, info.Size())})
+		size -= info.Size()
+	}
+	return readSegments(m, p, segments)
+}
+
+func readSegments(m Meta, p Provider, segments []Segment) ([]agent.Event, error) {
 	var all []agent.Event
 	var seq uint64
 	for _, s := range segments {
@@ -119,6 +134,9 @@ func readSegments(m Meta, p Provider) ([]agent.Event, error) {
 			seq = events[len(events)-1].Seq
 		}
 		all = append(all, events...)
+	}
+	if normalizer, ok := p.(Normalizer); ok {
+		all = normalizer.Normalize(all)
 	}
 	return all, nil
 }

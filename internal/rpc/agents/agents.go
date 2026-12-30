@@ -54,7 +54,7 @@ type AgentModel struct {
 
 func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "agents.list", d.list, rpc.MCP, rpc.Tool("The agents a chat can start with, "+
-		"for chats.start: each one's models, default model, the efforts (reasoning_level) each "+
+		"for chats.send: each one's models, default model, the efforts (reasoning_level) each "+
 		"model accepts, and its modes and permission modes. The same in every project; pass a "+
 		"project folder anyway when calling another environment, whose host may be older."), rpc.Read)
 }

@@ -125,6 +125,42 @@ func TestTerminalChatsAreListedAndRead(t *testing.T) {
 	}
 }
 
+// A deleted chat takes agy's own log with it, or the next listing would show
+// that as a new chat; one a terminal continued since is kept and shown.
+func TestDeleteTakesAgysOwnLog(t *testing.T) {
+	for name, outside := range map[string]bool{"RepoGo's": false, "continued outside": true} {
+		p := New(agent.Dependencies{Root: t.TempDir()})
+		defer p.Close()
+		work := t.TempDir()
+		conversationAt(t, p, map[string]string{}, "agys", work, sampleLog)
+		own, err := p.run.Chats().Adopt("agys", work)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// RepoGo's own chats have an id of the host's, not agy's.
+		if err := os.Rename(own, filepath.Join(filepath.Dir(own), "host-id.jsonl")); err != nil {
+			t.Fatal(err)
+		}
+		if outside {
+			later := time.Now().Add(time.Hour)
+			if err := os.Chtimes(p.sessionLog("agys"), later, later); err != nil {
+				t.Fatal(err)
+			}
+		}
+		sessions := p.Sessions()
+		metas, err := sessions.List()
+		if err != nil || len(metas) != 1 || metas[0].ID != "host-id" {
+			t.Fatalf("%s: listed %+v %v", name, metas, err)
+		}
+		if err := sessions.(session.Deleter).Delete(metas[0]); err != nil {
+			t.Fatal(err)
+		}
+		if metas, _ := sessions.List(); (len(metas) == 1 && metas[0].ID == "agys") != outside || len(metas) > 1 {
+			t.Fatalf("%s: after the delete, listed %+v", name, metas)
+		}
+	}
+}
+
 // The desktop app's chats are listed and read from its own folder, with the
 // title and folder its summaries database gives, and continued on an agy
 // pointed at that folder, unless the app is answering it.
@@ -205,7 +241,7 @@ func TestStreamingResultsFindTheirCalls(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	_, events, err := store.Watch(ctx, "live")
+	_, events, err := store.Watch(ctx, agent.KindAntigravity, "live")
 	if err != nil {
 		t.Fatal(err)
 	}

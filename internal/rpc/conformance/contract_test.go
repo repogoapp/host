@@ -21,7 +21,7 @@ func TestMethodDocMatchesRouter(t *testing.T) {
 	testhost.Golden(t, methodsDoc, []byte(newHost(t).router.Describe()), *update, updateHint)
 }
 
-// docs/methods holds an example of every result, which RemoteTransport's tests
+// docs/methods holds an example of every client result, which RemoteTransport's tests
 // decode with the app's types: a field renamed on either side fails there.
 func TestMethodExamplesMatchRouter(t *testing.T) {
 	want, err := newHost(t).router.Examples()

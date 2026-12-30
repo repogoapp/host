@@ -48,6 +48,8 @@ Signal: not replayed; a missed one is recovered by refetching.
 
 Signal: not replayed; a missed one is recovered by refetching.
 
+- `active_agent` string (omitted when empty)
+- `agent_position` int (omitted when empty)
 - `chat_id` string
 - `events` [object{Message}]
 - `cwd` string

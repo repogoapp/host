@@ -155,7 +155,7 @@ func TestRestoredTurnsWaitForSendNow(t *testing.T) {
 	saved := &savedQueues{}
 	adapter := recordingAdapter{ran: make(chan TurnRequest, 4)}
 	m := NewManager(discard(), saved.hooks(), adapter)
-	stored := TurnRequest{ChatID: "claude:s1", Cwd: t.TempDir(), Agent: KindClaude, Prompt: "restored",
+	stored := TurnRequest{ChatID: "claude:s1", Cwd: t.TempDir(), Agent: KindClaude, Prompt: "restored", Config: TurnConfig{Model: "opus"},
 		SessionID: "s1", Attachments: []Attachment{{Name: "shot.png", MimeType: "image/png", Path: "/tmp/shot.png"}}}
 	m.Restore(map[string][]StoredTurn{
 		"claude:s1": {{TurnID: "t-restored", QueuedAt: time.UnixMilli(1000), Request: stored}},
@@ -203,7 +203,7 @@ func TestRestoredTurnsWaitForSendNow(t *testing.T) {
 	}
 	defer m.Stop(sent.TurnID)
 	ran := adapter.next(t)
-	if ran.Prompt != "restored" || len(ran.Attachments) != 1 || ran.Device != "phone" {
+	if ran.Agent != KindClaude || ran.Config.Model != "opus" || ran.Prompt != "restored" || len(ran.Attachments) != 1 || ran.Device != "phone" {
 		t.Fatalf("Send Now ran %+v", ran)
 	}
 	if got := saved.last(); got.chatID != "claude:s1" || len(got.queued) != 0 {
@@ -220,13 +220,17 @@ func TestQueueBehindANewChatFollowsItsSession(t *testing.T) {
 	saved := &savedQueues{}
 	adapter := recordingAdapter{ran: make(chan TurnRequest, 4), session: "s-new", nameSession: make(chan struct{})}
 	m := NewManager(discard(), saved.hooks(), adapter)
-	req := TurnRequest{ChatID: "temp-1", Cwd: t.TempDir(), Agent: KindClaude, Prompt: "first"}
+	req := TurnRequest{Cwd: t.TempDir(), Agent: KindClaude, Prompt: "first"}
 	first, err := m.Send(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer m.Stop(first.TurnID)
 	adapter.next(t)
+	if len(first.ChatID) != 32 || len(first.TurnID) != 32 || first.ChatID == first.TurnID {
+		t.Fatal("missing or shared temporary chat and turn IDs", first.ChatID, first.TurnID)
+	}
+	req.ChatID = first.ChatID
 	req.Prompt = "second"
 	second, err := m.Send(req)
 	if err != nil {

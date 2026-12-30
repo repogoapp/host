@@ -44,6 +44,7 @@ func fakeRunner() {
 		}
 	}
 	var pending, held string
+	hasHook := false
 	for scanner.Scan() {
 		var frame struct {
 			Type      string `json:"type"`
@@ -60,6 +61,9 @@ func fakeRunner() {
 		}
 		switch frame.Type {
 		case "control_request":
+			if frame.Request.Subtype == "initialize" {
+				hasHook = strings.Contains(scanner.Text(), "UserPromptSubmit") && strings.Contains(scanner.Text(), "prompt-context")
+			}
 			if file := os.Getenv("REPOGO_FAKE_CLAUDE_MODELS"); file != "" && frame.Request.Subtype == "set_model" {
 				if f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 					_, _ = f.WriteString(frame.Request.Model + "\n")
@@ -75,6 +79,31 @@ func fakeRunner() {
 			prompt := ""
 			for _, block := range frame.Message.Content {
 				prompt += block.Text
+			}
+			if prompt == "handoff-check" {
+				if !hasHook {
+					os.Exit(18)
+				}
+				for i := 0; i < 2; i++ {
+					_ = encoder.Encode(map[string]any{"type": "control_request", "request_id": "callback", "request": map[string]any{"subtype": "hook_callback", "callback_id": "prompt-context", "input": map[string]string{"session_id": session, "hook_event_name": "UserPromptSubmit"}}})
+					if !scanner.Scan() {
+						os.Exit(19)
+					}
+					var answer struct {
+						Response struct {
+							Response struct {
+								HookSpecificOutput struct{ HookEventName, AdditionalContext string }
+							}
+						}
+					}
+					if json.Unmarshal(scanner.Bytes(), &answer) != nil {
+						os.Exit(20)
+					}
+					got := answer.Response.Response.HookSpecificOutput
+					if i == 0 && (got.HookEventName != "UserPromptSubmit" || got.AdditionalContext != "private-note") || i == 1 && got.AdditionalContext != "" {
+						os.Exit(21)
+					}
+				}
 			}
 			// A message written while "hold" runs joins that turn, which ends
 			// on hold's own result, as Claude folds a mid-turn message in.
@@ -159,7 +188,7 @@ func TestDirectRunnerReuseAndResume(t *testing.T) {
 	defer cancel()
 	req := agent.TurnRequest{ChatID: "new", Cwd: t.TempDir(), Prompt: "hello", Config: agent.TurnConfig{Model: "sonnet", ReasoningLevel: "high", PermissionMode: agent.PermissionApprovalRequired}}
 	var text strings.Builder
-	turnIO := agent.TurnIO{TurnID: "turn-1", Emit: func(e agent.Event) { text.WriteString(e.Text) }, Session: func(id, _ string) { req.SessionID = id }}
+	turnIO := agent.TurnIO{TurnID: "turn-1", Emit: func(e agent.Event) { text.WriteString(e.Text) }, Session: func(id, _ string) error { req.SessionID = id; return nil }}
 	first, err := r.Send(ctx, req, turnIO)
 	if err != nil {
 		t.Fatal(err)
@@ -195,7 +224,7 @@ func TestUnsetModelMovesLiveSessionBackToDefault(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	req := agent.TurnRequest{ChatID: "new", Cwd: t.TempDir(), Prompt: "hello", Config: agent.TurnConfig{Model: "sonnet"}}
-	turnIO := agent.TurnIO{TurnID: "turn", Emit: func(agent.Event) {}, Session: func(id, _ string) { req.SessionID = id }}
+	turnIO := agent.TurnIO{TurnID: "turn", Emit: func(agent.Event) {}, Session: func(id, _ string) error { req.SessionID = id; return nil }}
 	for _, model := range []string{"sonnet", "", ""} {
 		req.Config.Model = model
 		result, err := r.Send(ctx, req, turnIO)
@@ -219,7 +248,7 @@ func TestBusySessionKeepsItsSetupUntilIdle(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	req := agent.TurnRequest{ChatID: "new", Cwd: t.TempDir(), Prompt: "hello"}
-	turnIO := agent.TurnIO{TurnID: "turn", Emit: func(agent.Event) {}, Session: func(id, _ string) { req.SessionID = id }}
+	turnIO := agent.TurnIO{TurnID: "turn", Emit: func(agent.Event) {}, Session: func(id, _ string) error { req.SessionID = id; return nil }}
 	first, err := r.Send(ctx, req, turnIO)
 	if err != nil {
 		t.Fatal(err)
@@ -571,11 +600,12 @@ func TestSteerJoinsTheRunningTurn(t *testing.T) {
 	var text strings.Builder
 	chatID := make(chan string, 1)
 	io := agent.TurnIO{TurnID: "turn",
-		Session: func(id, _ string) {
+		Session: func(id, _ string) error {
 			select {
 			case chatID <- agent.ChatID(agent.KindClaude, id):
 			default:
 			}
+			return nil
 		},
 		Emit: func(e agent.Event) { mu.Lock(); text.WriteString(e.Text); mu.Unlock() }}
 	done := make(chan error, 1)
@@ -603,5 +633,61 @@ func TestSteerJoinsTheRunningTurn(t *testing.T) {
 	}
 	if err := r.Steer(ctx, "turn", agent.TurnRequest{ChatID: id, Prompt: "late"}); err == nil {
 		t.Fatal("a steer after the turn ended was taken")
+	}
+}
+
+func TestFreshSessionReportsIDBeforeDispatch(t *testing.T) {
+	r := directTestRunner(t)
+	path := filepath.Join(t.TempDir(), "args")
+	r.deps.Env = append(r.deps.Env, "REPOGO_FAKE_CLAUDE_ARGS="+path)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req := agent.TurnRequest{Agent: r.Kind(), Cwd: t.TempDir(), ChatID: "new", Prompt: "hello"}
+	var reported string
+	result, err := r.Send(ctx, req, agent.TurnIO{TurnID: "turn", Emit: func(agent.Event) {}, Session: func(id, _ string) error {
+		if reported == "" {
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				return errors.New("CLI started before session report")
+			}
+			reported = id
+		}
+		return nil
+	}})
+	if err != nil || reported == "" || result.SessionID != reported {
+		t.Fatalf("fresh session: %+v %v", result, err)
+	}
+	args, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(args), "--session-id "+reported) || strings.Contains(string(args), "--resume") {
+		t.Fatalf("unexpected arguments %q: %v", args, err)
+	}
+}
+
+// A turn waits only for the subagents it started, so what an earlier turn or
+// a workflow left running is told apart here, and a shell never counts.
+func TestDelegatingOutlivesItsTurn(t *testing.T) {
+	s, _, _ := boundSession(t)
+	feed(t, s, `{"type":"system","subtype":"task_started","task_id":"shell","task_type":"local_bash","is_backgrounded":true}`)
+	feed(t, s, `{"type":"system","subtype":"task_progress","task_id":"unknown"}`)
+	if s.delegating() {
+		t.Fatal("a background shell or a task never seen to start counts")
+	}
+	for id, kind := range map[string]string{
+		"child": `"task_type":"local_agent","subagent_type":"Explore"`, "flow": `"task_type":"local_workflow"`,
+	} {
+		feed(t, s, `{"type":"system","subtype":"task_started","task_id":"`+id+`",`+kind+`,"is_backgrounded":true}`)
+		s.mu.Lock()
+		s.io.TurnID = "a later turn"
+		waits := s.awaitingSubagentsLocked()
+		s.mu.Unlock()
+		if waits || !s.delegating() {
+			t.Fatalf("%s: turn waits %v, delegating %v", id, waits, s.delegating())
+		}
+		feed(t, s, `{"type":"system","subtype":"task_notification","task_id":"`+id+`","status":"killed"}`)
+		if s.delegating() {
+			t.Fatalf("%s: still delegating once stopped", id)
+		}
+		s.mu.Lock()
+		s.io.TurnID = "turn"
+		s.mu.Unlock()
 	}
 }

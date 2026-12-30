@@ -45,6 +45,7 @@ func vocabulary(root string) []check {
 		{method: "chats.info", params: map[string]any{"chat_id": "claude:missing"}, key: "id"},
 		{method: "chats.messages", params: map[string]any{"chat_id": "claude:missing", "tail": true}, key: "events"},
 		{method: "chats.outline", params: map[string]any{"chat_id": "claude:missing"}, key: "prompts"},
+		{method: "chats.attachments", params: map[string]any{"chat_id": "claude:missing"}, key: "attachments"},
 		{method: "chats.unsubscribe", key: "ok"},
 		{method: "chats.viewing", key: "ok"},
 		{method: "chats.queue", params: map[string]any{"chat_id": "claude:missing"}, key: "queued"},
@@ -117,6 +118,7 @@ var localOnly = []string{"pair.begin", "pair.status", "pair.self", "pair.reusabl
 // a reason. Anything else new fails TestEveryMethodIsAccountedFor, which is the
 // point: a family added without a case here does not go unnoticed.
 var unchecked = map[string]string{
+	"chats.events":         "restricted to the calling MCP session, exercised by TestSwitchRoundTrip",
 	"host.setup":           "shells out to gh and every agent CLI and asks the npm registry for versions; composition covered in internal/hostsetup",
 	"host.update":          "downloads a release and restarts the host; covered in internal/hostupdate",
 	"host.tls_rotate":      "replaces the host's TLS key and drops passthrough sockets; covered in internal/hosttls and internal/wsserver remote_test",
@@ -225,7 +227,6 @@ var unchecked = map[string]string{
 	"projects.hints":       "reads the machine's listening sockets; covered in internal/ports and internal/actions",
 
 	"chats.start": "spawns an agent; covered in internal/chat and the Manager",
-	"chats.fork":  "spawns an agent; covered in internal/chat and the agents' packages",
 
 	"ports.list": "shells out to list every listening socket on the machine; covered in internal/ports",
 	"ports.kill": "signals real processes",

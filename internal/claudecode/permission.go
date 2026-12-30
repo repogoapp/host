@@ -40,6 +40,7 @@ type ElicitationResult struct {
 }
 
 type Handlers struct {
-	CanUseTool  func(context.Context, PermissionRequest) (PermissionResult, error)
-	Elicitation func(context.Context, ElicitationRequest) (ElicitationResult, error)
+	PromptContext func(sessionID string) string
+	CanUseTool    func(context.Context, PermissionRequest) (PermissionResult, error)
+	Elicitation   func(context.Context, ElicitationRequest) (ElicitationResult, error)
 }

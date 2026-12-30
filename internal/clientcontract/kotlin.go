@@ -246,7 +246,7 @@ func kotlinToolList(specs []rpc.Spec) string {
 	b.WriteString("\n  /** Methods agents and cards may call: a read feeds a card's Data and reloads on its liveOn events. */\n")
 	b.WriteString("  val tools: Map<String, HostAPITool> = mapOf(\n")
 	for _, s := range specs {
-		if s.Tool == "" {
+		if s.Tool == "" || s.MCPOnly {
 			continue
 		}
 		events := make([]string, len(s.LiveOn))

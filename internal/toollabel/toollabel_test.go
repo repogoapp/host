@@ -93,6 +93,8 @@ func TestAgentChats(t *testing.T) {
 	wait.Metadata.TurnID = "t1"
 	send := New(KindMCP, "Chats send · repogo", "Chats send · repogo", "Chats send attempted")
 	send.Metadata = Metadata{Agent: "codex", ChatID: "codex:s1"}
+	handed := send
+	handed.Metadata.ChatID = "claude:s1"
 	for _, tc := range []struct {
 		name, input string
 		want        Label
@@ -101,6 +103,9 @@ func TestAgentChats(t *testing.T) {
 		{"mcp__claude_ai_RepoGo__chats_start", `{"agent":"claude"}`, start},
 		{"mcp__repogo__chats_wait", `{"turn_id":"t1"}`, wait},
 		{"mcp__repogo__chats_send", `{"chat_id":"codex:s1","turn":{"prompt":"hi"}}`, send},
+		{"mcp__repogo__chats_send", `{"target":{"chat_id":"codex:s1"},"turn":{"prompt":"hi"}}`, send},
+		{"mcp__repogo__chats_send", `{"target":{"chat_id":"claude:s1"},"agent":"codex"}`, handed},
+		{"mcp__repogo__chats_send", `{"target":{"cwd":"/srv/demo"},"agent":"claude"}`, start},
 		{"mcp__repogo__chats_start", `{}`,
 			New(KindMCP, "Chats start · repogo", "Chats start · repogo", "Chats start attempted")},
 		{"mcp__repogo__chats_list", `{"agent":"claude"}`,
@@ -226,6 +231,21 @@ func TestShellDropsLeadingCd(t *testing.T) {
 	} {
 		if got := Shell(map[string]any{"command": command}).Labels.Completed; got != want {
 			t.Errorf("Shell(%q) = %q, want %q", command, got, want)
+		}
+	}
+}
+
+// Every app draws a started chat by the name chats_start.
+func TestRowName(t *testing.T) {
+	for _, tc := range []struct{ name, input, want string }{
+		{"mcp__claude_ai_RepoGo__chats_send", `{"target":{"cwd":"/srv/demo"}}`, "mcp__claude_ai_RepoGo__chats_start"},
+		{"mcp__repogo__chats_send", `{"target":{"chat_id":"codex:s1"}}`, "mcp__repogo__chats_send"},
+		{"mcp__repogo__chats_send", `{"chat_id":"codex:s1"}`, "mcp__repogo__chats_send"},
+		{"mcp__other__send", `{"target":{"cwd":"/srv/demo"}}`, "mcp__other__send"},
+		{"chats_send", `{"target":{"cwd":"/srv/demo"}}`, "chats_send"},
+	} {
+		if got := RowName(tc.name, args(t, tc.input)); got != tc.want {
+			t.Errorf("%s %s: got %s want %s", tc.name, tc.input, got, tc.want)
 		}
 	}
 }

@@ -13,9 +13,12 @@ type ChatMarks struct {
 	ResolvedAt *int64
 	PinnedAt   *int64
 	ParentID   *ChatID
+	Title      *string
 }
 
-func (m ChatMarks) empty() bool { return m.ResolvedAt == nil && m.PinnedAt == nil && m.ParentID == nil }
+func (m ChatMarks) empty() bool {
+	return m.ResolvedAt == nil && m.PinnedAt == nil && m.ParentID == nil && m.Title == nil
+}
 
 // updateChatMarks is the one writer of state.chat_marks outside the import.
 // change edits the marks it is handed and reports whether it changed any; the
@@ -32,8 +35,8 @@ func (s *Store) updateChatMarks(id ChatID, change func(*ChatMarks) bool) (bool, 
 	defer tx.Rollback()
 
 	var marks ChatMarks
-	err = tx.QueryRow(`SELECT resolved_at, pinned_at, parent_id FROM state.chat_marks WHERE agent = ? AND session_id = ?`,
-		agent, sessionID).Scan(&marks.ResolvedAt, &marks.PinnedAt, &marks.ParentID)
+	err = tx.QueryRow(`SELECT resolved_at, pinned_at, parent_id, title FROM state.chat_marks WHERE agent = ? AND session_id = ?`,
+		agent, sessionID).Scan(&marks.ResolvedAt, &marks.PinnedAt, &marks.ParentID, &marks.Title)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, fmt.Errorf("store: read chat marks: %w", err)
 	}
@@ -44,10 +47,10 @@ func (s *Store) updateChatMarks(id ChatID, change func(*ChatMarks) bool) (bool, 
 	if marks.empty() {
 		_, err = tx.Exec(`DELETE FROM state.chat_marks WHERE agent = ? AND session_id = ?`, agent, sessionID)
 	} else {
-		_, err = tx.Exec(`INSERT INTO state.chat_marks (agent, session_id, resolved_at, pinned_at, parent_id) VALUES (?, ?, ?, ?, ?)
+		_, err = tx.Exec(`INSERT INTO state.chat_marks (agent, session_id, resolved_at, pinned_at, parent_id, title) VALUES (?, ?, ?, ?, ?, ?)
 			ON CONFLICT (agent, session_id) DO UPDATE SET resolved_at = excluded.resolved_at, pinned_at = excluded.pinned_at,
-			parent_id = excluded.parent_id`,
-			agent, sessionID, marks.ResolvedAt, marks.PinnedAt, marks.ParentID)
+			parent_id = excluded.parent_id, title = excluded.title`,
+			agent, sessionID, marks.ResolvedAt, marks.PinnedAt, marks.ParentID, marks.Title)
 	}
 	if err != nil {
 		return false, fmt.Errorf("store: write chat marks: %w", err)
@@ -131,6 +134,10 @@ func (s *Store) MoveChatParent(id, parent ChatID) (bool, error) {
 // "unresolve" before continuing a conversation. Activity older than the mark
 // is a replay and leaves it. Reports whether a mark was cleared.
 func (s *Store) UnresolveIfActive(id ChatID, at time.Time) (bool, error) {
+	id = s.HookAlias(id)
+	if id == "" {
+		return false, nil
+	}
 	return s.updateChatMarks(id, func(m *ChatMarks) bool {
 		if m.ResolvedAt == nil || *m.ResolvedAt >= at.UnixMilli() {
 			return false
@@ -141,14 +148,24 @@ func (s *Store) UnresolveIfActive(id ChatID, at time.Time) (bool, error) {
 }
 
 // SetTitle shows a rename at once. The provider's file holds the title of
-// record, and the next sync reads the same one back from it.
+// record, and the next sync reads the same one back from it. A chat no
+// one file can name has it in its marks.
 func (s *Store) SetTitle(id ChatID, title string) error {
 	agent, sessionID, err := id.parts()
 	if err != nil {
 		return err
 	}
+	title = collapseSpace(title)
+	if s.OwnsTitle(id) {
+		if _, err := s.updateChatMarks(id, func(m *ChatMarks) bool {
+			m.Title = &title
+			return true
+		}); err != nil {
+			return err
+		}
+	}
 	if _, err := s.db.Exec(`UPDATE sessions SET title = ? WHERE agent = ? AND session_id = ?`,
-		collapseSpace(title), agent, sessionID); err != nil {
+		title, agent, sessionID); err != nil {
 		return fmt.Errorf("store: set title: %w", err)
 	}
 	return s.touch(id)

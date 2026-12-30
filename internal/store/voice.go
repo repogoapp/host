@@ -37,17 +37,3 @@ func (s *Store) assignVoiceNumbers(tx *sql.Tx) error {
 	}
 	return nil
 }
-
-// numberChats numbers the chats no import has, such as every chat when
-// state.db is new. It runs at open, before anything listens.
-func (s *Store) numberChats() error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := s.assignVoiceNumbers(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
-}

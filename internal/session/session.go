@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -151,19 +152,25 @@ type Refresher interface {
 	Refresh(Meta) (Meta, bool)
 }
 
+// Session ids are unique only within their provider.
+type sessionKey struct {
+	kind agent.Kind
+	id   string
+}
+
 // Store fans out across providers; the map is fixed after NewStore.
 type Store struct {
 	providers map[agent.Kind]Provider
 
-	// known is every session the last List saw, by id, so Find reaches one
+	// known is every session the last List saw, by provider and id, so Find reaches one
 	// without listing them all; listedAt is when that List ran.
 	mu       sync.Mutex
-	known    map[string]Meta
+	known    map[sessionKey]Meta
 	listedAt time.Time
 }
 
 func NewStore(providers ...Provider) *Store {
-	s := &Store{providers: make(map[agent.Kind]Provider, len(providers)), known: map[string]Meta{}}
+	s := &Store{providers: make(map[agent.Kind]Provider, len(providers)), known: map[sessionKey]Meta{}}
 	for _, p := range providers {
 		s.providers[p.Kind()] = p
 	}
@@ -204,7 +211,7 @@ func (s *Store) List() ([]Meta, []error) {
 // remember replaces what Find knows with a List's result. A provider that
 // failed to list keeps its sessions from before, rather than seeming empty.
 func (s *Store) remember(listed []Meta, errs []error) {
-	known := make(map[string]Meta, len(listed))
+	known := make(map[sessionKey]Meta, len(listed))
 	if len(errs) > 0 {
 		s.mu.Lock()
 		failed := map[agent.Kind]bool{}
@@ -222,19 +229,20 @@ func (s *Store) remember(listed []Meta, errs []error) {
 		s.mu.Unlock()
 	}
 	for _, m := range listed {
-		known[m.ID] = m
+		known[sessionKey{m.Agent, m.ID}] = m
 	}
 	s.mu.Lock()
 	s.known, s.listedAt = known, time.Now()
 	s.mu.Unlock()
 }
 
-// Find is one session by id. A session the last List saw is re-read from its
+// Find is one session by provider and id. A session the last List saw is re-read from its
 // own files when its agent can (Refresher); anything else lists them all,
 // at most once per relist for ids it still can't find.
-func (s *Store) Find(id string) (Meta, Provider, error) {
+func (s *Store) Find(kind agent.Kind, id string) (Meta, Provider, error) {
 	s.mu.Lock()
-	m, ok := s.known[id]
+	key := sessionKey{kind, id}
+	m, ok := s.known[key]
 	recent := time.Since(s.listedAt) < relist
 	s.mu.Unlock()
 	if ok {
@@ -242,7 +250,7 @@ func (s *Store) Find(id string) (Meta, Provider, error) {
 		if r, can := p.(Refresher); can {
 			if fresh, ok := r.Refresh(m); ok && !isExcluded(fresh.Cwd) {
 				s.mu.Lock()
-				s.known[id] = fresh
+				s.known[key] = fresh
 				s.mu.Unlock()
 				return fresh, p, nil
 			}
@@ -253,11 +261,33 @@ func (s *Store) Find(id string) (Meta, Provider, error) {
 	}
 	all, _ := s.List()
 	for _, m := range all {
-		if m.ID == id {
+		if m.Agent == kind && m.ID == id {
 			return m, s.providers[m.Agent], nil
 		}
 	}
 	return Meta{}, nil, ErrNotFound
+}
+
+// Lookup checks this provider directly. A cached miss or a failed listing
+// is insufficient evidence that a newly reserved session never started.
+func (s *Store) Lookup(kind agent.Kind, id string) (Meta, error) {
+	p := s.providers[kind]
+	if p == nil {
+		return Meta{}, fmt.Errorf("no provider for %s", kind)
+	}
+	list, err := p.List()
+	if err != nil {
+		return Meta{}, err
+	}
+	for _, m := range list {
+		if m.ID == id && !isExcluded(m.Cwd) {
+			s.mu.Lock()
+			s.known[sessionKey{kind, id}] = m
+			s.mu.Unlock()
+			return m, nil
+		}
+	}
+	return Meta{}, ErrNotFound
 }
 
 // Events parses a session whose Meta the caller already has, skipping the O(n)
@@ -270,9 +300,21 @@ func (s *Store) Events(m Meta) ([]agent.Event, error) {
 	return ReadAll(m, p)
 }
 
+// At reads m's session as it stood when its files held a given size: a result
+// that arrives late changes how the rows before it read.
+func (s *Store) At(m Meta) func(size int64) ([]agent.Event, error) {
+	return func(size int64) ([]agent.Event, error) {
+		p, ok := s.providers[m.Agent]
+		if !ok {
+			return nil, fmt.Errorf("no provider for %s", m.Agent)
+		}
+		return readAt(m, p, size)
+	}
+}
+
 // Read parses a whole session into normalized events.
-func (s *Store) Read(id string) (Meta, []agent.Event, error) {
-	meta, p, err := s.Find(id)
+func (s *Store) Read(kind agent.Kind, id string) (Meta, []agent.Event, error) {
+	meta, p, err := s.Find(kind, id)
 	if err != nil {
 		return Meta{}, nil, err
 	}
@@ -285,11 +327,34 @@ func (s *Store) Read(id string) (Meta, []agent.Event, error) {
 
 // Delete removes a session's files from the provider's store. The files are
 // the truth, so this is what "delete a chat" means; the cache follows.
-func (s *Store) Delete(id string) error {
-	meta, provider, err := s.Find(id)
+func (s *Store) Delete(kind agent.Kind, id string) error {
+	meta, provider, err := s.Find(kind, id)
 	if err != nil {
 		return err
 	}
+	return deleteFiles(meta, provider)
+}
+
+// SameFiles checks the exact set of rollouts as well as their fingerprint.
+func (m Meta) SameFiles(other Meta) bool {
+	return m.Cwd == other.Cwd && m.SizeBytes == other.SizeBytes && m.UpdatedAt.Equal(other.UpdatedAt) &&
+		slices.Equal(m.Files(), other.Files())
+}
+
+// DeleteUnchanged rechecks after parsing so a later rollout cannot be
+// included by a fresh lookup in Delete.
+func (s *Store) DeleteUnchanged(before Meta) error {
+	current, provider, err := s.Find(before.Agent, before.ID)
+	if err != nil {
+		return err
+	}
+	if !before.SameFiles(current) {
+		return nil
+	}
+	return deleteFiles(current, provider)
+}
+
+func deleteFiles(meta Meta, provider Provider) error {
 	if deleter, ok := provider.(Deleter); ok {
 		return deleter.Delete(meta)
 	}
@@ -310,6 +375,18 @@ func RemoveFiles(meta Meta) error {
 // its transcript files.
 type Deleter interface{ Delete(Meta) error }
 
+// DeleteChecker is a Provider that can refuse to delete a session, asked
+// before a chat of several sessions loses any of them.
+type DeleteChecker interface{ CheckDelete(Meta) error }
+
+// CheckDelete is why a session can't be deleted, nil when it can.
+func (s *Store) CheckDelete(m Meta) error {
+	if checker, ok := s.providers[m.Agent].(DeleteChecker); ok {
+		return checker.CheckDelete(m)
+	}
+	return nil
+}
+
 // Renamer is a Provider that keeps a user-chosen title in its own files, so
 // the name shows in the agent's CLI as well as here.
 type Renamer interface {
@@ -317,8 +394,8 @@ type Renamer interface {
 }
 
 // Rename gives a session the user's title, in the provider's own record.
-func (s *Store) Rename(id, title string) error {
-	meta, p, err := s.Find(id)
+func (s *Store) Rename(kind agent.Kind, id, title string) error {
+	meta, p, err := s.Find(kind, id)
 	if err != nil {
 		return err
 	}
@@ -350,8 +427,8 @@ func AppendLine(path string, v any) error {
 // Watch replays the session and then streams whatever the agent appends. The
 // channel closes when ctx is cancelled; the sequence is monotonic across the
 // replay/live boundary so a client can dedupe on it.
-func (s *Store) Watch(ctx context.Context, id string) (Meta, <-chan agent.Event, error) {
-	meta, p, err := s.Find(id)
+func (s *Store) Watch(ctx context.Context, kind agent.Kind, id string) (Meta, <-chan agent.Event, error) {
+	meta, p, err := s.Find(kind, id)
 	if err != nil {
 		return Meta{}, nil, err
 	}

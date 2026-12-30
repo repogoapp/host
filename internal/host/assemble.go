@@ -76,6 +76,7 @@ import (
 	"github.com/repogoapp/host/internal/store"
 	"github.com/repogoapp/host/internal/swiftpreview"
 	"github.com/repogoapp/host/internal/terminal"
+	"github.com/repogoapp/host/internal/thumbnail"
 	"github.com/repogoapp/host/internal/tunnel"
 	"github.com/repogoapp/host/internal/uploads"
 	"github.com/repogoapp/host/internal/wsserver"
@@ -534,6 +535,15 @@ func (h *Host) stopAppTurns(app string) {
 // sessionOpened streams a turn once its chat has an id. A chat another chat's
 // agent started is marked first, so no device lists it in the drawer.
 func (h *Host) sessionOpened(st agent.TurnStatus) {
+	// A background turn can arrive from a terminal after its range closed.
+	native := store.ChatID(agent.ChatID(st.Agent, st.SessionID))
+	alias := h.db.HookAlias(native)
+	if alias == "" {
+		return
+	}
+	if alias != native {
+		st.ChatID = string(alias)
+	}
 	if st.Parent != "" {
 		if err := h.db.SetChatParent(store.ChatID(st.ChatID), store.ChatID(st.Parent)); err != nil {
 			h.log.Error("marking the chat's parent failed", "chat", st.ChatID, "parent", st.Parent, "err", err)
@@ -565,6 +575,11 @@ func (h *Host) openChats() error {
 		Session:   h.sessionOpened,
 		Status:    h.syncer.ObserveTurn,
 		SaveQueue: h.db.SaveQueue,
+		HookAlias: func(native string) string { return string(h.db.HookAlias(store.ChatID(native))) },
+		// No queued turn starts before the service exists: restored ones are held.
+		Open: func(ctx context.Context, turnID string, req agent.TurnRequest) error {
+			return h.Services.Chats.OpenQueued(ctx, turnID, req)
+		},
 	}, h.agents.Adapters...)
 	// Turns a previous run left queued come back held, after InterruptOrphans
 	// has ended the turns they waited behind.
@@ -578,6 +593,7 @@ func (h *Host) openChats() error {
 	// state.db for the next start, as an update leaves them.
 	h.onClose(h.stopTurns)
 	wire := chatwire.New(h.agents.Labelers)
+	wire.ModelLabel = h.Services.AgentCatalog.ModelLabel
 	h.db.SameRow(wire.SameRow)
 	h.live = chatlive.New(h.ctx, chatlive.Deps{
 		Sessions: h.sessions, Store: h.db, Emit: h.emitter, Turns: h.mgr, Log: h.log,
@@ -637,6 +653,7 @@ func (h *Host) openProjects() error {
 			{Path: h.state("plugin-data"), MaxBytes: files.MaxFileBytes},
 			// Simulator screenshots and recordings, for the phone to share and cards to show.
 			{Path: h.state("tmp", "screens"), MaxBytes: files.MaxFileBytes},
+			{Path: h.state("cache", "thumbnails"), MaxBytes: files.MaxFileBytes},
 		},
 	})
 	gitService := gitcore.New(projectFiles)
@@ -674,7 +691,8 @@ func (h *Host) openProjects() error {
 
 	h.ChatDeps = chat.Deps{
 		Self: h.devices.Identity().ID, ModelLabel: h.Services.AgentCatalog.ModelLabel, Cache: h.db, Sender: h.mgr, Sync: h.syncer,
-		Transcripts: h.sessions, Files: projectFiles, Log: h.log,
+		Transcripts: h.sessions, Files: projectFiles, Log: h.log, Redact: h.redact,
+		Locate: projectFiles.LocateExact, Thumbnails: thumbnail.New(h.state("cache", "thumbnails"), h.log).Paths,
 	}
 	chats, err := chat.New(h.ChatDeps)
 	if err != nil {
@@ -739,6 +757,9 @@ func (h *Host) openProjects() error {
 	// project's activity, which projectsync re-reads a settle later. Earlier
 	// writes (the queue restored at start) had no device to reach yet.
 	h.db.Notify(func(c store.Change) {
+		if c.Switched != "" {
+			h.live.Rebind(c.Switched)
+		}
 		h.announcer.Announce(c)
 		s.ProjectSync.Nudge()
 		if h.activities != nil {

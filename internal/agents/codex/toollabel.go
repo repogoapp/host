@@ -32,7 +32,8 @@ func (p *Provider) ToolRow(call agent.ToolCall) chatwire.Tool {
 	row := chatwire.Labeled(name, label(name, args, text), args)
 	if len(calls) > 1 {
 		for _, c := range calls {
-			row.Calls = append(row.Calls, c.Name)
+			input, _ := c.Input.(map[string]any)
+			row.Calls = append(row.Calls, toollabel.RowName(c.Name, input))
 		}
 	}
 	switch name {

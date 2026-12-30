@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/errkind"
+	"github.com/repogoapp/host/internal/ids"
 )
 
 type TurnState string
@@ -78,6 +78,8 @@ type StoredTurn struct {
 	// Restored after a restart: it waits for Send Now instead of running.
 	Held    bool
 	Request TurnRequest
+	// Problem is why the turn could not start, "" for one only waiting.
+	Problem string
 }
 
 // Manager owns turn lifecycle: queueing, sequencing, fan-out, and stop. Turns
@@ -88,6 +90,7 @@ type Manager struct {
 	hooks    Hooks
 
 	updateUntil time.Time
+	reserving   map[string]bool // chat ids held while a fresh session is committed
 
 	// Held across a queue change and its save, so saves land in the order the
 	// changes were made. Taken before mu.
@@ -115,6 +118,12 @@ type Hooks struct {
 	// edit, a drop, a start, a rekey), so a restart restores it and devices
 	// read its count from the chat's row.
 	SaveQueue func(chatID string, queued []StoredTurn) error
+	// HookAlias maps a provider session to its running slot, or "" if closed.
+	HookAlias func(string) string
+	// Open settles the session of a queued turn whose chat has changed agents
+	// or is about to, then starts it with StartQueued or SwitchQueued. Nil
+	// never changes one.
+	Open func(ctx context.Context, turnID string, req TurnRequest) error
 }
 
 func NewManager(log *slog.Logger, hooks Hooks, adapters ...Adapter) *Manager {
@@ -139,17 +148,26 @@ func NewManager(log *slog.Logger, hooks Hooks, adapters ...Adapter) *Manager {
 
 // adopt runs a turn the agent started by itself as one of the Manager's, so
 // it streams, stops and holds later sends in its chat's queue like a sent one.
-func (m *Manager) adopt(chatID, cwd string) {
-	kind, sessionID, ok := SplitChatID(chatID)
+func (m *Manager) adopt(native, cwd string) {
+	kind, sessionID, ok := SplitChatID(native)
 	joiner, joins := m.adapters[kind].(Joiner)
 	if !ok || !joins {
 		return
 	}
-	t := m.newTurn(TurnRequest{ChatID: chatID, Cwd: cwd, Agent: kind, SessionID: sessionID}, uuid.NewString(), time.Now())
 	m.queueMu.Lock()
 	m.mu.Lock()
+	chatID := native
+	if m.hooks.HookAlias != nil {
+		chatID = m.hooks.HookAlias(native)
+		if chatID == "" {
+			m.mu.Unlock()
+			m.queueMu.Unlock()
+			return
+		}
+	}
+	t := m.newTurn(TurnRequest{ChatID: chatID, Cwd: cwd, Agent: kind, SessionID: sessionID}, ids.New(), time.Now())
 	running := m.running[chatID]
-	updating := time.Now().Before(m.updateUntil)
+	updating := time.Now().Before(m.updateUntil) || m.reserving[chatID]
 	if running == nil && !updating {
 		m.turns[t.status.TurnID] = t
 		m.running[chatID] = t
@@ -163,7 +181,7 @@ func (m *Manager) adopt(chatID, cwd string) {
 	}
 	m.log.Info("adopted the agent's own turn", "turn", t.status.TurnID, "chat", chatID)
 	go m.execute(t, func(ctx context.Context, _ TurnRequest, io TurnIO) (Result, error) {
-		return joiner.Join(ctx, chatID, io)
+		return joiner.Join(ctx, native, io)
 	})
 }
 
@@ -172,7 +190,7 @@ func (m *Manager) queuedLocked(chatID string) []StoredTurn {
 	q := m.pending[chatID]
 	out := make([]StoredTurn, 0, len(q))
 	for _, t := range q {
-		out = append(out, StoredTurn{TurnID: t.status.TurnID, QueuedAt: t.status.QueuedAt, Held: t.held, Request: t.req})
+		out = append(out, StoredTurn{TurnID: t.status.TurnID, QueuedAt: t.status.QueuedAt, Held: t.held, Request: t.req, Problem: t.problem})
 	}
 	return out
 }
@@ -355,59 +373,108 @@ func (m *Manager) Watch(ctx context.Context) {
 // waits behind that chat's queue. Availability is checked here so a caller
 // learns the CLI is missing at submit time rather than from a failed turn.
 func (m *Manager) Send(req TurnRequest) (TurnStatus, error) {
+	return m.send(req, nil)
+}
+
+// checkRequest names a chat for a turn without one and finds its agent here.
+func (m *Manager) checkRequest(req *TurnRequest) (Adapter, error) {
 	if strings.TrimSpace(req.Prompt) == "" && len(req.Attachments) == 0 {
-		return TurnStatus{}, fmt.Errorf("%w: prompt is required", ErrInvalidTurn)
+		return nil, fmt.Errorf("%w: prompt is required", ErrInvalidTurn)
 	}
 	if req.Cwd == "" {
-		return TurnStatus{}, fmt.Errorf("%w: cwd is required", ErrInvalidTurn)
+		return nil, fmt.Errorf("%w: cwd is required", ErrInvalidTurn)
 	}
 	if req.ChatID == "" {
-		req.ChatID = uuid.NewString()
+		req.ChatID = ids.New()
 	}
-
 	adapter, ok := m.adapters[req.Agent]
 	if !ok {
-		return TurnStatus{}, fmt.Errorf("%w: unknown agent %q", ErrInvalidTurn, req.Agent)
+		return nil, fmt.Errorf("%w: unknown agent %q", ErrInvalidTurn, req.Agent)
 	}
-	if err := adapter.Available(); err != nil {
+	return adapter, adapter.Available()
+}
+
+func (m *Manager) send(req TurnRequest, change *switchRequest) (TurnStatus, error) {
+	adapter, err := m.checkRequest(&req)
+	if err != nil {
 		return TurnStatus{}, err
 	}
+	t := m.newTurn(req, ids.New(), time.Now())
+	if change != nil {
+		// A finished turn can stay in the manager long after dispatch.
+		t.req.Handoff = nil
+		if err := m.claimSession(req.ChatID); err != nil {
+			t.cancel()
+			return TurnStatus{}, err
+		}
+		defer m.releaseSession(req.ChatID)
+		reply, err := m.openTurn(t, req, adapter, change)
+		if err != nil {
+			t.cancel()
+		}
+		return reply, err
+	}
+	reply, err := m.enqueue(t, false)
+	if err != nil {
+		t.cancel()
+		return TurnStatus{}, err
+	}
+	if reply.State == StateRunning {
+		go m.execute(t, adapter.Send)
+	}
+	return reply, nil
+}
 
-	t := m.newTurn(req, uuid.NewString(), time.Now())
-
+func (m *Manager) enqueue(t *turn, reserved bool) (TurnStatus, error) {
+	req := t.req
 	m.queueMu.Lock()
 	defer m.queueMu.Unlock()
 	m.mu.Lock()
+	if !reserved && m.reserving[req.ChatID] {
+		m.mu.Unlock()
+		return TurnStatus{}, ErrReserving
+	}
 	if time.Now().Before(m.updateUntil) {
 		m.mu.Unlock()
-		t.cancel()
 		return TurnStatus{}, ErrUpdating
 	}
-	m.turns[t.status.TurnID] = t
-	// Held turns wait for Send Now, so a chat holding only those runs a new
-	// prompt at once.
 	start := m.running[req.ChatID] == nil
+	if reserved && !start {
+		m.mu.Unlock()
+		return TurnStatus{}, ErrReserving
+	}
+	m.turns[t.status.TurnID] = t
 	var queue []StoredTurn
+	opened := t.opening
 	if start {
 		m.running[req.ChatID] = t
+		if opened {
+			queue = m.dequeueLocked(req.ChatID, t)
+		}
 	} else {
 		m.pending[req.ChatID] = append(m.pending[req.ChatID], t)
 		queue = m.queuedLocked(req.ChatID)
 	}
 	m.mu.Unlock()
-	if !start {
+	if !start || opened {
 		m.saveQueue(req.ChatID, queue)
 	}
 
-	m.statusChanged(t.snapshot(), ChatQueued, t.status.QueuedAt)
 	reply := t.snapshot()
+	m.statusChanged(reply, ChatQueued, reply.QueuedAt)
 	if start {
-		go m.execute(t, adapter.Send)
-		// Starting, not waiting: a caller shows "queued" only for a turn
-		// that is behind another one.
 		reply.State = StateRunning
 	}
 	return reply, nil
+}
+
+// The manager serializes by chat alias. Agent processes are keyed by their
+// native session, including when a different agent owns the original alias.
+func (req TurnRequest) forAdapter() TurnRequest {
+	if req.SessionID != "" {
+		req.ChatID = ChatID(req.Agent, req.SessionID)
+	}
+	return req
 }
 
 // newTurn is a turn waiting to run. Its context exists from the start so a
@@ -456,10 +523,10 @@ func (m *Manager) Steer(req TurnRequest) (status TurnStatus, steered bool, err e
 	t := m.running[req.ChatID]
 	m.mu.Unlock()
 	steerer, ok := m.adapters[req.Agent].(Steerer)
-	if t != nil && ok {
+	if t != nil && ok && t.req.Agent == req.Agent {
 		running := t.snapshot()
 		ctx, cancel := context.WithTimeout(t.ctx, steerTimeout)
-		err := steerer.Steer(ctx, running.TurnID, req)
+		err := steerer.Steer(ctx, running.TurnID, req.forAdapter())
 		cancel()
 		if err == nil {
 			return running, true, nil
@@ -753,7 +820,12 @@ func (m *Manager) Wait(ctx context.Context, turnID string) (TurnStatus, string, 
 
 // execute runs t with run, an adapter's Send or Join, and settles it.
 func (m *Manager) execute(t *turn, run func(context.Context, TurnRequest, TurnIO) (Result, error)) {
-	ctx, cancel := t.ctx, t.cancel
+	m.begin(t)
+	res, err := run(t.ctx, t.req.forAdapter(), m.turnIO(t))
+	m.finish(t, res, err)
+}
+
+func (m *Manager) begin(t *turn) {
 	now := time.Now()
 	t.mu.Lock()
 	t.status.State = StateRunning
@@ -772,20 +844,25 @@ func (m *Manager) execute(t *turn, run func(context.Context, TurnRequest, TurnIO
 
 	m.log.Info("turn started",
 		"turn", t.status.TurnID, "chat", t.req.ChatID, "agent", t.req.Agent, "cwd", t.req.Cwd)
+}
 
-	res, err := run(ctx, t.req, TurnIO{
+func (m *Manager) turnIO(t *turn) TurnIO {
+	return TurnIO{
 		Emit:     t.publish,
 		Activity: t.activity,
 		Ask:      m.asker(t),
-		Session:  func(id, model string) { m.noteSession(t, id, model) },
+		Session:  func(id, model string) error { m.noteSession(t, id, model); return nil },
 		TurnID:   t.status.TurnID,
 		Device:   t.req.Device,
 		Config:   t.req.Config,
 		Parent:   t.req.Parent,
 		App:      t.req.App,
-	})
-	wasCancelled := ctx.Err() != nil
-	cancel()
+	}
+}
+
+func (m *Manager) finish(t *turn, res Result, err error) {
+	wasCancelled := t.ctx.Err() != nil
+	t.cancel()
 
 	// Re-read: the session callback may have renamed the chat.
 	chatID := t.snapshot().ChatID
@@ -802,7 +879,7 @@ func (m *Manager) execute(t *turn, run func(context.Context, TurnRequest, TurnIO
 	logSettled := func(state TurnState, reason string) {
 		fields := []any{
 			"turn", t.status.TurnID, "chat", chatID,
-			"state", state, "took", time.Since(now).Round(time.Millisecond),
+			"state", state, "took", time.Since(*t.status.StartedAt).Round(time.Millisecond),
 		}
 		if reason != "" {
 			fields = append(fields, "err", reason)
@@ -839,26 +916,46 @@ func (m *Manager) advance(chatID string) {
 	delete(m.running, chatID)
 	close(m.ended)
 	m.ended = make(chan struct{})
+	start := m.nextLocked(chatID)
+	m.mu.Unlock()
+	start()
+}
+
+// next starts what an idle chat has queued. Called with m.queueMu held.
+func (m *Manager) next(chatID string) {
+	m.mu.Lock()
+	start := m.nextLocked(chatID)
+	m.mu.Unlock()
+	start()
+}
+
+// nextLocked takes an idle chat's first turn that is not held. The caller
+// runs start once m.mu is released, still holding m.queueMu.
+func (m *Manager) nextLocked(chatID string) (start func()) {
+	if m.running[chatID] != nil || m.reserving[chatID] {
+		return func() {}
+	}
 	q := m.pending[chatID]
 	if len(q) == 0 {
 		delete(m.pending, chatID)
-		m.mu.Unlock()
-		return
+		return func() {}
 	}
 	i := slices.IndexFunc(q, func(t *turn) bool { return !t.held })
 	if i < 0 {
-		m.mu.Unlock()
-		return
+		return func() {}
 	}
 	next := q[i]
+	if m.straysLocked(chatID, next) {
+		m.reserveLocked(chatID, next)
+		return func() { go m.openQueued(chatID, next, false) }
+	}
 	m.pending[chatID] = slices.Delete(q, i, i+1)
 	m.running[chatID] = next
-	adapter := m.adapters[next.req.Agent]
 	queue := m.queuedLocked(chatID)
-	m.mu.Unlock()
-	m.saveQueue(chatID, queue)
-
-	go m.execute(next, adapter.Send)
+	return func() {
+		m.saveQueue(chatID, queue)
+		go m.execute(next, m.adapters[next.req.Agent].Send)
+	}
 }
 
 // Restore puts the turns a previous run left queued back in their chats'
@@ -878,7 +975,7 @@ func (m *Manager) Restore(queues map[string][]StoredTurn) {
 				continue
 			}
 			t := m.newTurn(st.Request, st.TurnID, st.QueuedAt)
-			t.held = true
+			t.held, t.problem = true, st.Problem
 			m.turns[st.TurnID] = t
 			m.pending[chatID] = append(m.pending[chatID], t)
 		}
@@ -892,47 +989,74 @@ func (m *Manager) Restore(queues map[string][]StoredTurn) {
 // Send Now. Only while its chat runs nothing, since a chat runs one turn at a
 // time; device is who pressed it, for the tools that drive that phone.
 func (m *Manager) SendQueued(turnID string, device device.ID) (TurnStatus, error) {
+	t, opens, err := m.takeQueued(turnID, device)
+	if err != nil {
+		return TurnStatus{}, err
+	}
+	if opens {
+		if err := m.openQueued(t.snapshot().ChatID, t, true); err != nil {
+			return TurnStatus{}, err
+		}
+	}
+	reply := t.snapshot()
+	if reply.State == StateQueued {
+		reply.State = StateRunning
+	}
+	return reply, nil
+}
+
+// takeQueued starts a queued turn, or reserves its chat for one that opens a
+// session first.
+func (m *Manager) takeQueued(turnID string, device device.ID) (t *turn, opens bool, err error) {
 	m.queueMu.Lock()
 	defer m.queueMu.Unlock()
 	m.mu.Lock()
 	if time.Now().Before(m.updateUntil) {
 		m.mu.Unlock()
-		return TurnStatus{}, ErrUpdating
+		return nil, false, ErrUpdating
 	}
-	t, ok := m.turns[turnID]
-	if !ok {
+	t = m.turns[turnID]
+	if t == nil {
 		m.mu.Unlock()
-		return TurnStatus{}, ErrNotFound
+		return nil, false, ErrNotFound
 	}
 	chatID := t.snapshot().ChatID
 	q := m.pending[chatID]
 	i := slices.Index(q, t)
 	if i < 0 {
 		m.mu.Unlock()
-		return TurnStatus{}, ErrNotQueued
+		return nil, false, ErrNotQueued
 	}
-	if m.running[chatID] != nil {
+	if m.running[chatID] != nil || m.reserving[chatID] {
 		m.mu.Unlock()
-		return TurnStatus{}, fmt.Errorf("%w: the chat is running a turn; this one waits its turn", ErrInvalidTurn)
+		return nil, false, fmt.Errorf("%w: the chat is running a turn; this one waits its turn", ErrInvalidTurn)
+	}
+	// A restored turn can refer to a session outside this chat.
+	opens = m.straysLocked(chatID, t)
+	if resolve := m.hooks.HookAlias; !opens && resolve != nil && (t.req.SessionID == "" || resolve(ChatID(t.req.Agent, t.req.SessionID)) != chatID) {
+		m.mu.Unlock()
+		return nil, false, ErrInvalidTurn
 	}
 	adapter := m.adapters[t.req.Agent]
 	if err := adapter.Available(); err != nil {
 		m.mu.Unlock()
-		return TurnStatus{}, err
+		return nil, false, err
 	}
-	m.pending[chatID] = slices.Delete(q, i, i+1)
-	t.held = false
+	t.held, t.problem = false, ""
 	t.req.Device = device
 	t.mu.Lock()
 	t.status.Device = device
 	t.mu.Unlock()
+	if opens {
+		m.reserveLocked(chatID, t)
+		m.mu.Unlock()
+		return t, true, nil
+	}
+	m.pending[chatID] = slices.Delete(q, i, i+1)
 	m.running[chatID] = t
 	queue := m.queuedLocked(chatID)
 	m.mu.Unlock()
 	m.saveQueue(chatID, queue)
-
 	go m.execute(t, adapter.Send)
-	reply := t.snapshot()
-	reply.State = StateRunning
-	return reply, nil
+	return t, false, nil
 }

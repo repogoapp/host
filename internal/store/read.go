@@ -27,8 +27,8 @@ var (
 // writer, `idx` makes a page idempotent, and `generation` bumps on a wholesale
 // replace so a client restarts at 0 instead of splicing onto stale rows.
 
-// ChatID is how a client names a chat: "<agent>:<session_id>". Never the
-// integer `sid`, which is reassigned on a rebuild.
+// ChatID names a conversation by its assigned id or its agent:session alias.
+// Kind and SessionID apply only to a provider-qualified session.
 type ChatID string
 
 func chatID(kind, sessionID string) ChatID { return ChatID(agent.ChatID(agent.Kind(kind), sessionID)) }
@@ -162,6 +162,9 @@ type Message struct {
 // Page is a slice of one chat's transcript plus what the client needs to ask
 // for the next one.
 type Page struct {
+	ActiveAgent   string `json:"active_agent,omitempty"`
+	AgentPosition int    `json:"agent_position,omitempty"`
+
 	ChatID ChatID    `json:"chat_id"`
 	Events []Message `json:"events"`
 
@@ -256,10 +259,12 @@ type ChatPage struct {
 const chatSelect = `
 SELECT 0 AS search_rank, s.agent, s.session_id, s.title, s.summary,
   COALESCE((SELECT e.text FROM events e WHERE e.sid = s.sid AND e.kind = 'user_message' ORDER BY e.idx DESC LIMIT 1), ''), s.cwd, s.created_at, s.updated_at, s.activity_at, s.context_used, s.context_size, s.model, s.model_label, s.permission_mode, s.mode, s.reasoning_level, s.fast_mode, s.status, s.status_at, s.last_turn_started_at, s.last_turn_finished_at, m.resolved_at, m.pinned_at, COALESCE(m.parent_id, ''), s.rev, COALESCE(v.number, 0),
-  (SELECT COUNT(*) FROM state.queued_turns t WHERE t.chat_id = s.agent || ':' || s.session_id), COALESCE(q.rev, 0)
+  (SELECT COUNT(*) FROM state.queued_turns t WHERE t.chat_id = s.agent || ':' || s.session_id), COALESCE(q.rev, 0), COALESCE(h.agent, s.agent)
 FROM sessions s LEFT JOIN state.chat_marks m ON m.agent = s.agent AND m.session_id = s.session_id
 LEFT JOIN state.voice_numbers v ON v.agent = s.agent AND v.session_id = s.session_id
-LEFT JOIN state.chat_queues q ON q.chat_id = s.agent || ':' || s.session_id`
+LEFT JOIN state.chat_queues q ON q.chat_id = s.agent || ':' || s.session_id
+LEFT JOIN state.chat_sessions root ON root.agent=s.agent AND root.session_id=s.session_id AND root.position=0
+LEFT JOIN state.chat_sessions h ON h.chat_id=root.chat_id AND h.end_idx IS NULL AND h.position>0`
 
 func (s *Store) queryChats(query string, args ...any) ([]Chat, error) {
 	return readChats(s.db, query, args...)
@@ -280,11 +285,11 @@ func readChats(db querier, query string, args ...any) ([]Chat, error) {
 		if err := rows.Scan(&c.SearchRank, &agent, &sessionID, &c.Title, &c.Summary, &c.LastUserMessagePreview, &c.CWD,
 			&c.CreatedAt, &c.UpdatedAt, &c.ActivityAt, &c.ContextUsed, &c.ContextSize, &c.Model, &c.ModelLabel, &c.PermissionMode, &c.Mode, &c.ReasoningLevel, &c.FastMode, &c.Status, &c.StatusAt,
 			&c.LastTurnStartedAt, &c.LastTurnFinishedAt, &c.ResolvedAt, &c.PinnedAt, &c.ParentID, &c.Revision, &c.VoiceNumber,
-			&c.QueuedCount, &c.QueueRevision); err != nil {
+			&c.QueuedCount, &c.QueueRevision, &c.Agent); err != nil {
 			return nil, err
 		}
 		c.LastUserMessagePreview = previewOf(promptWords(c.LastUserMessagePreview))
-		c.ID, c.Agent = chatID(agent, sessionID), agent
+		c.ID = chatID(agent, sessionID)
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -424,7 +429,7 @@ func (s *Store) Chats(q ChatQuery) (ChatPage, error) {
 		args = append(args, anys(q.Cwds)...)
 	}
 	if q.Agent != "" {
-		where = append(where, `s.agent = ?`)
+		where = append(where, `COALESCE(h.agent,s.agent) = ?`)
 		args = append(args, q.Agent)
 	}
 	switch {
@@ -671,8 +676,11 @@ func header(r reader, id ChatID) (Page, int64, error) {
 	page := Page{ChatID: id, Agent: agent}
 	var sid int64
 	err = r.QueryRow(
-		`SELECT sid, generation, event_count, cwd FROM sessions WHERE agent = ? AND session_id = ?`,
-		agent, sessionID).Scan(&sid, &page.Generation, &page.EventCount, &page.Cwd)
+		`SELECT s.sid,s.generation,s.event_count,s.cwd,coalesce(h.agent,''),coalesce(h.position,0)
+ FROM sessions s LEFT JOIN state.chat_sessions root ON root.agent=s.agent AND root.session_id=s.session_id AND root.position=0
+ LEFT JOIN state.chat_sessions h ON h.chat_id=root.chat_id AND h.end_idx IS NULL AND h.position>0
+ WHERE s.agent = ? AND s.session_id = ?`,
+		agent, sessionID).Scan(&sid, &page.Generation, &page.EventCount, &page.Cwd, &page.ActiveAgent, &page.AgentPosition)
 	if err == sql.ErrNoRows {
 		return Page{}, 0, fmt.Errorf("%w: chat %q", ErrNotFound, id)
 	}
@@ -729,15 +737,16 @@ func toTurnStart(r reader, sid int64, events []Message) ([]Message, error) {
 	}
 	first := events[0].Index
 	if kind := agent.EventKind(events[0].Kind); kind == agent.EventUserMessage || kind == agent.EventTurnStarted ||
-		kind == agent.EventAgentTurn {
+		kind == agent.EventAgentTurn || (kind == agent.EventChatEvent && rangeMarker(events[0].Text)) {
 		return events, nil
 	}
 	var start int
 	err := r.QueryRow(
-		`SELECT idx FROM events WHERE sid = ? AND idx < ? AND idx >= ? AND kind IN (?, ?, ?)
+		`SELECT idx FROM events WHERE sid = ? AND idx < ? AND idx >= ?
+         AND (kind IN (?, ?, ?) OR CASE WHEN kind=? THEN json_extract(text,'$.type') IN (?, ?) ELSE 0 END)
 		 ORDER BY idx DESC LIMIT 1`,
 		sid, first, first-maxTurnReach, string(agent.EventUserMessage), string(agent.EventTurnStarted),
-		string(agent.EventAgentTurn)).Scan(&start)
+		string(agent.EventAgentTurn), string(agent.EventChatEvent), ChatEventSwitch, ChatEventMissing).Scan(&start)
 	if err == sql.ErrNoRows {
 		return events, nil
 	}

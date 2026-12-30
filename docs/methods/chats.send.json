@@ -1,5 +1,9 @@
 {
   "turn_id": "turn_id",
   "state": "state",
-  "steered": true
+  "steered": true,
+  "chat_id": "chat_id",
+  "send_error": "send_error",
+  "agent": "agent",
+  "model_label": "model_label"
 }

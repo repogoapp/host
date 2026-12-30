@@ -56,10 +56,18 @@ func (r *runner) Close() { r.pool.Close() }
 // provider's prompt cache survives.
 func (r *runner) Send(ctx context.Context, req agent.TurnRequest, io agent.TurnIO) (agent.Result, error) {
 	s, err := r.acquireSession(ctx, req)
-	if errors.Is(err, errOpenElsewhere) {
+	if errors.Is(err, errOpenElsewhere) && !io.RequireLocal {
 		return r.queue(ctx, req)
 	}
 	if err != nil {
+		return agent.Result{}, err
+	}
+	if err := io.ReportSession(s.id, ""); err != nil {
+		if req.SessionID == "" {
+			r.pool.Retire(s.key, s)
+		} else {
+			r.pool.Release(s.key, s)
+		}
 		return agent.Result{}, err
 	}
 	if r.trustFolder(ctx, req, io, s.id) {
@@ -78,6 +86,7 @@ func (r *runner) Send(ctx context.Context, req agent.TurnRequest, io agent.TurnI
 		}
 	}
 	defer r.pool.Release(s.key, s)
+	req.SelectHandoff(r.deps.Tools, s.release != nil)
 	result, err := s.send(ctx, req, io)
 	if err != nil {
 		r.pool.Retire(s.key, s)
@@ -134,14 +143,14 @@ func (r *runner) acquireSession(ctx context.Context, req agent.TurnRequest) (*li
 		}
 		r.pool.Retire(req.ChatID, s)
 	}
-	return r.openSession(ctx, epoch, req, o, false)
+	return r.openSession(ctx, epoch, req, o, nil)
 }
 
 // Fork copies the thread into a new one, which stays open for its first
 // message with the tools and instructions a new chat's thread gets.
 func (r *runner) Fork(ctx context.Context, req agent.ForkRequest) (string, error) {
 	turn := agent.TurnRequest{SessionID: req.SessionID, Cwd: req.Cwd, Device: req.Device}
-	s, err := r.openSession(ctx, r.pool.Epoch(), turn, r.opening(ctx, turn), true)
+	s, err := r.openSession(ctx, r.pool.Epoch(), turn, r.opening(ctx, turn), &req)
 	if err != nil {
 		return "", err
 	}
@@ -178,7 +187,7 @@ func (r *runner) opening(ctx context.Context, req agent.TurnRequest) opening {
 }
 
 // openSession starts a session and pools it, leased to the caller.
-func (r *runner) openSession(ctx context.Context, epoch uint64, req agent.TurnRequest, o opening, fork bool) (*liveSession, error) {
+func (r *runner) openSession(ctx context.Context, epoch uint64, req agent.TurnRequest, o opening, fork *agent.ForkRequest) (*liveSession, error) {
 	s, err := r.startSession(ctx, req, o, fork)
 	if err != nil {
 		return nil, err
@@ -206,9 +215,9 @@ func (r *runner) openSession(ctx context.Context, epoch uint64, req agent.TurnRe
 // the chat's own, and opens the thread the chat names, a fork of it, or a new
 // one. A resume that fails is the turn's error: a fresh thread would answer in
 // a different conversation than the one on the user's screen.
-func (r *runner) startSession(ctx context.Context, req agent.TurnRequest, o opening, fork bool) (*liveSession, error) {
+func (r *runner) startSession(ctx context.Context, req agent.TurnRequest, o opening, fork *agent.ForkRequest) (*liveSession, error) {
 	servers := o.servers
-	resume := req.SessionID != "" && !fork
+	resume := req.SessionID != "" && fork == nil
 	s := newLiveSession(req.Cwd)
 	s.owned = &r.owned
 	handlers := codexappserver.Handlers{Request: s.respond}
@@ -265,7 +274,8 @@ func (r *runner) startSession(ctx context.Context, req agent.TurnRequest, o open
 	var err error
 	params.ThreadID = req.SessionID
 	switch {
-	case fork:
+	case fork != nil:
+		params.LastTurnID = fork.AfterTurn
 		thread, err = client.ThreadFork(open, params)
 	case resume:
 		thread, err = client.ThreadResume(open, params)
@@ -274,7 +284,7 @@ func (r *runner) startSession(ctx context.Context, req agent.TurnRequest, o open
 	}
 	if err != nil {
 		s.close()
-		if fork {
+		if fork != nil {
 			return nil, fmt.Errorf("fork Codex chat: %w", withStderr(err, client))
 		}
 		if resume && strings.Contains(err.Error(), "already has an active writer") {

@@ -53,6 +53,13 @@ func TestStateSurvivesACacheRebuild(t *testing.T) {
 		Request: agent.TurnRequest{ChatID: "claude:a", Agent: agent.KindClaude, Prompt: "next"}}}); err != nil {
 		t.Fatal(err)
 	}
+	id := assignedID(t, db, "claude:a")
+	if _, err := db.AddReminder(Reminder{Text: "follow up", DueAt: 5000, ChatID: "claude:a", SetBy: "user", CreatedAt: 3000}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetChatParent("claude:child", "claude:a"); err != nil {
+		t.Fatal(err)
+	}
 	before, err := db.Info("claude:a")
 	if err != nil || before.VoiceNumber == 0 {
 		t.Fatalf("no voice number before the rebuild: %+v, %v", before, err)
@@ -63,7 +70,17 @@ func TestStateSurvivesACacheRebuild(t *testing.T) {
 		t.Fatal("the cache was not rebuilt")
 	}
 	write(t, db, "a", 1000, 1)
-	after, err := db.Info("claude:a")
+	alias, err := db.ChatAlias(id)
+	if err != nil || alias != "claude:a" || assignedID(t, db, alias) != id {
+		t.Fatalf("lost chat: %q, %v", alias, err)
+	}
+	if rows, err := db.Reminders(); err != nil || len(rows) != 1 || rows[0].ChatID != string(alias) {
+		t.Fatalf("reminder: %+v, %v", rows, err)
+	}
+	if queues, err := db.LoadQueues(); err != nil || len(queues[string(alias)]) != 1 || queues[string(alias)][0].Request.ChatID != string(alias) {
+		t.Fatalf("pending send: %+v, %v", queues, err)
+	}
+	after, err := db.Info(alias)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +102,10 @@ func TestStateSurvivesACacheRebuild(t *testing.T) {
 	// Search is the cache's own, rebuilt with it.
 	if page, err := db.Chats(ChatQuery{Search: "chat"}); err != nil || len(page.Chats) != 1 {
 		t.Errorf("search after the rebuild = %+v, %v", page.Chats, err)
+	}
+	write(t, db, "child", 1100, 1)
+	if child, err := db.Info("claude:child"); err != nil || child.ParentID != alias {
+		t.Fatalf("child: %+v, %v", child, err)
 	}
 }
 
@@ -231,7 +252,7 @@ func TestSaveQueueFeedsTheRowAndChatsQueue(t *testing.T) {
 	turns := []agent.StoredTurn{
 		{TurnID: "t1", QueuedAt: time.UnixMilli(2000), Request: agent.TurnRequest{ChatID: "claude:a", Agent: agent.KindClaude,
 			Prompt: "first", Config: agent.TurnConfig{Model: "opus"}, Attachments: []agent.Attachment{shot}}},
-		{TurnID: "t2", QueuedAt: time.UnixMilli(3000), Held: true, Request: agent.TurnRequest{ChatID: "claude:a", Agent: agent.KindClaude, Prompt: "second"}},
+		{TurnID: "t2", QueuedAt: time.UnixMilli(3000), Held: true, Request: agent.TurnRequest{ChatID: "claude:a", Agent: agent.KindCodex, Prompt: "second"}},
 	}
 	if err := db.SaveQueue("claude:a", turns); err != nil {
 		t.Fatal(err)
@@ -244,6 +265,8 @@ func TestSaveQueueFeedsTheRowAndChatsQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	if q.QueueRevision != 1 || len(q.Queued) != 2 || q.Queued[0].Prompt != "first" || len(q.Queued[0].Attachments) != 1 ||
+		q.Queued[0].Agent != string(agent.KindClaude) || q.Queued[0].Model != "opus" ||
+		q.Queued[1].Agent != string(agent.KindCodex) || q.Queued[1].Model != "" ||
 		q.Queued[0].Attachments[0] != shot || !q.Queued[1].QueuedAt.Equal(time.UnixMilli(3000)) {
 		t.Fatalf("chats.queue = %+v", q)
 	}
@@ -368,6 +391,7 @@ func TestStateAttachesFromAPathWithAnApostrophe(t *testing.T) {
 // inserts, updates or deletes it.
 func TestStateTablesHaveOneWriter(t *testing.T) {
 	writers := map[string][]string{
+		"chat_sessions":       {"chatsessions.go"},
 		"chat_marks":          {"marks.go", "import.go", "delete.go"},
 		"chat_events":         {"chatevents.go", "delete.go"},
 		"project_marks":       {"projectmarks.go"},
@@ -414,6 +438,34 @@ func TestStateTablesHaveOneWriter(t *testing.T) {
 			if write.Match(src) && !slices.Contains(allowed, file) {
 				t.Errorf("%s writes state.%s; only %v may", file, table, allowed)
 			}
+		}
+	}
+}
+
+var generatedIDFormat = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+func TestScheduleIDsSurviveFormatChange(t *testing.T) {
+	db := newStore(t)
+	at := time.UnixMilli(1000)
+	old, err := db.SaveSchedule(Schedule{Title: "older"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const uuid = "358e088b-29a7-4bd0-bd6b-b737fbb5517f"
+	if _, err := db.db.Exec("UPDATE state.schedules SET id=? WHERE id=?", uuid, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := db.SaveSchedule(Schedule{Title: "new"}, at)
+	if err != nil || !generatedIDFormat.MatchString(fresh.ID) {
+		t.Fatalf("new schedule %q: %v", fresh.ID, err)
+	}
+	for _, id := range []string{uuid, fresh.ID} {
+		got, err := db.SaveSchedule(Schedule{ID: id, Title: "updated"}, at)
+		if err != nil || got.ID != id {
+			t.Fatalf("updating %q: got %q, %v", id, got.ID, err)
+		}
+		if err := db.DeleteSchedule(id); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

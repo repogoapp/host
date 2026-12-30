@@ -169,9 +169,9 @@ func inherit(id string, threads map[string]*session.Meta, forks map[string]histo
 	}
 }
 
-// Delete refuses a thread another was forked from, as Codex does: the fork's
-// earlier messages are only in this thread's rollout.
-func (c *Sessions) Delete(m session.Meta) error {
+// CheckDelete refuses a thread another was forked from, as Codex does: the
+// fork's earlier messages are only in this thread's rollout.
+func (c *Sessions) CheckDelete(m session.Meta) error {
 	all, err := c.List()
 	if err != nil {
 		return err
@@ -180,6 +180,13 @@ func (c *Sessions) Delete(m session.Meta) error {
 		if slices.ContainsFunc(other.Base, func(s session.Segment) bool { return s.Session == m.ID }) {
 			return fmt.Errorf("%w: another chat was forked from this one and still reads its messages; delete the fork first", errkind.ErrInvalid)
 		}
+	}
+	return nil
+}
+
+func (c *Sessions) Delete(m session.Meta) error {
+	if err := c.CheckDelete(m); err != nil {
+		return err
 	}
 	return session.RemoveFiles(m)
 }

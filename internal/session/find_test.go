@@ -11,11 +11,17 @@ import (
 
 // counting is a provider of the files in dir that counts its Lists.
 type counting struct {
+	kind  agent.Kind
 	dir   string
 	lists int
 }
 
-func (c *counting) Kind() agent.Kind { return agent.KindClaude }
+func (c *counting) Kind() agent.Kind {
+	if c.kind != "" {
+		return c.kind
+	}
+	return agent.KindClaude
+}
 
 func (c *counting) ParseLine([]byte) ([]agent.Event, string) { return nil, "" }
 
@@ -34,7 +40,7 @@ func (c *counting) List() ([]Meta, error) {
 }
 
 func (c *counting) meta(path string, info os.FileInfo) Meta {
-	return Meta{ID: info.Name(), Agent: agent.KindClaude, Cwd: "/srv/demo", Path: path,
+	return Meta{ID: info.Name(), Agent: c.Kind(), Cwd: "/srv/demo", Path: path,
 		UpdatedAt: info.ModTime(), SizeBytes: info.Size()}
 }
 
@@ -64,20 +70,20 @@ func TestFindReadsAKnownSessionWithoutListing(t *testing.T) {
 	s.List()
 
 	write("a", "12")
-	m, _, err := s.Find("a")
+	m, _, err := s.Find(agent.KindClaude, "a")
 	if err != nil || p.lists != 1 || m.SizeBytes != 2 {
 		t.Fatalf("Find(a) = size %d, %v, after %d lists; want the file's new size and no list", m.SizeBytes, err, p.lists)
 	}
 
 	write("b", "1")
 	s.listedAt = time.Time{} // as if the last list were long ago
-	if _, _, err := s.Find("b"); err != nil || p.lists != 2 {
+	if _, _, err := s.Find(agent.KindClaude, "b"); err != nil || p.lists != 2 {
 		t.Fatalf("Find(b) = %v after %d lists; want it found by one more list", err, p.lists)
 	}
 
 	os.Remove(filepath.Join(dir, "a"))
 	s.listedAt = time.Time{}
-	if _, _, err := s.Find("a"); err != ErrNotFound || p.lists != 3 {
+	if _, _, err := s.Find(agent.KindClaude, "a"); err != ErrNotFound || p.lists != 3 {
 		t.Fatalf("Find(gone) = %v after %d lists; want not found by one more list", err, p.lists)
 	}
 }
@@ -89,7 +95,7 @@ func TestFindMissesWithoutRelistingRightAway(t *testing.T) {
 	s := NewStore(refreshing{p})
 	s.List()
 	for range 5 {
-		if _, _, err := s.Find("nope"); err != ErrNotFound {
+		if _, _, err := s.Find(agent.KindClaude, "nope"); err != ErrNotFound {
 			t.Fatal(err)
 		}
 	}
@@ -106,7 +112,34 @@ func TestFindListsForAnAgentWithoutRefresh(t *testing.T) {
 	s := NewStore(p)
 	s.List()
 	s.listedAt = time.Time{}
-	if _, _, err := s.Find("a"); err != nil || p.lists != 2 {
+	if _, _, err := s.Find(agent.KindClaude, "a"); err != nil || p.lists != 2 {
 		t.Fatalf("Find(a) = %v after %d lists; want found by listing", err, p.lists)
+	}
+}
+
+func TestFindAndDeleteKeepEqualSessionIDsSeparate(t *testing.T) {
+	a := &counting{dir: t.TempDir(), kind: agent.KindClaude}
+	b := &counting{dir: t.TempDir(), kind: agent.KindCodex}
+	s := NewStore(refreshing{a}, refreshing{b})
+	for _, p := range []*counting{a, b} {
+		if err := os.WriteFile(filepath.Join(p.dir, "same"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.List()
+	for _, p := range []*counting{a, b} {
+		m, _, err := s.Find(p.Kind(), "same")
+		if err != nil || m.Agent != p.Kind() || m.Path != filepath.Join(p.dir, "same") || p.lists != 1 {
+			t.Fatalf("lookup for %s: %+v, %v", p.Kind(), m, err)
+		}
+	}
+	if err := s.Delete(a.Kind(), "same"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Find(a.Kind(), "same"); err != ErrNotFound {
+		t.Fatalf("deleted session: %v", err)
+	}
+	if _, _, err := s.Find(b.Kind(), "same"); err != nil {
+		t.Fatal(err)
 	}
 }

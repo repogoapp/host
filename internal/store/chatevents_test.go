@@ -9,6 +9,8 @@ import (
 	"github.com/repogoapp/host/internal/session"
 )
 
+var wholeFork = ForkPoint{rows: -1, marks: -1}
+
 // syncAt imports a chat whose text rows carry the given times.
 func syncAt(t *testing.T, db *Store, id string, ats ...int64) {
 	t.Helper()
@@ -56,7 +58,7 @@ func want(t *testing.T, got []int64, want ...int64) {
 // grows, so a phone holding it reads only what's new.
 func TestAForkEventKeepsItsPlaceAsTheChatGrows(t *testing.T) {
 	db := newStore(t)
-	if err := db.RecordFork("claude:b", ForkEvent{FromChat: "claude:a"}, time.UnixMilli(25)); err != nil {
+	if err := db.RecordFork("claude:b", ForkEvent{FromChat: "claude:a"}, wholeFork, time.UnixMilli(25)); err != nil {
 		t.Fatal(err)
 	}
 	syncAt(t, db, "b", 10, 20)
@@ -81,7 +83,7 @@ func TestAForkEventKeepsItsPlaceAsTheChatGrows(t *testing.T) {
 func TestAForkEventSavedAfterTheImportIsReadIn(t *testing.T) {
 	db := newStore(t)
 	syncAt(t, db, "b", 10, 20)
-	if err := db.RecordFork("claude:b", ForkEvent{FromChat: "claude:a"}, time.UnixMilli(25)); err != nil {
+	if err := db.RecordFork("claude:b", ForkEvent{FromChat: "claude:a"}, wholeFork, time.UnixMilli(25)); err != nil {
 		t.Fatal(err)
 	}
 	fps, err := db.Fingerprints()
@@ -105,7 +107,7 @@ func TestForkEventsAreCopiedDeletedAndSurviveARebuild(t *testing.T) {
 		id, from string
 		at       int64
 	}{{"b", "a", 25}, {"c", "b", 35}} {
-		if err := db.RecordFork(ChatID("claude:"+f.id), ForkEvent{FromChat: ChatID("claude:" + f.from)}, time.UnixMilli(f.at)); err != nil {
+		if err := db.RecordFork(ChatID("claude:"+f.id), ForkEvent{FromChat: ChatID("claude:" + f.from)}, wholeFork, time.UnixMilli(f.at)); err != nil {
 			t.Fatal(err)
 		}
 	}

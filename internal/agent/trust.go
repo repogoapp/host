@@ -45,8 +45,8 @@ func AskTrust(ctx context.Context, io TurnIO, sessionID, agentName, key string, 
 	if io.Ask == nil {
 		return false
 	}
-	if io.Session != nil {
-		io.Session(sessionID, "")
+	if err := io.ReportSession(sessionID, ""); err != nil {
+		return false
 	}
 	answer, err := io.Ask(ctx, TrustApproval(io.TurnID, agentName, filepath.Base(key), found))
 	if err != nil {
