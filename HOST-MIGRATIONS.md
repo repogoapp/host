@@ -16,6 +16,9 @@ rebuilt, and one more can simply be lost.
 | `usage.db` | The token ledger (one row per model request) and `activity` (devices' screen time and prompting, and agents' work, as spans) | **No**: rows outlive the transcripts, and screen time exists nowhere else | Columns added; a version bump re-reads the transcripts |
 | `approvals.db` | The questions the host asked the phones and how each ended | No, and it needn't be: an open one dies with its asker, the rest is 30 days of history | Dropped and started over |
 
+`forks/` beside them holds files, one for each fork whose session lacks part of its chat. They
+can't be rebuilt either. `docs/chat-storage.md` says how a chat is spread over all of these.
+
 ### `cache.db`: change the schema, the host rebuilds
 
 `internal/store/schema.sql` is the only description. `store.go` hashes the file into

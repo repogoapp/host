@@ -9,9 +9,9 @@ import (
 	"github.com/repogoapp/host/internal/errkind"
 )
 
-// Forker is an Adapter that copies a conversation, as it stands, into a new
-// one with its own session id. The original is left alone, its running turn
-// included, and nothing is sent to the new one.
+// Forker is an Adapter that copies a conversation into a new one with its own
+// session id. The original is left alone, its running turn included, and
+// nothing is sent to the new one.
 type Forker interface {
 	Fork(ctx context.Context, req ForkRequest) (sessionID string, err error)
 }
@@ -23,6 +23,9 @@ type ForkRequest struct {
 	// Device asked for the fork: an agent that opens the copy at once gives
 	// it that device's instructions, which its first message then matches.
 	Device device.ID
+	// AfterTurn is the last turn to copy, as the agent names it; empty copies
+	// the conversation as it stands. An agent that can't answers ErrUnavailable.
+	AfterTurn string
 }
 
 // forkTimeout covers an agent that has to start before it can fork.

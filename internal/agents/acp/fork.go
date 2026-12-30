@@ -18,6 +18,9 @@ import (
 // copy with the turns so far. The new session stays open in the agent's
 // process, with the servers and instructions a new chat's session gets.
 func (p *Provider) Fork(ctx context.Context, req agent.ForkRequest) (string, error) {
+	if req.AfterTurn != "" {
+		return "", fmt.Errorf("%w: %s copies a chat only as it stands", errkind.ErrUnavailable, p.cfg.Name)
+	}
 	turn := agent.TurnRequest{SessionID: req.SessionID, Cwd: req.Cwd, Device: req.Device}
 	from, err := p.open(turn, agent.TurnIO{})
 	if err != nil {

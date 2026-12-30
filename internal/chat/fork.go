@@ -1,13 +1,19 @@
 package chat
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/repogoapp/host/internal/agent"
+	"github.com/repogoapp/host/internal/chatswitch"
 	"github.com/repogoapp/host/internal/device"
+	"github.com/repogoapp/host/internal/errkind"
+	"github.com/repogoapp/host/internal/ids"
+	"github.com/repogoapp/host/internal/session"
 	"github.com/repogoapp/host/internal/store"
 )
 
@@ -19,40 +25,271 @@ type Forked struct {
 	SendErr error
 }
 
-// Fork copies a chat as it stands into a new one, leaving the original and
-// its running turn alone, then sends t into the copy; nil only copies.
-func (s *Service) Fork(ctx context.Context, id store.ChatID, by device.ID, t *Turn) (Forked, error) {
+// Fork copies a chat into a new one, leaving the original and its running turn
+// alone, then sends t into the copy; nil only copies. target is the agent the
+// copy goes on with, empty for the one it ends on. after is the last turn the
+// copy keeps, empty for the chat as it stands.
+func (s *Service) Fork(ctx context.Context, id store.ChatID, by device.ID, t *Turn, target agent.Kind, after string) (Forked, error) {
+	id, err := s.ChatAlias(id)
+	if err != nil {
+		return Forked{}, err
+	}
+	if err := s.use.enter(id); err != nil {
+		return Forked{}, err
+	}
+	defer s.use.leave(id)
 	if t != nil {
 		if err := t.check(); err != nil {
 			return Forked{}, err
 		}
 	}
-	info, err := s.d.Cache.Info(id)
+	from, err := s.forking(id, by, after)
 	if err != nil {
 		return Forked{}, err
 	}
-	kind := agent.Kind(info.Agent)
-	sessionID, err := s.d.Sender.Fork(ctx, kind, agent.ForkRequest{SessionID: id.SessionID(), Cwd: info.CWD, Device: by})
-	if err != nil {
+	target = cmp.Or(target, from.owner())
+	flow, reason := chatswitch.DetectFork(target, from.visits)
+	if target == from.owner() {
+		if from.session() == "" {
+			err = errors.New("no session of its own has this part of the chat")
+		} else {
+			s.logFork(id, flow, reason)
+			var copied store.ChatID
+			if copied, err = s.copySession(ctx, from); err == nil {
+				return s.openCopy(from, copied, t)
+			}
+			// Its CLI may only tell that it can't fork, or not at this turn,
+			// when it's asked to.
+			if from.at.Whole() && !errors.Is(err, errkind.ErrUnavailable) {
+				return Forked{}, err
+			}
+		}
+		flow, reason = chatswitch.ForkNew, string(target)+" can't fork its session: "+err.Error()
+		if t == nil {
+			// Its first message opens a session for whichever agent it goes to.
+			s.logFork(id, flow, reason)
+			waiting, err := s.startFork(ctx, from)
+			return Forked{ChatID: waiting}, err
+		}
+	}
+	// Refused before anything is made, so a pick that can't run leaves no stray chat.
+	if err := s.mayStartFork(t); err != nil {
 		return Forked{}, err
 	}
-	out := Forked{ChatID: store.ChatID(agent.ChatID(kind, sessionID))}
+	var copied store.ChatID
+	if flow == chatswitch.ForkReturning {
+		// Until the copy is part of the fork, a sweep would list it as a chat.
+		defer s.d.Sync.HoldDiscovery(target, from.info.CWD)()
+		if copied, err = s.copyLastVisit(ctx, from, target); err != nil {
+			if ctx.Err() != nil {
+				return Forked{}, err
+			}
+			flow, reason = chatswitch.ForkNew, string(target)+" can't go on from its earlier session: "+err.Error()
+		}
+	}
+	s.logFork(id, flow, reason)
+	return s.forkTo(ctx, from, target, copied, *t)
+}
+
+// forking is the chat a fork is made of, as it was found, up to where the
+// fork ends.
+type forking struct {
+	id, assigned store.ChatID
+	at           store.ForkPoint
+	visits       []agent.Kind
+	ranges       []store.ChatSession
+	info         store.Chat
+	by           device.ID
+}
+
+func (s *Service) forking(id store.ChatID, by device.ID, after string) (forking, error) {
+	f := forking{id: id, by: by}
+	var err error
+	if f.assigned, err = s.d.Cache.ResolveChatID(id); err != nil {
+		return f, err
+	}
+	if f.ranges, err = s.d.Cache.ChatSessions(f.assigned); err != nil {
+		return f, err
+	}
+	if f.info, err = s.d.Cache.Info(id); err != nil {
+		return f, err
+	}
+	if f.at, err = s.d.Cache.ForkPoint(f.assigned, after); err != nil {
+		return f, err
+	}
+	all := store.Visits(f.ranges)
+	f.visits, f.ranges = all[:f.at.Visits], f.ranges[:f.at.Range+1]
+	if len(f.visits) < len(all) {
+		// The row's model is a later agent's.
+		f.info.Model = ""
+	}
+	return f, nil
+}
+
+// owner is the agent the fork's history ends on.
+func (f forking) owner() agent.Kind { return f.visits[len(f.visits)-1] }
+
+// session is the owner's, empty when only RepoGo has its part of the chat.
+func (f forking) session() store.ChatID {
+	if len(f.ranges) == 0 {
+		return ""
+	}
+	return f.ranges[len(f.ranges)-1].Session
+}
+
+func (f forking) event() store.ForkEvent {
+	return store.ForkEvent{FromChat: f.id, MidReply: f.at.Whole() && f.info.Status.Active()}
+}
+
+func (s *Service) logFork(id store.ChatID, flow chatswitch.ForkFlow, reason string) {
+	if s.d.Log != nil {
+		s.d.Log.Info("fork: detected", "chat", string(id), "flow", string(flow), "reason", reason)
+	}
+}
+
+// mayStartFork is whether t can carry a chat to an agent that has to be told
+// about it: the note goes with a message, from someone who may pick agents.
+func (s *Service) mayStartFork(t *Turn) error {
+	if t == nil {
+		return fmt.Errorf("%w: a picked agent needs a message", errkind.ErrInvalid)
+	}
+	if !t.maySwitch() {
+		return errkind.ErrDenied
+	}
+	if _, ok := s.d.Sender.(switchSender); !ok {
+		return errkind.ErrUnavailable
+	}
+	return nil
+}
+
+// openCopy makes copied, a session copied from the one the chat was in, a
+// chat to send into.
+func (s *Service) openCopy(from forking, copied store.ChatID, t *Turn) (Forked, error) {
+	out := Forked{ChatID: copied}
 	// Fail-soft: without it the copy only doesn't say where it began.
-	_ = s.d.Cache.RecordFork(out.ChatID, store.ForkEvent{FromChat: id, MidReply: info.Status.Active()}, time.Now())
+	_ = s.d.Cache.RecordFork(out.ChatID, from.event(), from.at, time.Now())
 
 	// Reads the copy in now, so the chat opens with its messages.
-	s.d.Sync.Once(ctx)
-	if _, err := s.d.Cache.Info(out.ChatID); err != nil {
+	if err := s.d.Sync.ImportCopy(out.ChatID); err != nil {
 		return Forked{}, fmt.Errorf("read the forked chat: %w", err)
 	}
 	// Fail-soft: the chat keeps the title it was copied with.
-	_ = s.setTitle(out.ChatID, forkTitle(info.Title))
+	_ = s.setTitle(out.ChatID, forkTitle(from.info.Title))
 	// A copy made mid-turn has a turn nothing will finish.
 	_, _ = s.d.Cache.Interrupt(out.ChatID, time.Now())
 	if t != nil {
 		out.Turn, out.SendErr = s.Send(out.ChatID, *t)
 	}
 	return out, nil
+}
+
+// copyLastVisit forks the session target left the chat in, if nothing was
+// added to it since: it remembers the chat up to there.
+func (s *Service) copyLastVisit(ctx context.Context, from forking, target agent.Kind) (store.ChatID, error) {
+	at := -1
+	for i, r := range from.ranges {
+		if r.Session.Kind() == target && !r.Placeholder() {
+			at = i
+		}
+	}
+	if at < 0 {
+		// Its session is the original's, whose later work isn't this chat's.
+		return "", errors.New("it left before this chat was forked")
+	}
+	src, err := s.d.Sync.SwitchSources(ctx, from.ranges[at:at+1], from.info.CWD)
+	if err != nil {
+		return "", err
+	}
+	left := store.ReusableSession(from.ranges, target, from.info.CWD, src)
+	if left == "" {
+		return "", errors.New("the session changed since it left")
+	}
+	copied, err := s.forkSession(ctx, from, left, "")
+	if err != nil {
+		return "", err
+	}
+	if err = s.d.Sync.CheckCopy(copied, src[left]); err != nil {
+		return "", errors.Join(err, s.dropCopy(copied))
+	}
+	return copied, nil
+}
+
+// forkSession copies one agent's session, whole or up to the turn after.
+func (s *Service) forkSession(ctx context.Context, from forking, session store.ChatID, after string) (store.ChatID, error) {
+	kind := session.Kind()
+	sessionID, err := s.d.Sender.Fork(ctx, kind, agent.ForkRequest{SessionID: session.SessionID(), Cwd: from.info.CWD, Device: from.by, AfterTurn: after})
+	if err != nil {
+		return "", err
+	}
+	return store.ChatID(agent.ChatID(kind, sessionID)), nil
+}
+
+// dropCopy removes a copied session no chat took.
+func (s *Service) dropCopy(copied store.ChatID) error {
+	return s.d.Transcripts.Delete(copied.Kind(), copied.SessionID())
+}
+
+// forkTo makes a chat with all of from's history and hands it to target with
+// t: in copied, a session that remembers part of it, or a fresh one.
+func (s *Service) forkTo(ctx context.Context, from forking, target agent.Kind, copied store.ChatID, t Turn) (Forked, error) {
+	id, err := s.startFork(ctx, from)
+	if err == nil {
+		var receipt store.SwitchReceipt
+		receipt, err = s.openSession(ctx, id, chatswitch.Head{Agent: id.Kind()}, target, ids.New(), t, opening{fork: true, copied: copied})
+		if err == nil || receipt.Position > 0 {
+			// The agent has the chat, whatever became of the message.
+			out := Forked{ChatID: id, SendErr: err}
+			if err == nil {
+				out.Turn, _, out.SendErr = switchStatus(receipt, target)
+			}
+			return out, nil
+		}
+		err = errors.Join(err, s.d.Cache.Delete(id))
+	}
+	if copied != "" {
+		err = errors.Join(err, s.dropCopy(copied))
+	}
+	return Forked{}, err
+}
+
+// startFork makes a chat with all of from's history and no session yet.
+func (s *Service) startFork(ctx context.Context, from forking) (store.ChatID, error) {
+	// A reply still being written has rows the cache lacks.
+	s.d.Sync.Once(ctx)
+	h, err := s.d.Cache.WholeHistory(from.assigned, from.at)
+	if err != nil {
+		return "", err
+	}
+	like := session.Meta{Agent: from.owner(), Cwd: from.info.CWD, Title: forkTitle(from.info.Title), Model: from.info.Model}
+	return s.d.Cache.StartFork(h, like, from.event(), from.at, time.Now())
+}
+
+// copySession forks the session from ends in, up to where from does, and
+// saves what the copy lacks of the chat, if anything.
+func (s *Service) copySession(ctx context.Context, from forking) (store.ChatID, error) {
+	original := from.session()
+	earlier, err := s.d.Cache.EarlierHistory(from.assigned, from.at)
+	if err != nil {
+		return "", err
+	}
+	if earlier != nil || !from.at.Whole() {
+		defer s.d.Sync.HoldDiscovery(original.Kind(), from.info.CWD)()
+	}
+	copied, err := s.forkSession(ctx, from, original, from.at.Turn)
+	if err != nil {
+		return "", err
+	}
+	if !from.at.Whole() {
+		err = s.d.Sync.CheckCut(original, copied, from.at.Events)
+	}
+	if err == nil && earlier != nil {
+		err = s.d.Sync.SaveFork(original, copied, earlier)
+	}
+	if err != nil {
+		// It would open as a chat cut short, or in the wrong place.
+		return "", errors.Join(fmt.Errorf("save the fork's history: %w", err), s.dropCopy(copied))
+	}
+	return copied, nil
 }
 
 // forkSuffix tells a fork from its original in the chat list, as Claude's

@@ -9,6 +9,7 @@ import (
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/agents/claude"
 	"github.com/repogoapp/host/internal/chat"
+	"github.com/repogoapp/host/internal/chatswitch"
 	"github.com/repogoapp/host/internal/errkind"
 	"github.com/repogoapp/host/internal/host"
 	"github.com/repogoapp/host/internal/testhost"
@@ -43,7 +44,7 @@ func forkable(t *testing.T) (*chat.Service, *recorder) {
 
 func TestForkCopiesTheChatAndSendsIntoTheCopy(t *testing.T) {
 	svc, rec := forkable(t)
-	f, err := svc.Fork(t.Context(), "claude:sess-1", "phone", &chat.Turn{Prompt: "try it another way"})
+	f, err := svc.Fork(t.Context(), "claude:sess-1", "phone", &chat.Turn{Prompt: "try it another way"}, "", "")
 	if err != nil || f.SendErr != nil {
 		t.Fatal(err, f.SendErr)
 	}
@@ -65,7 +66,7 @@ func TestForkCopiesTheChatAndSendsIntoTheCopy(t *testing.T) {
 		t.Fatalf("the original is now %q", original.Title)
 	}
 	// A fork of a fork is marked once.
-	again, err := svc.Fork(t.Context(), f.ChatID, "phone", nil)
+	again, err := svc.Fork(t.Context(), f.ChatID, "phone", nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,12 +81,52 @@ func TestForkWhenTheMessageFails(t *testing.T) {
 	svc, rec := forkable(t)
 	forks, copied := 0, rec.fork
 	rec.fork = func(req agent.ForkRequest) (string, error) { forks++; return copied(req) }
-	if _, err := svc.Fork(t.Context(), "claude:sess-1", "phone", &chat.Turn{Prompt: " "}); !errors.Is(err, errkind.ErrInvalid) || forks != 0 {
+	if _, err := svc.Fork(t.Context(), "claude:sess-1", "phone", &chat.Turn{Prompt: " "}, "", ""); !errors.Is(err, errkind.ErrInvalid) || forks != 0 {
 		t.Fatalf("empty message: %v, %d forks", err, forks)
 	}
 	rec.sendErr = errors.New("busy")
-	f, err := svc.Fork(t.Context(), "claude:sess-1", "phone", &chat.Turn{Prompt: "go"})
+	f, err := svc.Fork(t.Context(), "claude:sess-1", "phone", &chat.Turn{Prompt: "go"}, "", "")
 	if err != nil || f.ChatID == "" || !errors.Is(f.SendErr, rec.sendErr) {
 		t.Fatalf("refused message: %+v, %v", f, err)
+	}
+}
+
+// A chat can't be deleted while a copy of it is being made.
+func TestDeleteWaitsForAForkBeingMade(t *testing.T) {
+	svc, rec := forkable(t)
+	copied := rec.fork
+	var during error
+	rec.fork = func(req agent.ForkRequest) (string, error) {
+		during = svc.Delete("claude:sess-1")
+		return copied(req)
+	}
+	if _, err := svc.Fork(t.Context(), "claude:sess-1", "phone", nil, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(during, chatswitch.ErrBusy) {
+		t.Fatalf("delete during the fork: %v", during)
+	}
+	if err := svc.Delete("claude:sess-1"); err != nil {
+		t.Fatalf("delete after it: %v", err)
+	}
+}
+
+// A pick that can't run is refused before anything is copied: a pick with no
+// message to carry it, and a sender that can't switch.
+func TestForkRefusesAPickItCannotRun(t *testing.T) {
+	svc, rec := forkable(t)
+	forks, copied := 0, rec.fork
+	rec.fork = func(req agent.ForkRequest) (string, error) { forks++; return copied(req) }
+	if _, err := svc.Fork(t.Context(), "claude:sess-1", "phone", nil, agent.KindCodex, ""); !errors.Is(err, errkind.ErrInvalid) || forks != 0 {
+		t.Fatalf("pick without a message: %v, %d forks", err, forks)
+	}
+	turn := &chat.Turn{Prompt: "go", Device: "phone"}
+	if _, err := svc.Fork(t.Context(), "claude:sess-1", "phone", turn, agent.KindCodex, ""); !errors.Is(err, errkind.ErrUnavailable) || forks != 0 {
+		t.Fatalf("sender that can't switch: %v, %d forks", err, forks)
+	}
+	// The chat's own agent is no pick: the copy is made and sent into as usual.
+	f, err := svc.Fork(t.Context(), "claude:sess-1", "phone", turn, agent.KindClaude, "")
+	if err != nil || f.SendErr != nil || forks != 1 || rec.last.Agent != agent.KindClaude || rec.last.SessionID != f.ChatID.SessionID() {
+		t.Fatalf("same agent: %+v, %v, %d forks, sent %+v", f, err, forks, rec.last)
 	}
 }

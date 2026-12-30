@@ -124,6 +124,9 @@ func TestForkOpensTheThreadItsFirstMessageRunsOn(t *testing.T) {
 		if after != opened {
 			t.Errorf("%s: the first message reopened the thread", name)
 		}
+		if id, err := r.Fork(t.Context(), agent.ForkRequest{SessionID: "thread-old", Cwd: cwd, AfterTurn: "turn-1"}); err != nil || id != "fork-of-thread-old-after-turn-1" {
+			t.Errorf("%s: fork after a turn %q: %v", name, id, err)
+		}
 		if _, err := r.Fork(t.Context(), agent.ForkRequest{SessionID: "missing", Cwd: cwd}); err == nil {
 			t.Errorf("%s: forked a thread Codex doesn't have", name)
 		}
