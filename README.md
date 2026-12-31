@@ -88,10 +88,16 @@ phone ──TLS 1.3──▶ relay ──same bytes──▶ host
    identity over `repogo-tls-pin-v1`, the host ID, the SPKI and a counter, and
    ignores CAs. `repogo tls rotate` makes a new key under the next counter; no
    phone trusts it, so every device pairs again.
-4. TLS is 1.3 only on both ends, so the key exchange is X25519MLKEM768.
+4. Both ends require TLS 1.3. The key exchange depends on what they
+   negotiate, for example X25519MLKEM768 or X25519.
 5. The phone's hello signs the host's challenge plus 32 bytes exported from
    this TLS session (`EXPORTER-repogo-hello`), so a signature can't be replayed
    on another connection. The host checks it against its paired devices.
+   For a paired device over TLS the hello reply includes `security` with
+   this connection's `tls`, `cipher`, `key_exchange`, `tls_certificate`,
+   `host_identity` and `device_identity`. The last three name key algorithms.
+   `supported_auth` lists the device signatures the host accepts. A resumed
+   session can omit details that TLS did not negotiate again.
 6. A hello may ask for compression (`"deflate": true`), and the host's reply
    confirms it. From then on every message, both ways, is a binary frame: one
    codec byte (`0x00` raw, `0x01` deflate), then the message. Each message is

@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -30,11 +31,13 @@ import (
 	"github.com/repogoapp/host/internal/handshake"
 	"github.com/repogoapp/host/internal/hostclient"
 	"github.com/repogoapp/host/internal/hosttls"
+	"github.com/repogoapp/host/internal/jsonrpc"
 	"github.com/repogoapp/host/internal/passthrough"
 	"github.com/repogoapp/host/internal/rpc/pairing"
 	"github.com/repogoapp/host/internal/rpc/registry"
 	"github.com/repogoapp/host/internal/testhost"
 	"github.com/repogoapp/host/internal/testwait"
+	"github.com/repogoapp/host/internal/wsconn"
 	"github.com/repogoapp/host/internal/wsserver"
 )
 
@@ -144,6 +147,88 @@ func TestRemotePhoneConnectsOverPinnedTLS(t *testing.T) {
 	}
 	if err := call(t, c, "devices.list", nil, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A P-256 phone signing the challenge can omit its public key. The connection
+// here offers only X25519, even when both TLS libraries support hybrid groups.
+func TestChallengeHelloReportsThePairedKeyAndNegotiatedTLS(t *testing.T) {
+	r := newRemote(t)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := key.PublicKey.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := device.IDFor(pub)
+	if err := r.devices.Add(device.Peer{ID: id, Public: pub}); err != nil {
+		t.Fatal(err)
+	}
+	client := r.client()
+	client.Transport.(*http.Transport).TLSClientConfig.CurvePreferences = []tls.CurveID{tls.X25519}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ws, resp, err := websocket.Dial(ctx, r.url, &websocket.DialOptions{HTTPClient: client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	conn := wsconn.Wrap(ws)
+	first, err := conn.ReadJSON(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var challenge handshake.Challenge
+	if err := jsonrpc.Into(first.Params, &challenge); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := device.ChallengeMessage(challenge.Nonce, challenge.ServerID, challenge.WallMS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bind, err := resp.TLS.ExportKeyingMaterial(device.TLSExporterLabel, nil, device.TLSExporterLen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(device.BindTLS(msg, bind))
+	x, y, err := ecdsa.Sign(rand.Reader, key, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello, err := jsonrpc.Request("hello", handshake.MethodHello, handshake.Hello{
+		DeviceID: string(id), Role: handshake.RoleClient,
+		ChallengeSig: append(x.FillBytes(make([]byte, 32)), y.FillBytes(make([]byte, 32))...),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.SendJSON(ctx, hello); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := conn.ReadJSON(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var accepted handshake.Accepted
+	if reply.Error != nil || jsonrpc.Into(reply.Result, &accepted) != nil {
+		t.Fatalf("hello: %+v", reply)
+	}
+	checkSecurity(t, accepted.Security, *resp.TLS, "P256")
+}
+
+func checkSecurity(t *testing.T, got *handshake.Security, state tls.ConnectionState, phone string) {
+	t.Helper()
+	cipher := map[uint16]string{
+		tls.TLS_AES_128_GCM_SHA256:       "AES-128-GCM",
+		tls.TLS_AES_256_GCM_SHA384:       "AES-256-GCM",
+		tls.TLS_CHACHA20_POLY1305_SHA256: "ChaCha20-Poly1305",
+	}[state.CipherSuite]
+	if got == nil || got.TLS != "1.3" || got.Cipher != cipher || got.KeyExchange != state.CurveID.String() ||
+		got.HostIdentity != "Ed25519" || got.DeviceIdentity != phone || got.TLSCertificate != "P256" ||
+		!slices.Equal(got.SupportedAuth, []string{"Ed25519", "P256"}) {
+		t.Fatalf("security = %+v, want %s, %s and %s", got, cipher, state.CurveID, phone)
 	}
 }
 

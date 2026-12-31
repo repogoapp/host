@@ -25,6 +25,7 @@ import (
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/emit"
 	"github.com/repogoapp/host/internal/handshake"
+	"github.com/repogoapp/host/internal/hosttls"
 	"github.com/repogoapp/host/internal/jsonrpc"
 	"github.com/repogoapp/host/internal/rpc"
 	"github.com/repogoapp/host/internal/wirecodec"
@@ -216,6 +217,7 @@ func (s *Server) ServeRemote(lis net.Listener, keys *tls.Config) error {
 	lis = tls.NewListener(&capped{Listener: freezable(lis, s.log), open: make(chan struct{}, maxOpen)}, keys)
 	// Short, as the TLS handshake shares it: a phone sends its request at once.
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: remoteHelloTimeout, MaxHeaderBytes: maxRemoteHeaderBytes,
+		ConnContext: hosttls.ConnContext,
 		// Between a Watch's calls; a socket has left the server's hands by then.
 		IdleTimeout: time.Minute,
 		ErrorLog:    slog.NewLogLogger(s.log.Handler(), slog.LevelDebug)}
@@ -288,10 +290,37 @@ func (s *Server) handleRemoteWS(w http.ResponseWriter, r *http.Request, unproven
 	c.SetReadLimit(jsonrpc.MaxMessageBytes + wirecodec.Overhead)
 	conn := newConn(s, c)
 	conn.bind = exporter
+	conn.security = connectionSecurity(r.TLS, hosttls.CertificateKey(r.Context()))
 	conn.stream = stream
 	conn.helloDone = done
 	conn.upgraded = upgraded
 	conn.run(r.Context())
+}
+
+func connectionSecurity(state *tls.ConnectionState, certificate string) *handshake.Security {
+	security := &handshake.Security{
+		TLS:            strings.TrimPrefix(tls.VersionName(state.Version), "TLS "),
+		Cipher:         cipherName(state.CipherSuite),
+		HostIdentity:   device.Ed25519,
+		TLSCertificate: certificate,
+		SupportedAuth:  []string{device.Ed25519, device.P256},
+	}
+	if state.CurveID != 0 {
+		security.KeyExchange = state.CurveID.String()
+	}
+	return security
+}
+
+func cipherName(suite uint16) string {
+	switch suite {
+	case tls.TLS_AES_128_GCM_SHA256:
+		return "AES-128-GCM"
+	case tls.TLS_AES_256_GCM_SHA384:
+		return "AES-256-GCM"
+	case tls.TLS_CHACHA20_POLY1305_SHA256:
+		return "ChaCha20-Poly1305"
+	}
+	return tls.CipherSuiteName(suite)
 }
 
 // UpgradeHelloHeader carries a phone's hello in its upgrade request (plan 533):

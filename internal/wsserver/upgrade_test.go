@@ -168,6 +168,7 @@ func TestUpgradeHelloIsAnsweredFirstAndTheSocketWorks(t *testing.T) {
 	if first.Error != nil || json.Unmarshal(first.Result, &accepted) != nil || accepted.DeviceID != string(phone.ID) {
 		t.Fatalf("first message %+v", first)
 	}
+	checkSecurity(t, accepted.Security, c.conn.ConnectionState(), "Ed25519")
 	c.send(t, `{"jsonrpc":"2.0","id":"1","method":"devices.list","params":{}}`)
 	if reply := c.read(t); reply.Error != nil || string(reply.ID) != `"1"` {
 		t.Fatalf("devices.list: %+v", reply)
@@ -248,6 +249,9 @@ func TestAStrangerPairsWithAnUpgradeHelloOnlyWhileACodeIsLive(t *testing.T) {
 	msg := r.upgrade(t, hello{id: stranger}).read(t)
 	if msg.Error != nil || json.Unmarshal(msg.Result, &accepted) != nil || !accepted.Unpaired {
 		t.Fatalf("stranger during pairing: %+v", msg)
+	}
+	if accepted.Security != nil {
+		t.Fatal("unpaired hello included security details")
 	}
 	// /stream never admits a stranger.
 	if msg := r.upgrade(t, hello{id: stranger, path: "/stream"}).read(t); msg.Error == nil {

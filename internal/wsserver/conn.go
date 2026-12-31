@@ -37,7 +37,8 @@ type conn struct {
 
 	caller rpc.Caller
 	// bind is the TLS exporter of a passthrough connection; nil on loopback.
-	bind []byte
+	bind     []byte
+	security *handshake.Security
 	// stranger is an unpaired device admitted over passthrough while a code is
 	// live: it may make one Unpaired call (pair.complete), then the socket closes.
 	stranger bool
@@ -131,14 +132,27 @@ func (c *conn) run(ctx context.Context) {
 // at once, every other client is sent the challenge first.
 func (c *conn) hello(ctx context.Context) (handshake.Hello, error) {
 	if c.upgraded == nil {
-		return c.ws.Accept(ctx, c.srv.cfg.ServerID, release.Version, c.srv.cfg.HostInfo, c.check)
+		return c.ws.Accept(ctx, c.srv.cfg.ServerID, release.Version, c.hostInfo, c.check)
 	}
 	h := *c.upgraded
 	signed, err := device.UpgradeHelloMessage(c.srv.cfg.Devices.Identity().ID, h.DeviceID, c.endpoint())
 	if err != nil {
 		return h, err
 	}
-	return h, c.ws.AcceptUpgraded(ctx, h, signed, release.Version, c.srv.cfg.HostInfo, c.check)
+	return h, c.ws.AcceptUpgraded(ctx, h, signed, release.Version, c.hostInfo, c.check)
+}
+
+// Both hello paths call this only after authentication. The paired key
+// verified the signature, even when the hello omits its own public key.
+func (c *conn) hostInfo() handshake.HostInfo {
+	info := c.srv.cfg.HostInfo()
+	if c.security != nil {
+		if peer, err := c.srv.cfg.Devices.Peer(c.caller.Device); err == nil {
+			c.security.DeviceIdentity = device.PhoneKeyAlgorithm(peer.Public)
+			info.Security = c.security
+		}
+	}
+	return info
 }
 
 // check authenticates a hello over the message its signature covers: over

@@ -29,7 +29,7 @@ type Hello struct {
 	Platform string `json:"platform,omitempty"`
 	Label    string `json:"label,omitempty"`
 
-	// Ed25519 over device.ChallengeMessage(nonce, server_id, wall_ms): a tagged,
+	// Device signature over device.ChallengeMessage(nonce, server_id, wall_ms): a tagged,
 	// length-framed concatenation, independent of how this struct is encoded.
 	// Canonical JSON does not exist and a signature must never need it.
 	ChallengeSig []byte `json:"challenge_sig,omitempty"`
@@ -68,6 +68,20 @@ type HostInfo struct {
 	DefaultName string `json:"default_name,omitempty"`
 	// Absent on older hosts and while discovery is running.
 	Capabilities []string `json:"capabilities,omitempty"`
+	// Only a paired connection over TLS has security details to report.
+	Security *Security `json:"security,omitempty"`
+}
+
+// Security describes this connection. SupportedAuth lists the device
+// signatures the host accepts, independently of the one used for this hello.
+type Security struct {
+	TLS            string   `json:"tls"`
+	Cipher         string   `json:"cipher"`
+	KeyExchange    string   `json:"key_exchange,omitempty"`
+	HostIdentity   string   `json:"host_identity"`
+	DeviceIdentity string   `json:"device_identity"`
+	TLSCertificate string   `json:"tls_certificate,omitempty"`
+	SupportedAuth  []string `json:"supported_auth"`
 }
 
 type Rejected struct {

@@ -4,6 +4,7 @@
 package hosttls
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -14,6 +15,8 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,9 +28,10 @@ import (
 // Cert is the loaded key: its certificate, the pin phones hold, and that pin
 // signed by the host's identity.
 type Cert struct {
-	TLS  tls.Certificate
-	SPKI [sha256.Size]byte
-	Pin  device.SignedPin
+	TLS     tls.Certificate
+	SPKI    [sha256.Size]byte
+	Pin     device.SignedPin
+	keyName string
 }
 
 // stored is the file: the key, and the counter its pin carries. A new key
@@ -108,9 +112,10 @@ func issue(key *ecdsa.PrivateKey, counter int64, host *device.Identity) (*Cert, 
 		return nil, err
 	}
 	return &Cert{
-		TLS:  tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf},
-		SPKI: spki,
-		Pin:  pin,
+		TLS:     tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf},
+		SPKI:    spki,
+		Pin:     pin,
+		keyName: strings.Replace(key.Curve.Params().Name, "-", "", 1),
 	}, nil
 }
 
@@ -173,11 +178,35 @@ func (k *Keys) Rotate() (*Cert, error) {
 	return c, nil
 }
 
+type certificateKey struct{}
+
+// ConnContext lets the HTTP handler see the certificate selected for this
+// handshake. ConnectionState exposes only the peer's certificates.
+func ConnContext(ctx context.Context, _ net.Conn) context.Context {
+	return context.WithValue(ctx, certificateKey{}, new(string))
+}
+
+// CertificateKey is empty when TLS resumed without sending a certificate.
+func CertificateKey(ctx context.Context) string {
+	if name, ok := ctx.Value(certificateKey{}).(*string); ok {
+		return *name
+	}
+	return ""
+}
+
 // Config serves whichever key is current at each handshake.
 func (k *Keys) Config() *tls.Config {
 	return &tls.Config{
-		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &k.Current().TLS, nil },
-		MinVersion:     tls.VersionTLS13,
-		NextProtos:     []string{"http/1.1"},
+		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			cert := k.Current()
+			if hello != nil && hello.Context() != nil {
+				if name, ok := hello.Context().Value(certificateKey{}).(*string); ok {
+					*name = cert.keyName
+				}
+			}
+			return &cert.TLS, nil
+		},
+		MinVersion: tls.VersionTLS13,
+		NextProtos: []string{"http/1.1"},
 	}
 }

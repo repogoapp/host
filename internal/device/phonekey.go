@@ -14,14 +14,29 @@ import (
 const (
 	P256PublicKeySize = 65
 	P256SignatureSize = 64
+
+	Ed25519 = "Ed25519"
+	P256    = "P256"
 )
+
+// PhoneKeyAlgorithm identifies the encoding by size. ValidPhoneKey checks
+// the point before a device is paired.
+func PhoneKeyAlgorithm(pub []byte) string {
+	switch len(pub) {
+	case ed25519.PublicKeySize:
+		return Ed25519
+	case P256PublicKeySize:
+		return P256
+	}
+	return ""
+}
 
 // ValidPhoneKey reports whether pub is a key VerifyPhone can check.
 func ValidPhoneKey(pub []byte) bool {
-	switch len(pub) {
-	case ed25519.PublicKeySize:
+	switch PhoneKeyAlgorithm(pub) {
+	case Ed25519:
 		return true
-	case P256PublicKeySize:
+	case P256:
 		_, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), pub)
 		return err == nil
 	}
@@ -31,10 +46,10 @@ func ValidPhoneKey(pub []byte) bool {
 // VerifyPhone checks sig over msg with a phone's identity key of either kind.
 // The host's own key stays Ed25519; this is for keys a phone presents.
 func VerifyPhone(pub, msg, sig []byte) bool {
-	switch len(pub) {
-	case ed25519.PublicKeySize:
+	switch PhoneKeyAlgorithm(pub) {
+	case Ed25519:
 		return ed25519.Verify(ed25519.PublicKey(pub), msg, sig)
-	case P256PublicKeySize:
+	case P256:
 		key, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), pub)
 		if err != nil || len(sig) != P256SignatureSize {
 			return false
