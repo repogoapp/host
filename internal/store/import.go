@@ -318,8 +318,8 @@ func (b *batch) syncEntry(e Entry, created int64, joined *history) (listed, move
 	// The same stamps a hook would have left, read off the file, so a chat
 	// indexed cold times its last turn like one the host watched live.
 	key, started, finished := mergeTurn(turnKey, turnStarted, turnFinished, transcriptTurn(active))
-	// Only a model-bearing row from this turn can replace its live model:
-	// fresh output or a file timestamp may still accompany an older model.
+	// Only a model-bearing row from this turn can replace its live model and
+	// settings: the prompt can reach the file before what the turn runs with.
 	model, modelLabel, settings := e.Meta.Model, e.Meta.ModelLabel, startsWith(rows).Or(e.Meta.Settings)
 	var modelAt int64
 	if !e.Meta.ModelAt.IsZero() {
@@ -328,7 +328,7 @@ func (b *batch) syncEntry(e Entry, created int64, joined *history) (listed, move
 	held := modelTurnKey != "" && key == modelTurnKey &&
 		(model == "" || e.Meta.ModelAt.IsZero() || !started.Valid || e.Meta.ModelAt.UnixMilli() < started.Int64)
 	if held {
-		model, modelLabel = "", ""
+		model, modelLabel, settings = "", "", session.Settings{}
 	}
 
 	// Writes 2 and 3 in queries.go: the prompt reaching the file, then the

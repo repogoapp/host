@@ -5,6 +5,7 @@ import (
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/notify"
+	"github.com/repogoapp/host/internal/session"
 	"github.com/repogoapp/host/internal/store"
 )
 
@@ -55,7 +56,8 @@ func (s *Syncer) ObserveHook(notice notify.Notice) error {
 func (s *Syncer) ObserveTurn(turn agent.TurnStatus, status agent.ChatStatus, at time.Time) {
 	id := store.ChatID(agent.ChatID(turn.Agent, turn.SessionID))
 	timing := store.TurnObservation{Key: store.ManagerTurnPrefix + turn.TurnID, StartedAt: turn.StartedAt, FinishedAt: turn.EndedAt,
-		Prompt: turn.Prompt, Model: turn.Model, PermissionMode: turn.PermissionMode, Title: turn.Title}
+		Prompt: turn.Prompt, Model: turn.Model, Title: turn.Title,
+		Settings: session.SettingsOf(turn.Config)}
 	if err := s.db.SetStatus(id, turn.Cwd, status, at, timing); err != nil {
 		s.log.Warn("chat status update failed", "chat", id, "err", err)
 		return

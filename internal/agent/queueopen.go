@@ -189,7 +189,7 @@ func (m *Manager) acceptLocked(t *turn, req TurnRequest) {
 	t.req.Agent, t.req.SessionID, t.req.Config = req.Agent, req.SessionID, req.Config
 	t.problem = ""
 	t.mu.Lock()
-	t.status.Agent, t.status.Model = req.Agent, req.Config.Model
+	t.status.Agent, t.status.Model, t.status.Config = req.Agent, req.Config.Model, req.Config
 	t.mu.Unlock()
 }
 

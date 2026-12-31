@@ -200,6 +200,45 @@ func TestObserveTurnListsTitleAndModel(t *testing.T) {
 	}
 }
 
+// A device out of plan mode sends no mode, which takes the row out of plan; a
+// turn the agent starts by itself knows no settings and leaves the row's.
+func TestObserveTurnSettings(t *testing.T) {
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	syncer := New(session.NewStore(claude.NewSessions(filepath.Join(t.TempDir(), ".claude"))), db, slog.Default())
+
+	fast := agent.TurnConfig{PermissionMode: agent.PermissionApprovalRequired, ReasoningLevel: "high", FastMode: true}
+	plan := fast
+	plan.Mode = "plan"
+	start := time.UnixMilli(1_000)
+	for i, step := range []struct {
+		name string
+		cfg  agent.TurnConfig
+		mode string
+	}{
+		{"a turn in plan mode", plan, "plan"},
+		{"the agent's own turn", agent.TurnConfig{}, "plan"},
+		{"a turn out of plan mode", fast, "agent"},
+		{"the agent's own turn after it", agent.TurnConfig{}, "agent"},
+	} {
+		at := start.Add(time.Duration(i) * time.Second)
+		syncer.ObserveTurn(agent.TurnStatus{TurnID: step.name, Agent: agent.KindClaude, SessionID: "s", Cwd: "/w",
+			Config: step.cfg, StartedAt: &at}, agent.ChatWorking, at)
+		chat, err := db.Info("claude:s")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if chat.Mode != step.mode || chat.PermissionMode != string(agent.PermissionApprovalRequired) ||
+			chat.ReasoningLevel != "high" || chat.FastMode == nil || !*chat.FastMode {
+			t.Fatalf("%s: mode %q permission %q level %q fast %v; want %q, approval-required, high, fast",
+				step.name, chat.Mode, chat.PermissionMode, chat.ReasoningLevel, chat.FastMode, step.mode)
+		}
+	}
+}
+
 // A new chat's title reaches Claude's own file when its first turn ends, so
 // `claude --resume` names it too; a rename during that turn is left alone.
 func TestObserveTurnKeepsTheStartTitleInTheTranscript(t *testing.T) {

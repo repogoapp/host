@@ -261,7 +261,7 @@ func TestTurnStartSetsThePermission(t *testing.T) {
 	id := ChatID("claude:p")
 	started := time.UnixMilli(1_000)
 	if err := db.SetStatus(id, "/w", agent.ChatWorking, started, TurnObservation{Key: ManagerTurnPrefix + "t1", StartedAt: &started,
-		Prompt: "hello", PermissionMode: agent.PermissionAutoAcceptEdits}); err != nil {
+		Prompt: "hello", Settings: session.Settings{PermissionMode: agent.PermissionAutoAcceptEdits}}); err != nil {
 		t.Fatal(err)
 	}
 	if chat, _ := db.Info(id); chat.PermissionMode != string(agent.PermissionAutoAcceptEdits) {
@@ -285,12 +285,70 @@ func TestTurnStartSetsThePermission(t *testing.T) {
 	// The next turn's pick replaces it.
 	next := time.UnixMilli(2_000)
 	if err := db.SetStatus(id, "/w", agent.ChatWorking, next, TurnObservation{Key: ManagerTurnPrefix + "t2", StartedAt: &next,
-		Prompt: "go", PermissionMode: agent.PermissionFullAccess}); err != nil {
+		Prompt: "go", Settings: session.Settings{PermissionMode: agent.PermissionFullAccess}}); err != nil {
 		t.Fatal(err)
 	}
 	if chat, _ := db.Info(id); chat.PermissionMode != string(agent.PermissionFullAccess) {
 		t.Fatalf("after the next turn, permission %q; want full-access", chat.PermissionMode)
 	}
+}
+
+// Codex writes the prompt to its file before the turn's settings, so a sweep
+// in between still reads the last turn's. The row must not flip back to them.
+func TestTurnSettingsHoldThroughStaleTranscript(t *testing.T) {
+	db := newStore(t)
+	id := ChatID("codex:s")
+	fast, standard := true, false
+	low := session.Settings{PermissionMode: agent.PermissionAutoAcceptEdits, Mode: "plan", ReasoningLevel: "low", FastMode: &fast}
+	top := session.Settings{PermissionMode: agent.PermissionApprovalRequired, Mode: "agent", ReasoningLevel: "max", FastMode: &standard}
+	meta := session.Meta{Agent: agent.KindCodex, ID: "s", Cwd: "/w", UpdatedAt: time.UnixMilli(500), SizeBytes: 1,
+		Model: "gpt-6", ModelAt: time.UnixMilli(100), Settings: low}
+	events := []agent.Event{{Kind: agent.EventUserMessage, Text: "first", At: 100}, {Kind: agent.EventText, Text: "ok", At: 200}}
+	sync := func() {
+		t.Helper()
+		meta.SizeBytes++
+		if err := db.Sync(meta, events); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shows := func(when string, want session.Settings) {
+		t.Helper()
+		c, err := db.Info(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.PermissionMode != string(want.PermissionMode) || c.Mode != want.Mode || c.ReasoningLevel != want.ReasoningLevel ||
+			c.FastMode == nil || *c.FastMode != *want.FastMode {
+			t.Fatalf("%s: %q %q %q fast %v; want %+v", when, c.PermissionMode, c.Mode, c.ReasoningLevel, c.FastMode, want)
+		}
+	}
+	sync()
+	shows("before the turn", low)
+
+	started := time.UnixMilli(1_000)
+	turn := TurnObservation{Key: ManagerTurnPrefix + "t1", StartedAt: &started, Prompt: "next", Settings: top}
+	if err := db.SetStatus(id, "/w", agent.ChatWorking, started, turn); err != nil {
+		t.Fatal(err)
+	}
+	shows("as the turn starts", top)
+
+	events = append(events, agent.Event{Kind: agent.EventUserMessage, Text: "next", At: 1_010})
+	sync()
+	shows("with only the prompt in the file", top)
+
+	// The file names this turn's own, then the permission and level change
+	// mid-turn: a later report of the turn must not undo that.
+	meta.ModelAt, meta.Settings = time.UnixMilli(1_020), top
+	sync()
+	shows("once the file names them", top)
+	meta.Settings.ReasoningLevel, meta.Settings.PermissionMode = "high", agent.PermissionFullAccess
+	sync()
+	ended := time.UnixMilli(2_000)
+	turn.FinishedAt = &ended
+	if err := db.SetStatus(id, "/w", agent.ChatIdle, ended, turn); err != nil {
+		t.Fatal(err)
+	}
+	shows("after a change mid-turn", meta.Settings)
 }
 
 // The title a device starts a chat with outlives the transcript's opening

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/repogoapp/host/internal/agent"
+	"github.com/repogoapp/host/internal/session"
 )
 
 // ManagerTurnPrefix keys a turn this host ran, as opposed to a hook's or a transcript's.
@@ -27,8 +28,9 @@ type TurnObservation struct {
 	// The title a device started the chat with; it names the row ahead of
 	// the prompt's opening words.
 	Title string
-	// Unlike the model, the permission is exact, so it always replaces the row's.
-	PermissionMode agent.PermissionMode
+	// What the turn runs with, held as the model is: written until the
+	// transcript names this turn's own, which then stands.
+	Settings session.Settings
 }
 
 // SetStatus is writes 1 and 4 in queries.go. It can precede the transcript;
@@ -81,12 +83,17 @@ func (s *Store) SetStatus(id ChatID, cwd string, status agent.ChatStatus, at tim
 	if key == turn.Key && started.Valid && (priorKey != key || priorModelKey == key) {
 		modelKey = key
 	}
+	settings := turn.Settings
+	if modelKey == "" {
+		settings = session.Settings{}
+	}
 	requested := turn.Title
 	if requested == "" {
 		requested = promptTitle(turn.Prompt)
 	}
 	_, err = tx.Exec(statusUpsert,
-		provider, sessionID, cwd, requested, model, modelKey, string(turn.PermissionMode),
+		provider, sessionID, cwd, requested, model, modelKey,
+		string(settings.PermissionMode), settings.Mode, settings.ReasoningLevel, settings.FastMode,
 		at.UnixMilli(), at.UnixMilli(), status, at.UnixMilli(), key, started, finished, sent, s.rev.Add(1))
 	if err != nil {
 		return fmt.Errorf("store: update chat status: %w", err)

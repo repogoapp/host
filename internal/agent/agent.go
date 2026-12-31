@@ -40,8 +40,7 @@ const (
 type TurnConfig struct {
 	PermissionMode PermissionMode `json:"permission_mode,omitempty"`
 
-	// agent | plan. Claude maps plan onto its own permission mode; Codex has
-	// no planning mode and ignores it.
+	// agent | plan. Claude maps plan onto its own permission mode.
 	Mode string `json:"mode,omitempty"`
 
 	Model string `json:"model,omitempty"`

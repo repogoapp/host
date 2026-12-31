@@ -36,9 +36,9 @@ type TurnStatus struct {
 
 	// The model the device asked for; the transcript later says which ran.
 	Model string `json:"model,omitempty"`
-	// The permission the turn runs with. Off the wire: it is for the chat
-	// row, as Claude records it only on a prompt line a long turn buries.
-	PermissionMode PermissionMode `json:"-"`
+	// The settings the turn runs with. Off the wire: they are for the chat
+	// row, as the agent's file names them only some way into the turn.
+	Config TurnConfig `json:"-"`
 	// The title a new chat was started with. Off the wire: it is for the chat
 	// row and the agent's files, and no device reads it back from a turn.
 	Title string `json:"-"`
@@ -498,12 +498,12 @@ func (m *Manager) newTurn(req TurnRequest, turnID string, queuedAt time.Time) *t
 			State:    StateQueued,
 			QueuedAt: queuedAt,
 
-			PermissionMode: req.Config.PermissionMode,
-			Title:          req.Title,
-			Parent:         req.Parent,
-			App:            req.App,
-			Device:         req.Device,
-			Attachments:    req.Attachments,
+			Config:      req.Config,
+			Title:       req.Title,
+			Parent:      req.Parent,
+			App:         req.App,
+			Device:      req.Device,
+			Attachments: req.Attachments,
 		},
 	}
 }
