@@ -46,14 +46,18 @@ say "Building host"
 # it when scripts/build-simcap-uhid.sh has built it, or Screens taps do nothing.
 tags=()
 case "$(uname -m)" in arm64) uhid_arch=arm64 ;; *) uhid_arch=x86_64 ;; esac
-if [ -f "internal/screens/capture/uhid/build/$uhid_arch/libsimcapuhid.a" ]; then
+uhid_lib="internal/screens/capture/uhid/build/$uhid_arch/libsimcapuhid.a"
+if [ -f "$uhid_lib" ]; then
+  if [[ packaging/macos/Info.plist -nt "$uhid_lib" || scripts/build-simcap-uhid.sh -nt "$uhid_lib" ]]; then
+    scripts/build-simcap-uhid.sh "$uhid_arch"
+  fi
   tags=(-tags simcap_uhid)
 else
   echo "  no simulator touch: run scripts/build-simcap-uhid.sh $uhid_arch to link it"
 fi
 dev_version=$(tr -d '[:space:]' 2>/dev/null <dev-version.txt || true)
-go build ${tags[@]+"${tags[@]}"} -ldflags "-X github.com/repogoapp/host/internal/release.BundledVersion=$dev_version" \
-  -o "$BIN" ./repogo
+scripts/build-host.sh "$BIN" ${tags[@]+"${tags[@]}"} \
+  -ldflags "-X github.com/repogoapp/host/internal/release.BundledVersion=$dev_version"
 [ "${1:-}" = -build ] && exit 0
 
 # Dev only: Go profiles on loopback, for bench/monitor and `go tool pprof`.

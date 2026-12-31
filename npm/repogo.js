@@ -86,6 +86,14 @@ try {
     if (manifest.version !== pkg.version) throw new Error('Release version mismatch');
     // macOS gets RepoGo Host.app, so System Settings shows the host's name and icon.
     const macOS = process.platform === 'darwin';
+    if (macOS && manifest.minimum_macos) {
+      const os = spawnSync('/usr/bin/sw_vers', ['-productVersion'], { encoding: 'utf8', timeout: 3000 });
+      const full = v => /^\d+\.\d+$/.test(v) ? v + '.0' : v;
+      const minimum = full(manifest.minimum_macos);
+      if (os.status !== 0 || !/^\d+\.\d+\.\d+$/.test(minimum) || older(full(os.stdout.trim()), minimum)) {
+        throw new Error(`This host requires macOS ${manifest.minimum_macos} or later.`);
+      }
+    }
     const asset = (macOS ? manifest.apps : manifest.assets)?.[`${process.platform}-${arch}`];
     if (!asset) throw new Error(`Unsupported platform: ${process.platform}/${process.arch}`);
     const bytes = Buffer.from(await (await download(asset.url)).arrayBuffer());

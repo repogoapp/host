@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import plistlib
 from pathlib import Path
 
 root = Path('release-assets')
@@ -32,7 +33,9 @@ for platform, kind, suffix in (('darwin', 'apps', '.app.zip'), ('linux', 'assets
         }
 for directory in sorted((p for p in root.rglob('*') if p.is_dir()), reverse=True):
     directory.rmdir()
-manifest = {'version': pkg['version']}
+with open('packaging/macos/Info.plist', 'rb') as info:
+    minimum = plistlib.load(info)['LSMinimumSystemVersion']
+manifest = {'version': pkg['version'], 'minimum_macos': minimum}
 for kind, entries in files.items():
     manifest[kind] = {key: {'url': f['url'], 'sha256': f['sha256']} for key, f in entries.items()}
 (root / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')

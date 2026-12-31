@@ -137,6 +137,12 @@ go test ./internal/emit -update              # events: docs/events, host-events.
 
 ## When a host updates
 
+The signed release manifest carries `minimum_macos` from the host bundle.
+The updater checks it before offering or staging a download. A host that
+predates this check ignores the field. Before raising the minimum, ship the
+check on the oldest supported system and account for hosts that skip that
+release. A rollback needs a host that can start.
+
 What a user sees on the first start after an update, so a release can say so:
 
 - **`schema.sql` changed:** the chat list resyncs (minutes on a busy machine).

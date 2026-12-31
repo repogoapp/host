@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -33,6 +34,41 @@ func TestNewer(t *testing.T) {
 		if got := Newer(c.candidate, c.current); got != c.want {
 			t.Errorf("Newer(%q, %q) = %v, want %v", c.candidate, c.current, got, c.want)
 		}
+	}
+}
+
+func TestMacOSMinimum(t *testing.T) {
+	for _, c := range []struct {
+		installed, minimum string
+		allowed            bool
+	}{
+		{"12.7.6", "13.0", false},
+		{"13.0", "13.0", true},
+		{"13.0.1", "13.0", true},
+		{"13.0", "13.0.1", false},
+		{"13.10", "13.9", true},
+		{"27.2.1", "13.0", true},
+		{"", "13.0", false},
+		{"13.0", "invalid", false},
+	} {
+		err := checkMacOS(c.installed, c.minimum)
+		if (err == nil) != c.allowed {
+			t.Errorf("macOS %q, minimum %q: allowed = %v, err = %v", c.installed, c.minimum, c.allowed, err)
+		}
+	}
+}
+
+func TestStageChecksMacOSBeforeDownload(t *testing.T) {
+	m := Manifest{MinimumMacOS: "999.0"}
+	if runtime.GOOS != "darwin" {
+		if err := m.checkPlatform(); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	_, err := Stage(t.Context(), m, filepath.Join(t.TempDir(), "RepoGo Host.app"))
+	if err == nil || !strings.Contains(err.Error(), "macOS 999.0") {
+		t.Fatalf("expected the macOS check before selecting an asset, got %v", err)
 	}
 }
 
@@ -97,13 +133,18 @@ func TestVerifyChecksTheSignature(t *testing.T) {
 	publicKey = public
 	t.Cleanup(func() { publicKey = old })
 
-	body := []byte(`{"version":"0.2.0","assets":{}}`)
+	body := []byte(`{"version":"0.2.0","minimum_macos":"13.0","assets":{}}`)
 	signature := ed25519.Sign(private, body)
-	if m, err := verify(body, signature); err != nil || m.Version != "0.2.0" {
+	if m, err := verify(body, signature); err != nil || m.Version != "0.2.0" || m.MinimumMacOS != "13.0" {
 		t.Fatalf("verify = %+v, %v", m, err)
 	}
-	if _, err := verify([]byte(`{"version":"0.2.1","assets":{}}`), signature); err == nil {
-		t.Fatal("accepted a changed manifest")
+	for _, changed := range [][]byte{
+		bytes.ReplaceAll(body, []byte("0.2.0"), []byte("0.2.1")),
+		bytes.ReplaceAll(body, []byte("13.0"), []byte("12.0")),
+	} {
+		if _, err := verify(changed, signature); err == nil {
+			t.Fatal("accepted a changed manifest")
+		}
 	}
 	_, other, _ := ed25519.GenerateKey(nil)
 	if _, err := verify(body, ed25519.Sign(other, body)); err == nil {

@@ -20,7 +20,7 @@ scripts/build-simcap-uhid.sh arm64 x86_64
 for arch in arm64 amd64; do
   echo "darwin/$arch"
   CGO_ENABLED=1 GOOS=darwin GOARCH=$arch \
-    go build -trimpath -tags simcap_uhid -ldflags "-s -w $stamp" -o "dist/repogo_darwin_$arch" ./repogo
+    scripts/build-host.sh "dist/repogo_darwin_$arch" -trimpath -tags simcap_uhid -ldflags "-s -w $stamp"
 done
 
 # netgo/osusergo keep name and user lookups off libc's NSS, which a static

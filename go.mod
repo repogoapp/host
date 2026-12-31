@@ -1,8 +1,8 @@
 module github.com/repogoapp/host
 
-go 1.26.0
+go 1.27.0
 
-toolchain go1.26.9
+toolchain go1.27.5
 
 require (
 	github.com/andybalholm/brotli v1.2.4

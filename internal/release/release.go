@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/repogoapp/host/internal/syscmd"
 )
 
 var Version = "dev"
@@ -125,7 +127,8 @@ type Asset struct {
 }
 
 type Manifest struct {
-	Version string `json:"version"`
+	Version      string `json:"version"`
+	MinimumMacOS string `json:"minimum_macos,omitempty"`
 	// Assets are the bare binaries, for Linux and Windows.
 	Assets map[string]Asset `json:"assets"`
 	// Apps are RepoGo Host.app, zipped, for macOS: the bundle gives the host
@@ -159,7 +162,34 @@ func Latest(ctx context.Context) (Manifest, error) {
 	if err == nil && "v"+manifest.Version != latest.Tag {
 		err = fmt.Errorf("release manifest version does not match its tag")
 	}
+	if err == nil && Newer(manifest.Version, Version) {
+		err = manifest.checkPlatform()
+	}
 	return manifest, err
+}
+
+func (m Manifest) checkPlatform() error {
+	if runtime.GOOS != "darwin" || m.MinimumMacOS == "" {
+		return nil
+	}
+	return checkMacOS(syscmd.MacOSVersion(), m.MinimumMacOS)
+}
+
+// Product versions may omit a zero patch. Release tags always have three parts.
+func checkMacOS(installed, minimum string) error {
+	if installed == "" {
+		return fmt.Errorf("could not read the macOS version to check this host update")
+	}
+	full := func(v string) string {
+		if strings.Count(v, ".") == 1 {
+			return v + ".0"
+		}
+		return v
+	}
+	if !Compatible(full(installed), full(minimum)) {
+		return fmt.Errorf("this host update requires macOS %s or later (installed %s)", minimum, installed)
+	}
+	return nil
 }
 
 // verify trusts the manifest's checksums only once its signature matches, so a
@@ -246,6 +276,9 @@ func DesktopApp(binary string) string {
 // filesystem for an atomic rename, and verifies its checksum. An app bundle
 // root gets the unzipped bundle, any other root the bare binary.
 func Stage(ctx context.Context, m Manifest, root string) (string, error) {
+	if err := m.checkPlatform(); err != nil {
+		return "", err
+	}
 	platform := runtime.GOOS + "-" + runtime.GOARCH
 	if filepath.Ext(root) != ".app" {
 		asset, ok := m.Assets[platform]

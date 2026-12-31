@@ -24,7 +24,7 @@ npx @repogo/host pair
 
 ## Requirements
 
-- macOS or Linux, on Apple silicon/arm64 or x64
+- macOS 13 or newer, or Linux, on Apple silicon/arm64 or x64
 - Node.js 22 or later (only to install and run the `npx` command)
 - Claude Code or Codex on the same computer; RepoGo can install either and sign you in from your phone
 

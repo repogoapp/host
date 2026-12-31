@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 
 	"github.com/repogoapp/host/internal/release"
+	"github.com/repogoapp/host/internal/syscmd"
 )
 
 // restartsItself is whether a Service restarts the host once a missing
@@ -29,7 +30,7 @@ const (
 // for what needs it, such as "Skydive" or "windows". The place
 // comes first: a phone's notice shows only the first few lines.
 func AppControl(what string) string {
-	return appControl(macOSVersion(), bundle(), what) + restartNote()
+	return appControl(syscmd.MacOSVersion(), bundle(), what) + restartNote()
 }
 
 // appControl's app is the app macOS lists for the host, "" for a bare binary.

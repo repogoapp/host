@@ -26,7 +26,7 @@ App Clip opens so you can pair and start chatting right away.
 
 ### Requirements
 
-- macOS or Linux (Ubuntu 22.04 or newer), on Apple silicon/arm64 or x64
+- macOS 13 or newer, or Linux (Ubuntu 22.04 or newer), on Apple silicon/arm64 or x64
 - Node.js 22 or later only for the `npx` install
 - Claude Code or Codex on the same computer; RepoGo can install either and sign you in from your phone
 
@@ -260,7 +260,7 @@ rm -rf ~/.repogo
 Requires Go (see `go.mod` for the version).
 
 ```sh
-go build -o ~/.repogo/bin/repogo ./repogo
+scripts/build-host.sh ~/.repogo/bin/repogo
 ~/.repogo/bin/repogo serve    # run in the foreground
 ```
 

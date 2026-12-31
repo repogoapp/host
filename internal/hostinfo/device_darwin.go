@@ -9,14 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
+	"github.com/repogoapp/host/internal/syscmd"
 )
 
 // readDevice asks the system once, at startup. system_profiler is the only
 // source of the model's name and takes a moment, so it runs here, off any
 // request.
 func readDevice() Device {
-	version, _ := unix.Sysctl("kern.osproductversion")
+	version := syscmd.MacOSVersion()
 	name := macModelName()
 	return Device{OS: "macos", OSVersion: version, FormFactor: macFormFactor(name, macHasBattery()), ModelName: name}
 }
