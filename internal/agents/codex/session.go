@@ -229,6 +229,10 @@ func (s *liveSession) turnParams(req agent.TurnRequest) codexappserver.TurnParam
 	case agent.PermissionFullAccess:
 		p.ApprovalPolicy, p.SandboxPolicy = "never", &codexappserver.SandboxPolicy{Type: "dangerFullAccess"}
 	}
+	if p.ApprovalPolicy != "" {
+		// Left out, Codex may have a model answer its requests (auto_review).
+		p.ApprovalsReviewer = "user"
+	}
 	p.ServiceTierForTurn = "default"
 	if cfg.FastMode {
 		p.ServiceTierForTurn = "fast"

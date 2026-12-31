@@ -549,8 +549,22 @@ func TestTurnParamsCarryTheTurnsSettings(t *testing.T) {
 	if next.ApprovalPolicy != "never" || next.SandboxPolicy.Type != "dangerFullAccess" || next.ServiceTierForTurn != "default" {
 		t.Fatalf("full-access turn %#v", next)
 	}
-	if kept := s.turnParams(agent.TurnRequest{Prompt: "x"}); kept.ApprovalPolicy != "" || kept.SandboxPolicy != nil {
+	if kept := s.turnParams(agent.TurnRequest{Prompt: "x"}); kept.ApprovalPolicy != "" || kept.SandboxPolicy != nil || kept.ApprovalsReviewer != "" {
 		t.Fatalf("an unset permission changed the thread's: %#v", kept)
+	}
+}
+
+// Without a reviewer Codex picks its own, a model that says yes for the user.
+func TestAPersonReviewsWhatCodexAsks(t *testing.T) {
+	s := &liveSession{id: "t", model: "gpt-5"}
+	for _, mode := range []agent.PermissionMode{agent.PermissionApprovalRequired, agent.PermissionAutoAcceptEdits, agent.PermissionFullAccess} {
+		sent, err := json.Marshal(s.turnParams(agent.TurnRequest{Prompt: "x", Config: agent.TurnConfig{PermissionMode: mode}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(sent), `"approvalsReviewer":"user"`) {
+			t.Errorf("%s: turn/start leaves the reviewer to Codex: %s", mode, sent)
+		}
 	}
 }
 

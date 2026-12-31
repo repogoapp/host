@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/codexappserver"
+	"github.com/repogoapp/host/internal/toollabel"
 )
 
 // respond answers what Codex asks of a person; a subagent's request is
@@ -71,6 +74,8 @@ var allDecisions = []json.RawMessage{
 
 // decisions turns Codex's available decisions into options, in its order.
 // Option ids are the decisions' own names; one the host cannot show is left out.
+// Codex takes a plain no whether or not it lists one, so there is always one,
+// ahead of the no that stops the turn.
 func decisions(available []json.RawMessage, amendment []string) []decision {
 	if len(available) == 0 {
 		available = allDecisions
@@ -91,7 +96,7 @@ func decisions(available []json.RawMessage, amendment []string) []decision {
 		if _, ok := object["acceptWithExecpolicyAmendment"]; ok {
 			label := "Yes, and don't ask again for commands like this"
 			if len(amendment) > 0 {
-				label = "Yes, and don't ask again for `" + strings.Join(amendment, " ") + "`"
+				label = "Yes, and don't ask again for `" + amended(amendment) + "`"
 			}
 			out = append(out, decision{
 				option: agent.ApprovalOption{OptionID: "acceptWithExecpolicyAmendment", Name: label, Kind: "allow_always"},
@@ -99,7 +104,26 @@ func decisions(available []json.RawMessage, amendment []string) []decision {
 			})
 		}
 	}
+	offers := func(id string) int {
+		return slices.IndexFunc(out, func(d decision) bool { return d.option.OptionID == id })
+	}
+	if offers("decline") < 0 {
+		at := offers("cancel")
+		if at < 0 {
+			at = len(out)
+		}
+		no, _ := plainDecision("decline")
+		out = slices.Insert(out, at, no)
+	}
 	return out
+}
+
+// amended is the command a rule would allow, as the approval's title shows it.
+func amended(argv []string) string {
+	if len(argv) == 3 && shellRun.MatchString(argv[0]+" "+argv[1]+" -") {
+		return argv[2]
+	}
+	return strings.Join(argv, " ")
 }
 
 func plainDecision(name string) (decision, bool) {
@@ -142,7 +166,7 @@ func (s *liveSession) decide(ctx context.Context, approval agent.Approval, offer
 }
 
 func (s *liveSession) commandApproval(ctx context.Context, p codexappserver.CommandApproval) (codexappserver.DecisionResponse, error) {
-	command, cwd, reason := deref(p.Command), deref(p.Cwd), deref(p.Reason)
+	command, cwd, reason := script(deref(p.Command)), deref(p.Cwd), deref(p.Reason)
 	input, _ := json.Marshal(map[string]string{"command": command, "cwd": cwd, "reason": reason})
 	title := command
 	if title == "" {
@@ -159,11 +183,7 @@ func (s *liveSession) fileChangeApproval(ctx context.Context, p codexappserver.F
 	s.mu.Unlock()
 	reason := deref(p.Reason)
 	input, _ := json.Marshal(map[string]any{"changes": changes, "reason": reason})
-	title := reason
-	if title == "" {
-		title = "Edit files"
-	}
-	reply, err := s.decide(ctx, agent.Approval{CallID: p.ItemID, Title: title, Kind: "edit", Input: input},
+	reply, err := s.decide(ctx, agent.Approval{CallID: p.ItemID, Title: changing(changes), Kind: "edit", Input: input},
 		decisions(nil, nil))
 	return codexappserver.DecisionResponse{Decision: reply}, err
 }
@@ -193,6 +213,66 @@ func (s *liveSession) permissionsApproval(ctx context.Context, p codexappserver.
 	default:
 		return codexappserver.PermissionsResponse{Permissions: json.RawMessage(`{}`)}, nil
 	}
+}
+
+// shellRun is the shell Codex runs a command in: `/bin/zsh -lc 'npm test'`.
+var shellRun = regexp.MustCompile(`(?s)^(?:/\S*/)?(?:ba|z)?sh -l?c (.+)$`)
+
+// script is the command a person would type, without the shell Codex runs it
+// in. A command that isn't that shell and one quoted word stays as Codex sent
+// it, so an approval never names less than what runs.
+func script(command string) string {
+	m := shellRun.FindStringSubmatch(command)
+	if m == nil {
+		return command
+	}
+	if word, ok := unquote(m[1]); ok && strings.TrimSpace(word) != "" {
+		return word
+	}
+	return command
+}
+
+// unquote reads one shell word made of plain, 'single' and "double" quoted
+// pieces; false for more than a word, or anything the shell would expand.
+func unquote(word string) (string, bool) {
+	var out strings.Builder
+	for word != "" {
+		quote := word[0]
+		if quote != '\'' && quote != '"' {
+			if strings.IndexByte(" \t\n\\$`;&|<>()*?[]{}~#!", quote) >= 0 {
+				return "", false
+			}
+			out.WriteByte(quote)
+			word = word[1:]
+			continue
+		}
+		piece, rest, closed := strings.Cut(word[1:], string(quote))
+		if !closed || quote == '"' && strings.ContainsAny(piece, "\\$`") {
+			return "", false
+		}
+		out.WriteString(piece)
+		word = rest
+	}
+	return out.String(), true
+}
+
+// changing titles a file change by what it does to which file, or how many.
+func changing(changes json.RawMessage) string {
+	var list []struct {
+		Path string `json:"path"`
+		Kind struct {
+			Type string `json:"type"`
+		} `json:"kind"`
+	}
+	_ = json.Unmarshal(changes, &list)
+	if len(list) == 1 && list[0].Kind.Type == "delete" {
+		return toollabel.Delete(map[string]any{"path": list[0].Path}).Labels.Active
+	}
+	files := make([]string, len(list))
+	for i, c := range list {
+		files[i] = c.Path
+	}
+	return editing(files).Labels.Active
 }
 
 func deref(s *string) string {

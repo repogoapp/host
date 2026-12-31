@@ -329,8 +329,9 @@ func webRun(args map[string]any) toollabel.Label {
 }
 
 // patch labels an apply_patch by the file it touches, or how many.
-func patch(text string) toollabel.Label {
-	files := patchFiles(text)
+func patch(text string) toollabel.Label { return editing(patchFiles(text)) }
+
+func editing(files []string) toollabel.Label {
 	what := "files"
 	switch {
 	case len(files) == 1:

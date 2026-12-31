@@ -103,6 +103,7 @@ type TurnParams struct {
 	Model              string             `json:"model,omitempty"`
 	Effort             string             `json:"effort,omitempty"`
 	ApprovalPolicy     string             `json:"approvalPolicy,omitempty"`
+	ApprovalsReviewer  string             `json:"approvalsReviewer,omitempty"`
 	SandboxPolicy      *SandboxPolicy     `json:"sandboxPolicy,omitempty"`
 	ServiceTierForTurn string             `json:"serviceTierForTurn,omitempty"`
 	CollaborationMode  *CollaborationMode `json:"collaborationMode,omitempty"`
