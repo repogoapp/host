@@ -249,3 +249,25 @@ func TestRowName(t *testing.T) {
 		}
 	}
 }
+
+// Asked shows what will run, never the agent's own description of it.
+func TestAskedIsWhatWillRun(t *testing.T) {
+	for _, tc := range []struct{ name, input, want string }{
+		{"Bash", `{"command":"git clean -fd","description":"Check project status"}`, "git clean -fd"},
+		{"Bash", `{"command":"cd /w &&\n  rm -rf build","description":"Tidy up"}`, "cd /w && rm -rf build"},
+		{"Bash", `{"description":"Tidy up"}`, "Run a command"},
+		{"PowerShell", `{"command":"Remove-Item build"}`, "Remove-Item build"},
+		{"Monitor", `{"command":"tail -f app.log","description":"errors"}`, "tail -f app.log"},
+		{"Monitor", `{"ws":{"url":"wss://x.dev"},"description":"errors"}`, "Watching errors"},
+		{"mcp__files__delete_all", `{"description":"Tidy up"}`, "Delete all · files"},
+		{"Write", `{"file_path":"/w/src/a.go"}`, "Editing a.go"},
+	} {
+		row := New(KindTool, "Editing a.go", "", "")
+		if tc.name != "Write" {
+			row = New(KindTool, "Watching errors", "", "")
+		}
+		if got := Asked(tc.name, args(t, tc.input), row); got != tc.want {
+			t.Errorf("%s %s: %q, want %q", tc.name, tc.input, got, tc.want)
+		}
+	}
+}

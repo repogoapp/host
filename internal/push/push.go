@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -550,7 +551,8 @@ func (n *Notifier) Messaged(ctx context.Context, w NeedsYou) {
 }
 
 // AskOf is what an approval asks, for its alert: a question's text, or the
-// call and what it acts on ("Bash: npm test").
+// call and what it acts on ("Edit: /w/a.go"), said once when the title already
+// names it ("npm test", "Editing /w/a.go").
 func AskOf(a *agent.Approval) (ask string, question bool) {
 	if a == nil {
 		return "", false
@@ -569,9 +571,12 @@ func AskOf(a *agent.Approval) (ask string, question bool) {
 	_ = json.Unmarshal(a.Input, &input)
 	for _, key := range []string{"command", "file_path", "path", "url", "pattern", "description"} {
 		if v, ok := input[key].(string); ok && strings.TrimSpace(v) != "" {
-			// A title that is the command already says it.
-			if line := strings.Join(strings.Fields(v), " "); strings.HasPrefix(line, strings.TrimSuffix(a.Title, "...")) {
+			line := strings.Join(strings.Fields(v), " ")
+			if strings.HasPrefix(line, strings.TrimSuffix(a.Title, "...")) {
 				return line, false
+			}
+			if verb, ok := strings.CutSuffix(a.Title, path.Base(line)); ok {
+				return verb + line, false
 			}
 			return a.Title + ": " + v, false
 		}

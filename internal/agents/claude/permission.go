@@ -9,6 +9,7 @@ import (
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/claudecode"
+	"github.com/repogoapp/host/internal/toollabel"
 )
 
 func denied(p claudecode.PermissionRequest, message string, interrupt bool) claudecode.PermissionResult {
@@ -31,7 +32,9 @@ func (s *liveSession) respond(ctx context.Context, p claudecode.PermissionReques
 	} else {
 		options, updates = permissionOptions(p, s.cwd)
 	}
-	answer, err := s.ask(ctx, agent.Approval{CallID: p.ToolUseID, Title: p.ToolName, Kind: liveToolName(p.ToolName), Input: p.Input, Options: options})
+	args, _ := toollabel.Input(p.Input)
+	title := toollabel.Asked(p.ToolName, args, label(p.ToolName, args))
+	answer, err := s.ask(ctx, agent.Approval{CallID: p.ToolUseID, Title: title, Kind: liveToolName(p.ToolName), Input: p.Input, Options: options})
 	if err != nil {
 		return denied(p, "Permission cancelled", true), nil
 	}

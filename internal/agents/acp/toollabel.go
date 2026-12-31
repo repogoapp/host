@@ -28,19 +28,6 @@ func (t Tool) input() json.RawMessage {
 	return raw
 }
 
-// asked is an approval's title, all a phone shows of it. A command's or an MCP
-// call's line may be the agent's own description, which could say anything, so
-// those are the command and the tool instead.
-func (t Tool) asked() string {
-	switch {
-	case t.Name == "Bash":
-		return toollabel.Preview(toollabel.ShellCommand(t.Args), 200, "Run a command")
-	case strings.HasPrefix(t.Name, "mcp__"):
-		return toollabel.Shared(t.Name, t.Args).Labels.Active
-	}
-	return t.Label.Labels.Active
-}
-
 // askedInput is an approval's input: all the agent sent, with the arguments
 // the apps and pushes look for under the names they look for.
 func (t Tool) askedInput(sent json.RawMessage) json.RawMessage {

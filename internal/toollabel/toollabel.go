@@ -455,6 +455,20 @@ func mcp(name string) (Label, bool) {
 	return New(KindMCP, line, line, action+" attempted"), true
 }
 
+// Asked is an approval's title, all a phone shows of it: the call's row, but
+// for a command or an MCP call. Their row may be the agent's own description,
+// which could say anything, so those are the command and the tool instead.
+func Asked(name string, args map[string]any, row Label) string {
+	command := ShellCommand(args)
+	switch {
+	case name == "Bash", name == "PowerShell", name == "Monitor" && command != "":
+		return Preview(command, 200, "Run a command")
+	case strings.HasPrefix(name, "mcp__"):
+		return Shared(name, args).Labels.Active
+	}
+	return row.Labels.Active
+}
+
 // Preview collapses whitespace runs to one space and cuts to max characters,
 // marking the cut; empty text reads as fallback.
 func Preview(text string, max int, fallback string) string {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/repogoapp/host/internal/agent"
+	"github.com/repogoapp/host/internal/toollabel"
 )
 
 // turnState is one prompt's updates on their way to the phone and the
@@ -245,7 +246,7 @@ func (t *turnState) permission(ctx context.Context, p permissionParams) (string,
 	approval := agent.Approval{CallID: p.ToolCall.ToolCallID, Title: st.label(t.workdir), Kind: st.kind, Input: st.call.Input}
 	if t.read != nil {
 		if tool, ok := t.read(st.call); ok {
-			approval.Title, approval.Input = tool.asked(), tool.askedInput(st.call.Input)
+			approval.Title, approval.Input = toollabel.Asked(tool.Name, tool.Args, tool.Label), tool.askedInput(st.call.Input)
 		}
 	}
 	name := st.name
@@ -264,9 +265,7 @@ func (t *turnState) permission(ctx context.Context, p permissionParams) (string,
 	if approval.Kind == "" {
 		approval.Kind = "other"
 	}
-	for _, o := range p.Options {
-		approval.Options = append(approval.Options, agent.ApprovalOption{OptionID: o.OptionID, Name: o.Name, Kind: o.Kind})
-	}
+	approval.Options = approvalOptions(p.Options)
 	if t.io.Ask == nil {
 		return "", false
 	}
@@ -280,6 +279,38 @@ func (t *turnState) permission(ctx context.Context, p permissionParams) (string,
 	}
 	ok := slices.ContainsFunc(p.Options, func(o permissionOption) bool { return o.OptionID == picked })
 	return picked, ok
+}
+
+// approvalOptions is what an agent offers as every agent's approval reads: the
+// one-time yes first and refusals last, those two named plainly. A lasting
+// answer keeps the agent's words, which say what it covers.
+func approvalOptions(offered []permissionOption) []agent.ApprovalOption {
+	plain := map[string]string{"allow_once": "Yes", "reject_once": "No"}
+	count := map[string]int{}
+	for _, o := range offered {
+		count[o.Kind]++
+	}
+	options := make([]agent.ApprovalOption, len(offered))
+	for i, o := range offered {
+		options[i] = agent.ApprovalOption{OptionID: o.OptionID, Name: o.Name, Kind: o.Kind}
+		if name, ok := plain[o.Kind]; ok && count[o.Kind] == 1 {
+			options[i].Name = name
+		}
+	}
+	rank := func(o agent.ApprovalOption) int {
+		switch {
+		case o.Kind == "allow_once":
+			return 0
+		case strings.HasPrefix(o.Kind, "allow"):
+			return 1
+		case o.Kind == "reject_once":
+			return 2
+		default:
+			return 3
+		}
+	}
+	slices.SortStableFunc(options, func(a, b agent.ApprovalOption) int { return rank(a) - rank(b) })
+	return options
 }
 
 // waitingTool is the newest tool call shown and not yet finished; "" when

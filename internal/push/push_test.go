@@ -139,6 +139,7 @@ func TestAskOf(t *testing.T) {
 		{&agent.Approval{Title: "Bash", Kind: "permission", Input: json.RawMessage(`{"command":"npm test"}`)}, "Bash: npm test", false},
 		{&agent.Approval{Title: "npm test", Kind: "execute", Input: json.RawMessage(`{"command":"npm test"}`)}, "npm test", false},
 		{&agent.Approval{Title: "Edit", Kind: "permission", Input: json.RawMessage(`{"file_path":"/w/a.go","old":"x"}`)}, "Edit: /w/a.go", false},
+		{&agent.Approval{Title: "Editing a.go", Kind: "edit", Input: json.RawMessage(`{"file_path":"/w/a.go","old":"x"}`)}, "Editing /w/a.go", false},
 		{&agent.Approval{Title: "Permission required", Kind: "permission"}, "Permission required", false},
 		{&agent.Approval{Title: "Question", Kind: agent.ApprovalQuestion, Questions: []agent.Question{{Text: "Which database?"}, {Text: "Region?"}}}, "Which database? (+1 more)", true},
 		{nil, "", false},

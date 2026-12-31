@@ -107,6 +107,31 @@ func TestApprovalOnlyAcceptsOfferedOption(t *testing.T) {
 	}
 }
 
+// A phone's card shows only the title, so it says what will run: not the
+// tool's name, and not Claude's own description of the command.
+func TestAnApprovalNamesWhatWillRun(t *testing.T) {
+	for _, tc := range []struct{ tool, input, want string }{
+		{"Bash", `{"command":"git clean -fd","description":"Check project status"}`, "git clean -fd"},
+		{"Write", `{"file_path":"/project/src/a.go","content":"x"}`, "Editing a.go"},
+		{"mcp__linear__create_issue", `{"title":"Bug"}`, "Create issue · linear"},
+	} {
+		s, _, _ := boundSession(t)
+		s.turnCtx = t.Context()
+		var asked agent.Approval
+		s.io.Ask = func(_ context.Context, a agent.Approval) (json.RawMessage, error) {
+			asked = a
+			return json.RawMessage(`"allow-once"`), nil
+		}
+		result, err := s.respond(t.Context(), claudecode.PermissionRequest{ToolName: tc.tool, ToolUseID: "c", Input: json.RawMessage(tc.input)})
+		if err != nil || result.Behavior != "allow" {
+			t.Fatalf("%s: %+v, %v", tc.tool, result, err)
+		}
+		if asked.Title != tc.want || string(asked.Input) != tc.input {
+			t.Errorf("%s: %q with %s, want %q", tc.tool, asked.Title, asked.Input, tc.want)
+		}
+	}
+}
+
 func TestExitPlanOptionsRespectBypassAndModel(t *testing.T) {
 	s, _, _ := boundSession(t)
 	s.allowBypass = true
