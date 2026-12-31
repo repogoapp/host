@@ -73,10 +73,13 @@ func TestAResentForkCopiesOnce(t *testing.T) {
 		forks != 1 || k.rec.runs != 2 || k.rec.last.SessionID != "sess-1" {
 		t.Fatalf("without fork: %+v, %d forks, sent %+v", plain, forks, k.rec.last)
 	}
-	// With no message the copy is made and nothing is sent.
-	if empty := fork(`{"chat_id":"claude:sess-1","fork":true,"idempotency_key":"key-3"}`); empty.ChatID != "claude:copy-2" ||
-		empty.TurnID != "" || empty.SendError != "" || k.rec.runs != 2 {
+	// With no message the copy is made and nothing is sent. It waits with the permission that came along.
+	empty := fork(`{"chat_id":"claude:sess-1","turn":{"config":{"permission_mode":"approval-required"}},"fork":true,"idempotency_key":"key-3"}`)
+	if empty.ChatID != "claude:copy-2" || empty.TurnID != "" || empty.SendError != "" || k.rec.runs != 2 {
 		t.Fatalf("without a message: %+v, %d turns", empty, k.rec.runs)
+	}
+	if info, err := k.db.Info(empty.ChatID); err != nil || info.PermissionMode != string(agent.PermissionApprovalRequired) {
+		t.Fatalf("without a message it waits with %q, %v", info.PermissionMode, err)
 	}
 	// Only a device forks, and a fork has no running turn to steer.
 	for name, call := range map[string]struct {

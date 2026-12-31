@@ -213,7 +213,7 @@ func (s *Store) StartFork(h *EarlierHistory, like session.Meta, fork ForkEvent, 
 	if err := s.SaveFork(entry, nil, h); err != nil {
 		return "", err
 	}
-	err := s.RecordFork(id, fork, p, at)
+	err := s.RecordFork(id, fork, like.Settings, p, at)
 	if err == nil {
 		err = s.SyncBatch([]Entry{entry})
 	}

@@ -417,6 +417,20 @@ func TestTerminalSessionsAreListedAndRead(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("events\n%s", strings.Join(got, "\n"))
 	}
+
+	// Continued here, it is still read from grok's log, which doesn't say what
+	// the turn ran with.
+	host, err := p.run.Chats().Adopt("s1", cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.AppendLine(host, map[string]any{"type": "model", "settings": session.Settings{PermissionMode: agent.PermissionFullAccess}}); err != nil {
+		t.Fatal(err)
+	}
+	metas, err = p.Sessions().List()
+	if err != nil || len(metas) != 1 || metas[0].Path != path || metas[0].Settings.PermissionMode != agent.PermissionFullAccess {
+		t.Fatalf("continued here: %+v %v", metas, err)
+	}
 }
 
 // A deleted chat takes grok's own log with it, or the next listing would show

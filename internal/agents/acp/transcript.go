@@ -21,7 +21,8 @@ const (
 	lineSession = "session"
 	// lineTitle is a rename; the newest wins.
 	lineTitle = "title"
-	// lineModel is the model a turn runs on, by id and display name.
+	// lineModel is what a turn runs with: the model, by id and display name if
+	// the agent names one, and the settings, which no file of the agent's says.
 	lineModel = "model"
 	lineEvent = "event"
 )
@@ -30,13 +31,14 @@ type line struct {
 	Type string `json:"type"`
 	At   string `json:"at"`
 
-	Agent     string       `json:"agent,omitempty"`
-	Cwd       string       `json:"cwd,omitempty"`
-	Session   string       `json:"session,omitempty"`
-	Title     string       `json:"title,omitempty"`
-	Model     string       `json:"model,omitempty"`
-	ModelName string       `json:"model_name,omitempty"`
-	Event     *agent.Event `json:"event,omitempty"`
+	Agent     string           `json:"agent,omitempty"`
+	Cwd       string           `json:"cwd,omitempty"`
+	Session   string           `json:"session,omitempty"`
+	Title     string           `json:"title,omitempty"`
+	Model     string           `json:"model,omitempty"`
+	ModelName string           `json:"model_name,omitempty"`
+	Settings  session.Settings `json:"settings,omitzero"`
+	Event     *agent.Event     `json:"event,omitempty"`
 }
 
 // transcript is one chat's file; a turn's events and the agent's updates
@@ -52,6 +54,8 @@ type chatInfo struct {
 	// Model and ModelName are the newest turn's.
 	Model, ModelName string
 	ModelAt          time.Time
+	// Settings are each the newest turn's that names it.
+	Settings session.Settings
 	// ContextUsed and ContextSize are the newest finished turn's that has them.
 	ContextUsed, ContextSize int64
 }
@@ -110,8 +114,11 @@ func readInfo(path string) (chatInfo, error) {
 		case lineTitle:
 			info.Title = l.Title
 		case lineModel:
-			info.Model, info.ModelName = l.Model, l.ModelName
-			info.ModelAt, _ = time.Parse(time.RFC3339Nano, l.At)
+			if l.Model != "" {
+				info.Model, info.ModelName = l.Model, l.ModelName
+				info.ModelAt, _ = time.Parse(time.RFC3339Nano, l.At)
+			}
+			info.Settings = l.Settings.Or(info.Settings)
 		case lineEvent:
 			if l.Event != nil && l.Event.Usage != nil && l.Event.Usage.ContextUsed > 0 {
 				info.ContextUsed, info.ContextSize = l.Event.Usage.ContextUsed, l.Event.Usage.ContextSize

@@ -93,6 +93,17 @@ type Settings struct {
 	FastMode       *bool                `json:"fast_mode,omitempty"`
 }
 
+// SettingsOf is what a turn's config says of its chat's settings. A turn the
+// agent started by itself has none and leaves the chat's; in one that names
+// its permission, an empty mode means "agent", out of plan.
+func SettingsOf(cfg agent.TurnConfig) Settings {
+	if cfg.PermissionMode == "" {
+		return Settings{Mode: cfg.Mode, ReasoningLevel: cfg.ReasoningLevel}
+	}
+	return Settings{PermissionMode: cfg.PermissionMode, Mode: cmp.Or(cfg.Mode, "agent"),
+		ReasoningLevel: cfg.ReasoningLevel, FastMode: &cfg.FastMode}
+}
+
 // Or is s with each unknown field taken from fallback.
 func (s Settings) Or(fallback Settings) Settings {
 	s.PermissionMode = cmp.Or(s.PermissionMode, fallback.PermissionMode)

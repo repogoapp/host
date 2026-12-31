@@ -59,7 +59,7 @@ func (h *history) List() ([]session.Meta, error) {
 		}
 		out = append(out, session.Meta{
 			ID: id, Agent: agent.KindAntigravity, Cwd: c.cwd, Title: title,
-			Path: c.log, UpdatedAt: info.ModTime(), SizeBytes: info.Size(),
+			Path: c.log, UpdatedAt: info.ModTime(), SizeBytes: info.Size(), Settings: links[id].Settings,
 		})
 	}
 	return out, nil

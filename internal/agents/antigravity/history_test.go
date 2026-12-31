@@ -110,14 +110,22 @@ func TestTerminalChatsAreListedAndRead(t *testing.T) {
 		t.Fatalf("events\n%s", strings.Join(got, "\n"))
 	}
 
-	// A rename is kept in the host's file, never agy's log.
+	// A rename, and what a turn sent here runs with, are kept in the host's
+	// file, never agy's log.
 	if err := h.(session.Renamer).Rename(terminal, "Mine"); err != nil {
+		t.Fatal(err)
+	}
+	host, err := p.run.Chats().Adopt("terminal", work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.AppendLine(host, map[string]any{"type": "model", "settings": session.Settings{PermissionMode: agent.PermissionFullAccess}}); err != nil {
 		t.Fatal(err)
 	}
 	metas, _ = h.List()
 	for _, m := range metas {
-		if m.ID == "terminal" && (m.Title != "Mine" || filepath.Base(m.Path) != usageLog) {
-			t.Fatalf("renamed %+v", m)
+		if m.ID == "terminal" && (m.Title != "Mine" || m.Settings.PermissionMode != agent.PermissionFullAccess || filepath.Base(m.Path) != usageLog) {
+			t.Fatalf("continued here: %+v", m)
 		}
 	}
 	if raw, _ := os.ReadFile(terminal.Path); string(raw) != sampleLog {

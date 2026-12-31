@@ -258,11 +258,7 @@ func (d Deps) send(ctx context.Context, c rpc.Caller, a SendParams) (SendResult,
 		if a.Fork {
 			// The copy and its message finish even if the phone's link drops,
 			// so a repeat finds one fork rather than making a second.
-			turn := &a.Turn
-			if c.Device != "" && turn.Empty() {
-				turn = nil
-			}
-			f, err := d.Chats.Fork(context.WithoutCancel(ctx), a.ChatID, c.Device, turn, a.Agent, a.ForkAfterTurn)
+			f, err := d.Chats.Fork(context.WithoutCancel(ctx), a.ChatID, c.Device, a.Turn, a.Agent, a.ForkAfterTurn)
 			out := SendResult{ChatID: f.ChatID, TurnID: f.Turn.TurnID, State: f.Turn.State}
 			if f.SendErr != nil {
 				out.SendError = f.SendErr.Error()

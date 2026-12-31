@@ -54,7 +54,7 @@ func (s *Sessions) List() ([]session.Meta, error) {
 			ID: strings.TrimSuffix(filepath.Base(f.Path), ".jsonl"), Agent: s.kind,
 			Cwd: infos[i].Cwd, Title: infos[i].Title, Path: f.Path,
 			Model: infos[i].Model, ModelLabel: infos[i].ModelName, ModelAt: infos[i].ModelAt,
-			ContextUsed: infos[i].ContextUsed, ContextSize: infos[i].ContextSize,
+			ContextUsed: infos[i].ContextUsed, ContextSize: infos[i].ContextSize, Settings: infos[i].Settings,
 			UpdatedAt: f.Info.ModTime(), SizeBytes: f.Info.Size(),
 		})
 	}
@@ -81,9 +81,10 @@ func (s *Sessions) ParseLine(raw []byte) ([]agent.Event, string) {
 }
 
 // Link is a chat of the host's as the agent knows it: the host's id for the
-// chat and the user's title for it, if any.
+// chat, the user's title for it, if any, and what its last turn here ran with.
 type Link struct {
 	Chat, Title string
+	Settings    session.Settings
 }
 
 // Links is every host chat by the agent's session id for it, for a reader
@@ -105,7 +106,7 @@ func (s *Sessions) Links() map[string]Link {
 		}
 		c := s.peek(filepath.Join(s.dir, f.Name()), info)
 		if c.Session != "" {
-			out[c.Session] = Link{Chat: strings.TrimSuffix(f.Name(), ".jsonl"), Title: c.Title}
+			out[c.Session] = Link{Chat: strings.TrimSuffix(f.Name(), ".jsonl"), Title: c.Title, Settings: c.Settings}
 		}
 	}
 	return out

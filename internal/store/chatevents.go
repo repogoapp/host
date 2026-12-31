@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/repogoapp/host/internal/agent"
+	"github.com/repogoapp/host/internal/session"
 )
 
 // ChatEvent is something RepoGo did to a chat that its transcript doesn't
@@ -71,11 +72,34 @@ type ForkEvent struct {
 	MidReply bool `json:"mid_reply"`
 }
 
+// savedFork is a fork as state.chat_events has it. Settings are what the copy
+// starts with, for no agent's file says so: a copied session names an earlier
+// turn's, and a waiting fork has none.
+type savedFork struct {
+	ForkEvent
+	Settings session.Settings `json:"settings,omitzero"`
+}
+
+// startsWith is the settings a chat was forked with until something is said in
+// it, and none after that.
+func startsWith(rows []row) session.Settings {
+	if len(rows) == 0 || rows[len(rows)-1].kind != string(agent.EventChatEvent) {
+		return session.Settings{}
+	}
+	text, _ := rows[len(rows)-1].text.(string)
+	var event ChatEvent
+	var fork savedFork
+	if json.Unmarshal([]byte(text), &event) != nil || event.Type != ChatEventFork || json.Unmarshal(event.Data, &fork) != nil {
+		return session.Settings{}
+	}
+	return fork.Settings
+}
+
 // RecordFork is the one writer of state.chat_events: it marks where id was
-// forked and copies the events before p of the chat it came from, whose rows
-// id has.
+// forked, and with what settings, and copies the events before p of the chat
+// it came from, whose rows id has.
 // Call it before the copy's first import; a copy already imported is read again.
-func (s *Store) RecordFork(id ChatID, fork ForkEvent, p ForkPoint, at time.Time) error {
+func (s *Store) RecordFork(id ChatID, fork ForkEvent, settings session.Settings, p ForkPoint, at time.Time) error {
 	kind, sessionID, err := id.parts()
 	if err != nil {
 		return err
@@ -84,7 +108,7 @@ func (s *Store) RecordFork(id ChatID, fork ForkEvent, p ForkPoint, at time.Time)
 	if err != nil {
 		return err
 	}
-	data, err := json.Marshal(fork)
+	data, err := json.Marshal(savedFork{fork, settings})
 	if err != nil {
 		return err
 	}

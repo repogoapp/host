@@ -547,7 +547,7 @@ func (h *switchHarness) files(t *testing.T) string {
 // of its files go, and can be deleted once the fork is.
 func TestDeleteSwitchedChatWithAFork(t *testing.T) {
 	h := openFork(t, true)
-	f, err := h.Fork(t.Context(), firstChat, "phone", nil, "", "")
+	f, err := h.Fork(t.Context(), firstChat, "phone", chat.Turn{}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -587,7 +587,7 @@ func TestDeleteAForkOrItsOriginal(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := openFork(t, false)
-			f, err := h.Fork(t.Context(), firstChat, "phone", &chat.Turn{Prompt: "continue", Device: "phone"}, h.target.Kind(), "")
+			f, err := h.Fork(t.Context(), firstChat, "phone", chat.Turn{Prompt: "continue", Device: "phone"}, h.target.Kind(), "")
 			if err != nil || f.SendErr != nil {
 				t.Fatal(err, f.SendErr)
 			}
@@ -659,7 +659,7 @@ func TestForkToAnotherAgentSwitchesOnlyTheCopy(t *testing.T) {
 		return nil
 	}
 
-	f, err := h.Fork(t.Context(), firstChat, "phone", &chat.Turn{Prompt: "continue", Device: "phone"}, h.target.Kind(), "")
+	f, err := h.Fork(t.Context(), firstChat, "phone", chat.Turn{Prompt: "continue", Device: "phone"}, h.target.Kind(), "")
 	if err != nil || f.SendErr != nil || f.ChatID == firstChat || f.Turn.TurnID == "" {
 		t.Fatalf("fork: %+v, %v", f, err)
 	}

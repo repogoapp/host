@@ -76,6 +76,7 @@ If an agent can't copy its session, the flow falls back to `new`. The log line `
 - **Claude and Codex can stop a copy at an earlier turn. Grok and Antigravity can only copy a session as it stands**, so a cut on them always uses a file.
 - A cut keeps every row through that turn's last one. Cutting at the chat's last turn is the same as copying it whole.
 - **A fork with no message waits.** A copied session is ready at once. Otherwise the chat has a placeholder, and the first message opens a session for whichever agent it goes to. It survives a restart and a rebuilt cache.
+- **Until something is said in it, a fork has the permission, mode, effort and fast mode the device sent**, or the chat's own when it sent none (`forking.settings`). The copied session can't say: a cut one names an earlier reply's, whose permission may be broader. A cut that ends on an earlier agent leaves out effort and fast mode, which are the later one's.
 - With another agent picked, a fork needs a message, since the note travels with one.
 - A copy is checked against its original (`SameStart`, `CheckCut`): the same kinds and texts in the same order. Ids may differ. If they don't match, the copy is deleted and the fork fails or falls back.
 - Forking a chat mid-reply works. The copy has what was saved so far, and its unfinished turn is marked interrupted.

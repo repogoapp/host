@@ -239,8 +239,9 @@ func (p *Provider) turn(ctx context.Context, proc *agentProcess, c chat, req age
 			return agent.Result{}, err
 		}
 	}
-	if id, name := proc.modelInUse(cs); id != "" {
-		_ = c.file.append(line{Type: lineModel, Model: id, ModelName: name})
+	id, name := proc.modelInUse(cs)
+	_ = c.file.append(line{Type: lineModel, Model: id, ModelName: name, Settings: session.SettingsOf(req.Config)})
+	if id != "" {
 		if err := io.ReportSession(c.id, id); err != nil {
 			return agent.Result{}, err
 		}

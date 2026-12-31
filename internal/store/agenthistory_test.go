@@ -8,6 +8,7 @@ import (
 
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/errkind"
+	"github.com/repogoapp/host/internal/session"
 )
 
 func TestAgentHistoryVisits(t *testing.T) {
@@ -92,7 +93,7 @@ func TestAgentHistoryForkAndMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := ChatID("claude:other")
-	if err := db.RecordFork(other, ForkEvent{FromChat: original}, wholeFork, time.UnixMilli(100)); err != nil {
+	if err := db.RecordFork(other, ForkEvent{FromChat: original}, session.Settings{}, wholeFork, time.UnixMilli(100)); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SyncBatch([]Entry{source(other, 3, 0)}); err != nil {

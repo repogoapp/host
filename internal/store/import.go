@@ -320,7 +320,7 @@ func (b *batch) syncEntry(e Entry, created int64, joined *history) (listed, move
 	key, started, finished := mergeTurn(turnKey, turnStarted, turnFinished, transcriptTurn(active))
 	// Only a model-bearing row from this turn can replace its live model:
 	// fresh output or a file timestamp may still accompany an older model.
-	model, modelLabel := e.Meta.Model, e.Meta.ModelLabel
+	model, modelLabel, settings := e.Meta.Model, e.Meta.ModelLabel, startsWith(rows).Or(e.Meta.Settings)
 	var modelAt int64
 	if !e.Meta.ModelAt.IsZero() {
 		modelAt = e.Meta.ModelAt.UnixMilli()
@@ -339,7 +339,7 @@ func (b *batch) syncEntry(e Entry, created int64, joined *history) (listed, move
 	if err := b.upsert.QueryRow(kind, id, e.Meta.Cwd, titleFor(e.Meta, e.Events), summaryOf(e.Events), e.Meta.Path,
 		created, e.Meta.UpdatedAt.UnixMilli(), e.Meta.SizeBytes, len(rows), chainOf(rows, len(rows)), b.now,
 		e.Meta.ContextUsed, e.Meta.ContextSize, model, modelLabel, modelAt,
-		string(e.Meta.Settings.PermissionMode), e.Meta.Settings.Mode, e.Meta.Settings.ReasoningLevel, e.Meta.Settings.FastMode,
+		string(settings.PermissionMode), settings.Mode, settings.ReasoningLevel, settings.FastMode,
 		lastMessageAt(e.Events), b.s.rev.Add(1), agentTitled, bump).Scan(&sid, &title, &searchHash); err != nil {
 		return false, false, err
 	}

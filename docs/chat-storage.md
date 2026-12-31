@@ -4,7 +4,7 @@ Read this before changing anything in `internal/store`, `internal/chatsync`, or 
 
 ## The short version
 
-- **The agents' own session files are the transcript.** Claude, Codex, Grok and Antigravity each write theirs. RepoGo reads them and never edits their messages.
+- **The agents' own session files are the transcript.** Claude and Codex write theirs; RepoGo reads them and never edits their messages. For Grok and Antigravity, RepoGo writes the chat's file itself, a line at a time (`~/.repogo/<agent>/chats/`, `agents/acp/transcript.go`).
 - **`cache.db` is a copy of those files** that can be read quickly. It can be deleted at any time and is rebuilt.
 - **`state.db` is what no agent's file says**: which sessions make up a chat, what is pinned, what is queued. It can't be rebuilt.
 - **`forks/` holds history that a fork's own session lacks.** It can't be rebuilt either.
@@ -119,7 +119,7 @@ One file per fork, `<agent>-<session id>.json`, mode 0600:
 | Table | Key | Holds | Only writer |
 | --- | --- | --- | --- |
 | `chat_marks` | alias | Resolved, pinned, parent chat, and `title` once no single agent's file can name the chat | `marks.go`, and `keepTitle` in the import |
-| `chat_events` | alias, time, type | "Forked" lines. The import places each among the rows by its time | `RecordFork` |
+| `chat_events` | alias, time, type | "Forked" lines, each with the settings the fork started with. The import places each among the rows by its time, and while one is the last row its settings win over the session's (`startsWith`) | `RecordFork` |
 | `queued_turns` | turn id | Messages waiting: the whole request as JSON, `held`, and `problem`, why it couldn't start | `SaveQueue` |
 | `chat_queues` | alias | A revision that moves with each queue change, so a device knows to fetch again | `SaveQueue` |
 | `idempotency_keys` | scope, method, key | Answers kept a day so a repeat runs once. A switch keeps its receipt here under `chats.switch_agent` | `idempotency.go` |
@@ -131,6 +131,7 @@ Switch dividers and missing-history lines are not stored in `state.db`. `assembl
 ## `cache.db`
 
 - `sessions` has one row per chat in the list, keyed by the alias. For a switched chat the row is still the first session's, but model, status and settings are the current agent's.
+- **A row's permission, mode, effort and fast mode are the last turn's, and a rebuild reads them from the chat's file.** Claude and Codex write them in theirs. Grok and Antigravity don't, so RepoGo puts them on the `model` line it writes each turn. A chat whose file has none has no permission until its next message.
 - `events` has one row per message, call, result or divider, keyed by `(sid, idx)`. `sid` can change on a rebuild; never save it elsewhere.
 - `events.chain` is the hash of every row up to and including that one. Two transcripts agree on their first *n* rows exactly when their chains agree at row *n*−1. An import uses it to rewrite only from the first row that changed, and a visit's `start_chain` and `end_chain` are the same hash.
 - `generation` goes up when rows a device holds were rewritten, so it reloads. `rev` goes up on any change worth telling it. `sync_meta.epoch` is new for each cache file, which makes devices start over.

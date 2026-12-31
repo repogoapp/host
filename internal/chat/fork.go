@@ -26,10 +26,11 @@ type Forked struct {
 }
 
 // Fork copies a chat into a new one, leaving the original and its running turn
-// alone, then sends t into the copy; nil only copies. target is the agent the
-// copy goes on with, empty for the one it ends on. after is the last turn the
-// copy keeps, empty for the chat as it stands.
-func (s *Service) Fork(ctx context.Context, id store.ChatID, by device.ID, t *Turn, target agent.Kind, after string) (Forked, error) {
+// alone, then sends t into the copy. An empty t of the user's only copies, and
+// the copy waits with t's settings. target is the agent the copy goes on
+// with, empty for the one it ends on. after is the last turn the copy keeps,
+// empty for the chat as it stands.
+func (s *Service) Fork(ctx context.Context, id store.ChatID, by device.ID, t Turn, target agent.Kind, after string) (Forked, error) {
 	id, err := s.ChatAlias(id)
 	if err != nil {
 		return Forked{}, err
@@ -38,7 +39,7 @@ func (s *Service) Fork(ctx context.Context, id store.ChatID, by device.ID, t *Tu
 		return Forked{}, err
 	}
 	defer s.use.leave(id)
-	if t != nil {
+	if t.From != nil || !t.Empty() {
 		if err := t.check(); err != nil {
 			return Forked{}, err
 		}
@@ -65,10 +66,10 @@ func (s *Service) Fork(ctx context.Context, id store.ChatID, by device.ID, t *Tu
 			}
 		}
 		flow, reason = chatswitch.ForkNew, string(target)+" can't fork its session: "+err.Error()
-		if t == nil {
+		if t.Empty() {
 			// Its first message opens a session for whichever agent it goes to.
 			s.logFork(id, flow, reason)
-			waiting, err := s.startFork(ctx, from)
+			waiting, err := s.startFork(ctx, from, t)
 			return Forked{ChatID: waiting}, err
 		}
 	}
@@ -88,7 +89,7 @@ func (s *Service) Fork(ctx context.Context, id store.ChatID, by device.ID, t *Tu
 		}
 	}
 	s.logFork(id, flow, reason)
-	return s.forkTo(ctx, from, target, copied, *t)
+	return s.forkTo(ctx, from, target, copied, t)
 }
 
 // forking is the chat a fork is made of, as it was found, up to where the
@@ -141,6 +142,17 @@ func (f forking) event() store.ForkEvent {
 	return store.ForkEvent{FromChat: f.id, MidReply: f.at.Whole() && f.info.Status.Active()}
 }
 
+// settings are what the fork starts with: t's, else the chat's own.
+func (f forking) settings(t Turn) session.Settings {
+	s := session.SettingsOf(t.Config).Or(session.Settings{PermissionMode: agent.PermissionMode(f.info.PermissionMode),
+		Mode: f.info.Mode, ReasoningLevel: f.info.ReasoningLevel, FastMode: f.info.FastMode})
+	if f.owner() != agent.Kind(f.info.Agent) {
+		// They are a later agent's.
+		s.ReasoningLevel, s.FastMode = "", nil
+	}
+	return s
+}
+
 func (s *Service) logFork(id store.ChatID, flow chatswitch.ForkFlow, reason string) {
 	if s.d.Log != nil {
 		s.d.Log.Info("fork: detected", "chat", string(id), "flow", string(flow), "reason", reason)
@@ -149,8 +161,8 @@ func (s *Service) logFork(id store.ChatID, flow chatswitch.ForkFlow, reason stri
 
 // mayStartFork is whether t can carry a chat to an agent that has to be told
 // about it: the note goes with a message, from someone who may pick agents.
-func (s *Service) mayStartFork(t *Turn) error {
-	if t == nil {
+func (s *Service) mayStartFork(t Turn) error {
+	if t.Empty() {
 		return fmt.Errorf("%w: a picked agent needs a message", errkind.ErrInvalid)
 	}
 	if !t.maySwitch() {
@@ -164,11 +176,12 @@ func (s *Service) mayStartFork(t *Turn) error {
 
 // openCopy makes copied, a session copied from the one the chat was in, a
 // chat to send into.
-func (s *Service) openCopy(from forking, copied store.ChatID, t *Turn) (Forked, error) {
+func (s *Service) openCopy(from forking, copied store.ChatID, t Turn) (Forked, error) {
 	out := Forked{ChatID: copied}
-	// Fail-soft: without it the copy only doesn't say where it began.
-	_ = s.d.Cache.RecordFork(out.ChatID, from.event(), from.at, time.Now())
-
+	// Without it the copy could run with a broader permission than the chat's.
+	if err := s.d.Cache.RecordFork(out.ChatID, from.event(), from.settings(t), from.at, time.Now()); err != nil {
+		return Forked{}, err
+	}
 	// Reads the copy in now, so the chat opens with its messages.
 	if err := s.d.Sync.ImportCopy(out.ChatID); err != nil {
 		return Forked{}, fmt.Errorf("read the forked chat: %w", err)
@@ -177,8 +190,8 @@ func (s *Service) openCopy(from forking, copied store.ChatID, t *Turn) (Forked, 
 	_ = s.setTitle(out.ChatID, forkTitle(from.info.Title))
 	// A copy made mid-turn has a turn nothing will finish.
 	_, _ = s.d.Cache.Interrupt(out.ChatID, time.Now())
-	if t != nil {
-		out.Turn, out.SendErr = s.Send(out.ChatID, *t)
+	if !t.Empty() {
+		out.Turn, out.SendErr = s.Send(out.ChatID, t)
 	}
 	return out, nil
 }
@@ -232,7 +245,7 @@ func (s *Service) dropCopy(copied store.ChatID) error {
 // forkTo makes a chat with all of from's history and hands it to target with
 // t: in copied, a session that remembers part of it, or a fresh one.
 func (s *Service) forkTo(ctx context.Context, from forking, target agent.Kind, copied store.ChatID, t Turn) (Forked, error) {
-	id, err := s.startFork(ctx, from)
+	id, err := s.startFork(ctx, from, t)
 	if err == nil {
 		var receipt store.SwitchReceipt
 		receipt, err = s.openSession(ctx, id, chatswitch.Head{Agent: id.Kind()}, target, ids.New(), t, opening{fork: true, copied: copied})
@@ -253,14 +266,14 @@ func (s *Service) forkTo(ctx context.Context, from forking, target agent.Kind, c
 }
 
 // startFork makes a chat with all of from's history and no session yet.
-func (s *Service) startFork(ctx context.Context, from forking) (store.ChatID, error) {
+func (s *Service) startFork(ctx context.Context, from forking, t Turn) (store.ChatID, error) {
 	// A reply still being written has rows the cache lacks.
 	s.d.Sync.Once(ctx)
 	h, err := s.d.Cache.WholeHistory(from.assigned, from.at)
 	if err != nil {
 		return "", err
 	}
-	like := session.Meta{Agent: from.owner(), Cwd: from.info.CWD, Title: forkTitle(from.info.Title), Model: from.info.Model}
+	like := session.Meta{Agent: from.owner(), Cwd: from.info.CWD, Title: forkTitle(from.info.Title), Model: from.info.Model, Settings: from.settings(t)}
 	return s.d.Cache.StartFork(h, like, from.event(), from.at, time.Now())
 }
 
