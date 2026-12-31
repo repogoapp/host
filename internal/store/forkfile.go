@@ -321,6 +321,20 @@ type savedHistory struct {
 	events []agent.Event
 }
 
+// end is when the fork's own agent took over from the last one in h, or 0 for
+// a chat with nothing before its first range.
+func (h *savedHistory) end() int64 {
+	if h == nil {
+		return 0
+	}
+	for i := len(h.events) - 1; i >= 0; i-- {
+		if isSwitch(h.events[i]) {
+			return h.events[i].At
+		}
+	}
+	return 0
+}
+
 // before is the history r's fork file holds: nil when the chat has none, and
 // without rows when the file is gone or can't be trusted.
 func (s *Store) before(r ChatSession) *savedHistory {
@@ -410,8 +424,11 @@ func (b *batch) forkHistory(id ChatID, e Entry) (*history, error) {
 		return nil, err
 	}
 	root := ranges[0]
-	h, err := assemble(ranges, map[ChatID]Entry{root.Session: e}, b.s.before(root))
+	h, err := assemble(ranges, map[ChatID]Entry{root.Session: e}, b.s.before(root), true)
 	if err != nil {
+		return nil, err
+	}
+	if err := b.saveBounds(id, []ChatSession{root}, ranges); err != nil {
 		return nil, err
 	}
 	if h.missing {

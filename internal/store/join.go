@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +30,9 @@ type history struct {
 	active    []agent.Event
 	missing   bool
 	switching bool
+	// fresh is whether the outgoing file is the one its cached rows came from,
+	// so rows that differ were only read another way.
+	fresh     bool
 	startedAt int64
 }
 
@@ -44,9 +48,11 @@ func (h *history) marker(r ChatSession, kind ChatEventType, payload any) {
 type visit struct {
 	events []agent.Event
 	rows   []row
+	// lost has no way left to tell its events from the rest of the file.
+	lost bool
 }
 
-func visitOf(events []agent.Event) visit { return visit{events, eventRows(events)} }
+func visitOf(events []agent.Event) visit { return visit{events: events, rows: eventRows(events)} }
 
 // holds reports whether the first n rows are the ones chain was taken over.
 func (v visit) holds(n int, chain *int64) bool {
@@ -93,15 +99,59 @@ func (v visit) follows(before visit, n int) bool {
 	return true
 }
 
+// since is the first event made at or after at. Agents only add to a session,
+// so times part its visits however its file is parsed.
+func (v visit) since(at int64) int {
+	for i, e := range v.events {
+		if e.At >= at {
+			return i
+		}
+	}
+	return len(v.events)
+}
+
+// refit finds r's events by time once the file reads another way than when
+// its bounds were saved, as after a parser change. A closed range needs the
+// file as the chat left it: what it holds now can have been added elsewhere.
+func (r *ChatSession) refit(now visit, source Entry, from, to int64, after int) (visit, bool) {
+	if r.EndIndex != nil {
+		if source.At == nil || r.EndSize == nil || source.Meta.SizeBytes < *r.EndSize {
+			return visit{}, false
+		}
+		events, err := source.At(*r.EndSize)
+		if err != nil {
+			return visit{}, false
+		}
+		now = visitOf(events)
+	}
+	start := min(r.StartIndex, len(now.rows))
+	if start > 0 && from > 0 {
+		start = now.since(from)
+	}
+	start = max(start, after)
+	if r.EndIndex != nil {
+		end := now.since(to)
+		if end < start || end == start && *r.EndIndex > r.StartIndex {
+			return visit{}, false
+		}
+		chain := chainOf(now.rows, end)
+		r.EndIndex, r.EndChain = &end, &chain
+	}
+	r.StartIndex, r.StartChain = start, chainOf(now.rows, start)
+	return now, true
+}
+
 // visits is each range's session as the chat left it, or empty where its
 // source is missing. Nothing appended to a file after a cut shows in them.
-func visits(ranges []ChatSession, sources map[ChatID]Entry) ([]visit, error) {
+// With mend, a range that no longer matches its file is refit in ranges, or
+// marked lost; without, it is ErrBoundary.
+func visits(ranges []ChatSession, sources map[ChatID]Entry, before *savedHistory, mend bool) ([]visit, error) {
 	out := make([]visit, len(ranges))
 	raw := make(map[ChatID]visit)
 	left := make(map[ChatID]visit) // each session as its last closed range read it
 	seen := make(map[ChatID]int)
 	for i, r := range ranges {
-		if r.Position != i || (r.EndIndex == nil) != (i == len(ranges)-1) || r.StartIndex < seen[r.Session] {
+		if r.Position != i || (r.EndIndex == nil) != (i == len(ranges)-1) {
 			return nil, ErrBoundary
 		}
 		source, ok := sources[r.Session]
@@ -116,21 +166,39 @@ func visits(ranges []ChatSession, sources map[ChatID]Entry) ([]visit, error) {
 			now = visitOf(source.Events)
 			raw[r.Session] = now
 		}
-		end := len(now.rows)
+		prior, returned := left[r.Session]
+		was, fits := now, true
 		if r.EndIndex != nil {
-			end = *r.EndIndex
-			if now, ok = r.asLeft(now, source); !ok {
-				return nil, fmt.Errorf("%w at position %d", ErrBoundary, i)
-			}
+			was, fits = r.asLeft(now, source)
 		}
-		before, returned := left[r.Session]
-		starts := now.holds(r.StartIndex, &r.StartChain) ||
-			returned && before.holds(r.StartIndex, &r.StartChain) && now.follows(before, r.StartIndex)
-		if r.StartIndex > end || !starts {
+		fits = fits && r.StartIndex >= seen[r.Session] && (was.holds(r.StartIndex, &r.StartChain) ||
+			returned && prior.holds(r.StartIndex, &r.StartChain) && was.follows(prior, r.StartIndex))
+		if !fits && !mend {
 			return nil, fmt.Errorf("%w at position %d", ErrBoundary, i)
 		}
-		seen[r.Session], left[r.Session] = end, now
-		out[i] = visit{now.events[:end], now.rows[:end]}
+		from, to := r.StartedAt, int64(0)
+		if i == 0 {
+			from = before.end()
+		}
+		if r.EndIndex != nil {
+			to = ranges[i+1].StartedAt
+		}
+		// Rows that match can still lack one read after them, from before the cut.
+		if !fits || mend && r.EndIndex != nil && was.since(to) > *r.EndIndex {
+			fitted := r
+			if v, ok := fitted.refit(now, source, from, to, seen[r.Session]); ok {
+				r, was, ranges[i] = fitted, v, fitted
+			} else if !fits {
+				out[i].lost = true
+				continue
+			}
+		}
+		end := len(was.rows)
+		if r.EndIndex != nil {
+			end = *r.EndIndex
+		}
+		seen[r.Session], left[r.Session] = end, was
+		out[i] = visit{events: was.events[:end], rows: was.rows[:end]}
 	}
 	return out, nil
 }
@@ -138,7 +206,7 @@ func visits(ranges []ChatSession, sources map[ChatID]Entry) ([]visit, error) {
 // VisitEvents is each range's session from its first event to the range's end,
 // as the chat shows it, for a handoff to read.
 func VisitEvents(ranges []ChatSession, sources map[ChatID]Entry) ([][]agent.Event, error) {
-	all, err := visits(ranges, sources)
+	all, err := visits(ranges, sources, nil, false)
 	if err != nil {
 		return nil, err
 	}
@@ -151,9 +219,10 @@ func VisitEvents(ranges []ChatSession, sources map[ChatID]Entry) ([][]agent.Even
 
 // Bounds refer to the parsed native file, before host markers or scoped ids.
 // before is a fork's history from before its own first range, if it has one.
-func assemble(ranges []ChatSession, sources map[ChatID]Entry, before *savedHistory) (history, error) {
+// mend is visits'.
+func assemble(ranges []ChatSession, sources map[ChatID]Entry, before *savedHistory, mend bool) (history, error) {
 	var h history
-	each, err := visits(ranges, sources)
+	each, err := visits(ranges, sources, before, mend)
 	if err != nil {
 		return history{}, err
 	}
@@ -192,7 +261,7 @@ func assemble(ranges []ChatSession, sources map[ChatID]Entry, before *savedHisto
 			h.marker(r, ChatEventSwitch, payload)
 		}
 		source, ok := sources[r.Session]
-		if !ok {
+		if !ok || each[i].lost {
 			if r.EmptyRange() {
 				continue
 			}
@@ -295,14 +364,18 @@ func (s *Store) SyncJoined(id ChatID, position int, sources map[ChatID]Entry) er
 	if position < 1 || len(ranges) != position+1 {
 		return chatswitch.ErrStale
 	}
-	return b.writeHistory(ranges, sources, false)
+	return b.writeHistory(id, ranges, sources, false, false)
 }
 
-func (b *batch) writeHistory(ranges []ChatSession, sources map[ChatID]Entry, switching bool) error {
+func (b *batch) writeHistory(id ChatID, ranges []ChatSession, sources map[ChatID]Entry, switching, fresh bool) error {
 	root := ranges[0]
 	before := b.s.before(root)
-	h, err := assemble(ranges, sources, before)
+	saved := slices.Clone(ranges)
+	h, err := assemble(ranges, sources, before, !switching)
 	if err != nil {
+		return err
+	}
+	if err := b.saveBounds(id, saved, ranges); err != nil {
 		return err
 	}
 	if h.missing {
@@ -329,7 +402,7 @@ func (b *batch) writeHistory(ranges []ChatSession, sources map[ChatID]Entry, swi
 	if err := h.checkIDs(); err != nil {
 		return err
 	}
-	h.switching = switching
+	h.switching, h.fresh = switching, fresh
 	if h.entry.Meta.Title, err = keptTitle(b.tx, root.Session); err != nil {
 		return err
 	}
@@ -435,7 +508,7 @@ func (s *Store) HeadUnchanged(ranges []ChatSession, e Entry) (bool, error) {
 		return false, err
 	}
 	head := ranges[len(ranges)-1]
-	h, err := assemble(ranges, map[ChatID]Entry{head.Session: e}, s.before(ranges[0]))
+	h, err := assemble(ranges, map[ChatID]Entry{head.Session: e}, s.before(ranges[0]), false)
 	if errors.Is(err, ErrBoundary) {
 		return false, nil
 	}

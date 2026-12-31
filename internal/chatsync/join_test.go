@@ -234,8 +234,9 @@ func TestLateReportAfterReturning(t *testing.T) {
 	h.check("launched", "audit this", "asked the other agent", "back to Claude", "asked it again")
 }
 
-// Only a rewrite the file itself explains is let through.
-func TestRewrittenClosedSessionStillRefused(t *testing.T) {
+// The file is the transcript: a closed session edited in place is shown as it
+// reads now, without what was added to it since, and the chat goes on.
+func TestRewrittenClosedSessionIsFollowed(t *testing.T) {
 	h := openLateReport(t)
 	data, err := os.ReadFile(h.claude)
 	if err != nil {
@@ -244,11 +245,10 @@ func TestRewrittenClosedSessionStillRefused(t *testing.T) {
 	if err := os.WriteFile(h.claude, []byte(strings.Replace(string(data), "audit this", "audit that", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	h.append(h.claude, claudeLine("late", "asked outside the chat"))
 	h.append(h.other, "asked it again")
-	if stats := h.sync.once(t.Context(), 64); stats.errors != 1 {
-		t.Fatalf("a rewritten range was taken: %+v", stats)
-	}
-	h.check("launched", "audit this", "asked the other agent")
+	h.sweep()
+	h.check("launched", "audit that", "asked the other agent", "asked it again")
 }
 
 // Claude's sidecar never says a subagent ended, so its record must not hold

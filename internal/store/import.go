@@ -288,7 +288,7 @@ func (b *batch) syncEntry(e Entry, created int64, joined *history) (listed, move
 		}
 	}
 	if joined != nil {
-		if joined.switching && (keep < oldCount || oldCount != len(rows)-len(active)-1) {
+		if joined.switching && !joined.fresh && (keep < oldCount || oldCount != len(rows)-len(active)-1) {
 			return false, false, ErrBoundary
 		}
 		moved = moved || keep != oldCount || len(rows) != oldCount

@@ -246,11 +246,14 @@ func TestJoinedRefreshAndRecovery(t *testing.T) {
 		t.Fatal("rewrite not detected")
 	}
 	a.Events[5].Text = "unexpected"
-	if err := db.SyncJoined(id, 1, src); !errors.Is(err, ErrBoundary) {
-		t.Fatalf("boundary rewrite: %v", err)
+	b.Events = append(b.Events, agent.Event{Kind: agent.EventText, Text: "after the rewrite"})
+	b.Meta.SizeBytes++
+	src[second] = b
+	if err := db.SyncJoined(id, 1, src); err != nil {
+		t.Fatalf("a rewritten closed session stopped its chat: %v", err)
 	}
-	if read().Events[5].Text == "unexpected" {
-		t.Fatal("rewritten closed row leaked")
+	if got := read(); got.Events[5].Text == "unexpected" || got.Events[len(got.Events)-1].Text != "after the rewrite" {
+		t.Fatal("rewritten closed row leaked, or the new reply is missing")
 	}
 	delete(src, original)
 	if n, err := db.Prune(nil); err != nil || n != 0 {
@@ -259,7 +262,7 @@ func TestJoinedRefreshAndRecovery(t *testing.T) {
 	if err := db.SyncJoined(id, 1, src); err != nil {
 		t.Fatal(err)
 	}
-	if read().EventCount != 207 {
+	if read().EventCount != 208 {
 		t.Fatal("lost cached rows")
 	}
 	db = rebuildCache(t, db, dir)
@@ -267,7 +270,7 @@ func TestJoinedRefreshAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := read()
-	if len(page.Events) != 88 || !strings.Contains(page.Events[0].Text, string(ChatEventMissing)) || page.Events[87].Text != "newest" {
+	if len(page.Events) != 89 || !strings.Contains(page.Events[0].Text, string(ChatEventMissing)) || page.Events[88].Text != "after the rewrite" {
 		t.Fatal("missing history not marked")
 	}
 	checkChatCountsForRanges(t, db, 2)
@@ -426,16 +429,13 @@ func TestEmptyHeadAfterCacheRebuild(t *testing.T) {
 	}
 }
 
-// Coming back to a session is refused when its earlier rows changed in more
-// than a late result, even though the file still proves the old cut.
-func TestReturnRefusesAChangedPrefix(t *testing.T) {
-	for name, tc := range map[string]struct {
-		change func([]agent.Event)
-		want   error
-	}{
-		"late result":  {func(e []agent.Event) { e[3].Tool = &agent.ToolCall{CallID: "same", Output: "reported"} }, nil},
-		"other call":   {func(e []agent.Event) { e[3].Tool = &agent.ToolCall{CallID: "other", Output: "reported"} }, ErrBoundary},
-		"message text": {func(e []agent.Event) { e[5].Text += " and more" }, ErrBoundary},
+// An agent that has the chat again goes on in it whatever became of the rows
+// before it left, which the chat still shows as they were.
+func TestReturnGoesOnAfterAChangedPrefix(t *testing.T) {
+	for name, change := range map[string]func([]agent.Event){
+		"late result":  func(e []agent.Event) { e[3].Tool = &agent.ToolCall{CallID: "same", Output: "reported"} },
+		"other call":   func(e []agent.Event) { e[3].Tool = &agent.ToolCall{CallID: "other", Output: "reported"} },
+		"message text": func(e []agent.Event) { e[5].Text += " and more" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			db := newStore(t)
@@ -446,9 +446,9 @@ func TestReturnRefusesAChangedPrefix(t *testing.T) {
 				t.Fatal(err)
 			}
 			now := then
-			now.Events = append(slices.Clone(then.Events), agent.Event{Kind: agent.EventUserMessage, Text: "back again"})
+			now.Events = append(slices.Clone(then.Events), agent.Event{Kind: agent.EventUserMessage, Text: "back again", At: 700})
 			now.Meta.SizeBytes++
-			tc.change(now.Events)
+			change(now.Events)
 			now.At = func(size int64) ([]agent.Event, error) {
 				if size != then.Meta.SizeBytes {
 					t.Fatalf("read at %d", size)
@@ -456,8 +456,20 @@ func TestReturnRefusesAChangedPrefix(t *testing.T) {
 				return then.Events, nil
 			}
 			src[original] = now
-			if err := db.SyncJoined(id, 2, src); !errors.Is(err, tc.want) {
-				t.Fatalf("sync: %v, want %v", err, tc.want)
+			before, err := db.Messages(original, 0, 500)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.SyncJoined(id, 2, src); err != nil {
+				t.Fatal(err)
+			}
+			after, err := db.Messages(original, 0, 500)
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := len(after.Events) - 1
+			if last != len(before.Events) || !slices.Equal(after.Events[:last], before.Events) || after.Events[last].Text != "back again" {
+				t.Fatalf("%d rows, then %d ending %q", len(before.Events), len(after.Events), after.Events[last].Text)
 			}
 		})
 	}

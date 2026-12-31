@@ -321,8 +321,10 @@ func (s *Store) CommitSwitch(id ChatID, expected chatswitch.Head, target ChatID,
 	}
 	now := chatswitch.State{Head: chatswitch.Head{Agent: last.Session.Kind(), Position: last.Position}}
 	var cwd, fromModel string
-	err = b.tx.QueryRow(`SELECT status,cwd,model,EXISTS(SELECT 1 FROM state.queued_turns WHERE chat_id=?)
-		FROM sessions WHERE agent=? AND session_id=?`, first, first.Kind(), first.SessionID()).Scan(&now.Status, &cwd, &fromModel, &now.Queued)
+	var cached Fingerprint
+	err = b.tx.QueryRow(`SELECT status,cwd,model,updated_at,size_bytes,EXISTS(SELECT 1 FROM state.queued_turns WHERE chat_id=?)
+		FROM sessions WHERE agent=? AND session_id=?`, first, first.Kind(), first.SessionID()).
+		Scan(&now.Status, &cwd, &fromModel, &cached.UpdatedAt, &cached.SizeBytes, &now.Queued)
 	if err == sql.ErrNoRows {
 		return ErrNotFound
 	}
@@ -395,7 +397,23 @@ func (s *Store) CommitSwitch(id ChatID, expected chatswitch.Head, target ChatID,
 		}
 	}
 	s.hasJoined.Store(true)
-	return b.writeHistory(ranges, sources, true)
+	return b.writeHistory(id, ranges, sources, true, Unchanged(cached, out.Meta))
+}
+
+// saveBounds keeps the ranges visits refit, so everything that reads a chat's
+// ranges agrees with its files again.
+func (b *batch) saveBounds(id ChatID, saved, ranges []ChatSession) error {
+	for i, r := range ranges {
+		was := saved[i]
+		if r.StartIndex == was.StartIndex && r.StartChain == was.StartChain && r.EndChain == was.EndChain {
+			continue
+		}
+		if _, err := b.tx.Exec(`UPDATE state.chat_sessions SET start_idx=?,start_chain=?,end_idx=?,end_chain=? WHERE chat_id=? AND position=?`,
+			r.StartIndex, r.StartChain, r.EndIndex, r.EndChain, id, r.Position); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // WatchSource resolves one drawer row without loading other conversations.
