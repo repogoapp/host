@@ -336,6 +336,61 @@ var permissionRank = map[agent.PermissionMode]int{
 	"": 0, agent.PermissionApprovalRequired: 0, agent.PermissionAutoAcceptEdits: 1, agent.PermissionFullAccess: 2,
 }
 
+// checkIn is check for a turn into the chat id: what an agent leaves unnamed
+// stays the chat's own, up to the sender's. In its own chat, a fork's, those
+// are one, and check takes the sender's.
+func (s *Service) checkIn(id store.ChatID, t *Turn) error {
+	if t.From != nil && t.From.ChatID != string(id) {
+		own, err := s.permissions(id)
+		if err != nil {
+			return err
+		}
+		if t.Config.PermissionMode == "" {
+			t.Config.PermissionMode = narrower(own.PermissionMode, t.From.Config.PermissionMode)
+		}
+		// A sender in plan mode has check set it.
+		if t.Config.Mode == "" && own.Mode == "plan" {
+			t.Config.Mode = "plan"
+		}
+	}
+	return t.check()
+}
+
+// permissions is the chat's own permission and mode: the narrowest of its
+// row's and its running and waiting turns'. A waiting turn may be removed or
+// held, so one broader than the chat raises nothing until it runs.
+func (s *Service) permissions(id store.ChatID) (agent.TurnConfig, error) {
+	info, err := s.d.Cache.Info(id)
+	if err != nil {
+		return agent.TurnConfig{}, err
+	}
+	own := agent.TurnConfig{PermissionMode: agent.PermissionMode(info.PermissionMode), Mode: info.Mode}
+	for _, turn := range s.d.Sender.List() {
+		if turn.ChatID != string(id) || turn.State != agent.StateQueued && turn.State != agent.StateRunning {
+			continue
+		}
+		if turn.Config.PermissionMode != "" {
+			own.PermissionMode = narrower(own.PermissionMode, turn.Config.PermissionMode)
+		}
+		if turn.Config.Mode == "plan" {
+			own.Mode = "plan"
+		}
+	}
+	return own, nil
+}
+
+// narrower is the lesser of two permissions. An empty or unfamiliar one asks
+// first, named so that no agent's own default stands in for it.
+func narrower(a, b agent.PermissionMode) agent.PermissionMode {
+	if permissionRank[b] < permissionRank[a] {
+		a = b
+	}
+	if permissionRank[a] == 0 {
+		return agent.PermissionApprovalRequired
+	}
+	return a
+}
+
 // CapConfig keeps a turn an agent sends within the caller's own: an unset
 // permission or mode takes the caller's, and a broader one is refused.
 func CapConfig(cfg *agent.TurnConfig, caller agent.TurnConfig) error {
@@ -463,7 +518,7 @@ func (s *Service) send(id store.ChatID, t Turn, steer bool, expected *chatswitch
 		t.Prompt = text
 		steer = steer || t.From == nil
 	}
-	if err := t.check(); err != nil {
+	if err := s.checkIn(id, &t); err != nil {
 		return agent.TurnStatus{}, false, err
 	}
 	// Cwd and agent come from the chat, never the caller; that is why this is

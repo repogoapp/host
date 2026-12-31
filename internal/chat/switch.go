@@ -268,9 +268,11 @@ func (s *Service) openSession(ctx context.Context, id store.ChatID, expected cha
 	if strings.TrimSpace(key) == "" {
 		return result, errkind.ErrInvalid
 	}
+	// The key is for the turn as asked, as SendPicked looks it up.
+	asked := t
 	// A queued turn passed this check with its uploads, which are saved paths by now.
 	if how.queued == nil {
-		if err := t.check(); err != nil {
+		if err := s.checkIn(id, &t); err != nil {
 			return result, err
 		}
 	}
@@ -283,7 +285,7 @@ func (s *Service) openSession(ctx context.Context, id store.ChatID, expected cha
 	if err != nil {
 		return result, err
 	}
-	k, err := switchKey(assigned, target, key, t)
+	k, err := switchKey(assigned, target, key, asked)
 	if err != nil {
 		return result, err
 	}

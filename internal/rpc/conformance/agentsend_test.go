@@ -111,6 +111,12 @@ func TestAgentPicksAgent(t *testing.T) {
 			t.Errorf("%s: got %v, want refused", name, err)
 		}
 	}
+	// Only the user copies a chat without a message, which nothing would cap.
+	onPhone := from(nil)
+	onPhone.Device = "phone"
+	if err := send(onPhone, `{"chat_id":"claude:first","fork":true}`); !errors.Is(err, errkind.ErrInvalid) {
+		t.Errorf("an agent's fork with no message: %v", err)
+	}
 	if err := send(from(nil), `{"chat_id":"claude:first","agent":"nobody","turn":{"prompt":"hi"}}`); err == nil || !strings.Contains(err.Error(), "nobody") {
 		t.Errorf("unknown agent: %v", err)
 	}
@@ -118,7 +124,7 @@ func TestAgentPicksAgent(t *testing.T) {
 		t.Fatalf("a refused pick switched the chat to %s", got)
 	}
 
-	if err := send(from(nil), `{"target":{"chat_id":"claude:first"},"agent":"codex","turn":{"prompt":"take over"}}`); err != nil {
+	if err := send(from(nil), `{"target":{"chat_id":"claude:first"},"agent":"codex","turn":{"prompt":"take over","config":{"permission_mode":"`+string(agent.PermissionAutoAcceptEdits)+`"}}}`); err != nil {
 		t.Fatal(err)
 	}
 	settle()
@@ -128,15 +134,17 @@ func TestAgentPicksAgent(t *testing.T) {
 	if current() != agent.KindCodex || ran.Prompt != "take over" || ran.Handoff == nil || ran.Config.PermissionMode != agent.PermissionAutoAcceptEdits || ran.App != "" {
 		t.Fatalf("on %s, ran %+v", current(), ran)
 	}
-	// Without a pick, the message goes to whoever has the chat now.
-	if err := send(from(nil), `{"chat_id":"claude:first","turn":{"prompt":"and then"}}`); err != nil {
+	// Without a pick, the message goes to whoever has the chat now, with the
+	// permission the chat has, though the sender's is broader.
+	full := from(func(c *rpc.AgentCaller) { c.PermissionMode = string(agent.PermissionFullAccess) })
+	if err := send(full, `{"chat_id":"claude:first","turn":{"prompt":"and then"}}`); err != nil {
 		t.Fatal(err)
 	}
 	settle()
 	b.mu.Lock()
 	ran = b.last
 	b.mu.Unlock()
-	if ran.Prompt != "and then" || ran.SessionID != "another" || ran.Handoff != nil {
+	if ran.Prompt != "and then" || ran.SessionID != "another" || ran.Handoff != nil || ran.Config.PermissionMode != agent.PermissionAutoAcceptEdits {
 		t.Fatalf("follow-up ran %+v", ran)
 	}
 

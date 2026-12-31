@@ -458,6 +458,70 @@ func TestAnUnsetCallerSendsAtTheStrictestPermission(t *testing.T) {
 	}
 }
 
+// What an agent leaves unnamed stays the chat's own, up to the agent's; naming
+// one sets it, up to the agent's too.
+func TestAnAgentsSendKeepsTheChatsPermission(t *testing.T) {
+	const ask, edits, full = agent.PermissionApprovalRequired, agent.PermissionAutoAcceptEdits, agent.PermissionFullAccess
+	cfg := func(p agent.PermissionMode, mode string) agent.TurnConfig {
+		return agent.TurnConfig{PermissionMode: p, Mode: mode}
+	}
+	turn := func(id string, state agent.TurnState, c agent.TurnConfig) agent.TurnStatus {
+		return agent.TurnStatus{ChatID: id, State: state, Config: c}
+	}
+	const id = "codex:sess-1"
+	for name, c := range map[string]struct {
+		own, sender, named, want agent.TurnConfig
+		live                     []agent.TurnStatus
+		denied                   bool
+	}{
+		"below the sender":      {own: cfg(ask, "agent"), sender: cfg(full, ""), want: cfg(ask, "")},
+		"at the sender's":       {own: cfg(full, "agent"), sender: cfg(full, ""), want: cfg(full, "")},
+		"above the sender":      {own: cfg(full, "agent"), sender: cfg(edits, ""), want: cfg(edits, "")},
+		"raised to the sender":  {own: cfg(ask, "agent"), sender: cfg(edits, ""), named: cfg(edits, ""), want: cfg(edits, "")},
+		"lowered":               {own: cfg(full, "agent"), sender: cfg(full, ""), named: cfg(ask, ""), want: cfg(ask, "")},
+		"raised past it":        {own: cfg(full, "agent"), sender: cfg(edits, ""), named: cfg(full, ""), denied: true},
+		"none known":            {sender: cfg(full, ""), want: cfg(ask, "")},
+		"in plan mode":          {own: cfg(full, "plan"), sender: cfg(full, ""), want: cfg(full, "plan")},
+		"taken out of plan":     {own: cfg(full, "plan"), sender: cfg(full, ""), named: cfg("", "agent"), want: cfg(full, "agent")},
+		"a sender in plan mode": {own: cfg(full, "agent"), sender: cfg(full, "plan"), want: cfg(full, "plan")},
+		"unfamiliar":            {own: cfg("auto", "agent"), sender: cfg(full, ""), want: cfg(ask, "")},
+		"behind a narrower turn": {own: cfg(full, "agent"), sender: cfg(full, ""), want: cfg(ask, ""), live: []agent.TurnStatus{
+			turn(id, agent.StateRunning, cfg(full, "")), turn(id, agent.StateQueued, cfg(ask, "")),
+		}},
+		// It may be held or removed, and then this one runs without it.
+		"behind a broader turn": {own: cfg(ask, "agent"), sender: cfg(full, ""), want: cfg(ask, ""), live: []agent.TurnStatus{
+			turn(id, agent.StateQueued, cfg(full, "")),
+		}},
+		"behind a plan": {own: cfg(full, "agent"), sender: cfg(full, ""), want: cfg(full, "plan"), live: []agent.TurnStatus{
+			turn(id, agent.StateQueued, cfg("", "plan")),
+		}},
+		"not from other turns": {own: cfg(full, "agent"), sender: cfg(full, ""), want: cfg(full, ""), live: []agent.TurnStatus{
+			turn(id, agent.StateDone, cfg(ask, "plan")), turn("codex:other", agent.StateQueued, cfg(ask, "plan")),
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, rec, _ := newService(t, agent.KindCodex)
+			if err := svc.Cache.Sync(session.Meta{
+				Agent: agent.KindCodex, ID: "sess-1", Cwd: "/tmp/project", UpdatedAt: time.UnixMilli(2000), SizeBytes: 2,
+				Settings: session.Settings{PermissionMode: c.own.PermissionMode, Mode: c.own.Mode},
+			}, []agent.Event{{Kind: agent.EventText, Text: "hi"}}); err != nil {
+				t.Fatal(err)
+			}
+			rec.live = c.live
+			_, err := svc.Send(id, chat.Turn{Prompt: "go on", Config: c.named, From: &chat.Caller{ChatID: "claude:other", Config: c.sender}})
+			if c.denied {
+				if !errors.Is(err, errkind.ErrDenied) || rec.n != 0 {
+					t.Fatalf("err %v after %d turns, want ErrDenied and none", err, rec.n)
+				}
+				return
+			}
+			if got := cfg(rec.last.Config.PermissionMode, rec.last.Config.Mode); err != nil || got != c.want {
+				t.Fatalf("ran with %+v, err %v; want %+v", got, err, c.want)
+			}
+		})
+	}
+}
+
 // A steer lands in a turn that is already running, under that turn's own
 // permission: an agent's would run its words with more than it was given.
 func TestOnlyADeviceSteers(t *testing.T) {
@@ -529,7 +593,7 @@ func TestBtwSteersWithoutThePrefix(t *testing.T) {
 func TestATurnRunsAsItsSender(t *testing.T) {
 	svc, rec, _ := newService(t, agent.KindClaude)
 	app := &chat.Caller{App: "app-1", Config: agent.TurnConfig{PermissionMode: agent.PermissionAutoAcceptEdits}}
-	if _, err := svc.Send("claude:sess-1", chat.Turn{Prompt: "check the build", From: app}); err != nil {
+	if _, err := svc.Send("claude:sess-1", chat.Turn{Prompt: "check the build", Config: app.Config, From: app}); err != nil {
 		t.Fatal(err)
 	}
 	if rec.last.App != "app-1" || rec.last.Config.PermissionMode != agent.PermissionAutoAcceptEdits {

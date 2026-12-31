@@ -35,6 +35,8 @@ An older host **ignores** fields it doesn't know and does something else. So cli
 
 `Turn.maySwitch` decides, along with the checks in `rpc/chats`. An agent is told the chat is busy and never queues a switch, because it could take over a chat long after the user moved on.
 
+An agent may set the chat's permission up to its own level, and a broader one is refused. Naming none keeps the chat's own, lowered to the sender's when the chat's is above it, and a chat in plan mode stays there. The chat's own is the narrowest of its row's and its running and waiting messages', so a message that is held or removed raises nothing (`Service.checkIn`). A new chat with none named takes the sender's.
+
 ## What the next agent is told
 
 `chatswitch.BuildContext` builds the note from the visits the agent missed.

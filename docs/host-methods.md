@@ -583,7 +583,7 @@ Result:
 
 ## `chats.send`
 
-Tool (write): Send a message to a chat, or start one with it. target.chat_id is a chat there is: the message starts a turn, or queues behind the running one; steer adds it to the running turn where the agent allows it, and agent hands an idle chat to a different agent, which reads what came before. fork sends it into a new copy of that chat instead, your own chat included, on agent if you name one; the answer's chat_id is the copy, a normal chat for the user. target.cwd starts a new chat in that project with agent. Started by an agent, it runs under the calling chat, out of the drawer, with no broader permissions; child false opens a normal chat for the user instead.
+Tool (write): Send a message to a chat, or start one with it. target.chat_id is a chat there is: the message starts a turn, or queues behind the running one; steer adds it to the running turn where the agent allows it, and agent hands an idle chat to a different agent, which reads what came before. fork sends it into a new copy of that chat instead, your own chat included, on agent if you name one; the answer's chat_id is the copy, a normal chat for the user. An existing chat keeps its own permission_mode and mode unless you name one; yours is the most you can give it. target.cwd starts a new chat in that project with agent. Started by an agent, it runs under the calling chat, out of the drawer, with no broader permissions; child false opens a normal chat for the user instead.
 
 Params:
 

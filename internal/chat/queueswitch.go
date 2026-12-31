@@ -25,7 +25,7 @@ func (s *Service) queue(id store.ChatID, t Turn, target agent.Kind) (agent.TurnS
 	if !ok {
 		return agent.TurnStatus{}, errkind.ErrUnavailable
 	}
-	if err := t.check(); err != nil {
+	if err := s.checkIn(id, &t); err != nil {
 		return agent.TurnStatus{}, err
 	}
 	info, err := s.d.Cache.Info(id)

@@ -40,7 +40,7 @@ func (s *Service) Fork(ctx context.Context, id store.ChatID, by device.ID, t Tur
 	}
 	defer s.use.leave(id)
 	if t.From != nil || !t.Empty() {
-		if err := t.check(); err != nil {
+		if err := s.checkIn(id, &t); err != nil {
 			return Forked{}, err
 		}
 	}
