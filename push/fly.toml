@@ -1,0 +1,50 @@
+# RepoGo's push service: hosts send each notification here as one signed
+# request. Fly's proxy ends TLS; what a push says is sealed for the phone.
+# Deploy from apps/host: fly deploy -c push/fly.toml --ha=false
+# Secrets, the same values as the relay's (see .env.relay.example at the
+# root): APNS_AUTH_KEY, APNS_KEY_ID, APNS_TEAM_ID, APPLE_BUNDLE_ID,
+# FCM_SERVICE_ACCOUNT, PLAY_CERT_SHA256, FCM_TRUSTED_DEVICES.
+app = "repogo-push"
+primary_region = "iad"
+# Time to finish the pushes already taken.
+kill_signal = "SIGTERM"
+kill_timeout = "20s"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PUSH_NAME = "push.repogo.app"
+
+# Which Android grants Google has vouched for: it checks each only once.
+[mounts]
+  source = "push_data"
+  destination = "/data"
+
+[deploy]
+  # The rate limits are in memory and the volume pins the machine, so there is
+  # exactly one; hosts try again while a deploy replaces it.
+  strategy = "immediate"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 400
+    hard_limit = 500
+
+[[http_service.checks]]
+  grace_period = "5s"
+  interval = "15s"
+  timeout = "2s"
+  method = "GET"
+  path = "/healthz"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

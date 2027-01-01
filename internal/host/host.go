@@ -76,11 +76,13 @@ type Config struct {
 	Port            int
 	Token, ServerID string
 	// Relay, when set (host:port, as h.repogo.app:443), is the relay phones
-	// reach this host through over pinned TLS, and the one holding the APNs
-	// key that pushes go out through.
+	// reach this host through over pinned TLS.
 	Relay string
 	// RelayRoots verifies the relay's certificate; nil uses the system's.
 	RelayRoots *x509.CertPool
+	// PushURL, when set (as https://push.repogo.app), is the push service
+	// notifications and Live Activities go out through; empty sends none.
+	PushURL string
 	// DirectPort, with a relay, is where phones also reach this host straight,
 	// on the addresses below; zero serves neither.
 	DirectPort int
@@ -173,9 +175,11 @@ type Host struct {
 
 	srv *wsserver.Server
 	// Set in New only when there is a relay: the host's TLS key phones pin,
-	// the link to the relay, and the pushes that go out on it.
-	hostTLS    *hosttls.Keys
-	relay      *passthrough.Listener
+	// and the link to the relay.
+	hostTLS *hosttls.Keys
+	relay   *passthrough.Listener
+	// Nil without a push service (Config.PushURL), as alerts and activities are.
+	pushes     push.Sender
 	alerts     *push.Notifier
 	activities *liveactivity.Driver
 	// What a phone should dial, the relay when there is one; set once listening.
@@ -295,8 +299,10 @@ func (h *Host) Start() {
 		if h.cfg.DirectPort != 0 && h.cfg.LAN {
 			h.spawn(func(ctx context.Context) { h.serveDirect(ctx, "lan", hostinfo.LANIP, h.info.SetLAN) })
 		}
+	}
+	if h.pushes != nil {
 		h.spawn(func(ctx context.Context) { h.activities.Run(ctx) })
-		h.spawn(func(ctx context.Context) { h.Services.Activities.Run(ctx, push.Logged(h.relay, h.log)) })
+		h.spawn(func(ctx context.Context) { h.Services.Activities.Run(ctx, h.pushes) })
 	}
 }
 
@@ -498,13 +504,12 @@ func everyMinute(ctx context.Context, ticks ...func(context.Context, time.Time))
 	}
 }
 
-// remind pushes a reminder come due to the phones, where there's a relay
-// to push through.
+// remind pushes a reminder come due to the phones, where there's a push
+// service to send it.
 func (h *Host) remind(ctx context.Context, a reminder.Alert) {
-	if h.alerts == nil {
-		return
+	if h.alerts != nil {
+		go h.alerts.Reminder(ctx, a)
 	}
-	h.alerts.Reminder(ctx, a)
 }
 
 // shutdownGrace bounds how long Close waits for loopback requests in flight.

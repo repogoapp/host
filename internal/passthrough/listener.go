@@ -94,7 +94,8 @@ func (l *Listener) Linked() bool {
 	return l.out != nil
 }
 
-// Push asks the relay to deliver req through APNs or FCM. A refusal is a
+// Push is how hosts up to 0.1.60 send a push; it stays so the tests cover the
+// relay's side for them. It delivers req through APNs or FCM. A refusal is a
 // *jsonrpc.Error with the relay's code; CodeNotFound is a dead token.
 func (l *Listener) Push(ctx context.Context, req pushgate.PushRequest) error {
 	reply := make(chan relayLine, 1)

@@ -436,3 +436,26 @@ func TestRegisterStepsPushByKey(t *testing.T) {
 		t.Errorf("steps start %+v", p.StepsStart)
 	}
 }
+
+// Play Integrity evidence saved before the push service was spent on the
+// relay, so hello reports none and the phone sends it again.
+func TestEvidenceTheRelayUsedIsAskedForAgain(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "device.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	phone := addPhone(t, s, "Phone")
+	target := phone.GrantPush(s.Identity().ID, PushTarget{Service: PushFCM, Token: "a1b2", Integrity: "evidence"})
+	if err := s.updatePush(phone.ID, func(p *Peer) { p.Push = &target }); err != nil {
+		t.Fatal(err)
+	}
+	if held := s.HeldPush(phone.ID); len(held) != 1 || held[0].Integrity {
+		t.Fatalf("held from before = %+v, want no evidence", held)
+	}
+	if err := s.RegisterPush(phone.ID, "", target); err != nil {
+		t.Fatal(err)
+	}
+	if held := s.HeldPush(phone.ID); len(held) != 1 || !held[0].Integrity {
+		t.Fatalf("held since = %+v, want evidence", held)
+	}
+}

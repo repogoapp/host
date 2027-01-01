@@ -21,8 +21,12 @@ import (
 )
 
 // defaultRelay is RepoGo's relay: phones reach the host through it over the
-// host's pinned TLS, and pushes go out through it.
+// host's pinned TLS.
 const defaultRelay = "h.repogo.app:443"
+
+// defaultPush is RepoGo's push service: each notification goes to it as one
+// HTTPS request, with nothing held open.
+const defaultPush = "https://push.repogo.app"
 const defaultPairHost = "https://repogo.app"
 
 func main() {

@@ -1,6 +1,6 @@
 # Sealed pushes
 
-Every push the host sends is sealed for the phone it goes to: alerts, Live Activities (iOS) and Live Updates (Android). RepoGo's relay, Apple and Google pass ciphertext, and a phone that sent no key gets nothing. `internal/pushseal` seals; the iOS and Android apps open. `internal/pushseal/testdata/vectors.json` pins exact outputs for their tests.
+Every push the host sends is sealed for the phone it goes to: alerts, Live Activities (iOS) and Live Updates (Android). RepoGo's push service (its relay, for older hosts), Apple and Google pass ciphertext, and a phone that sent no key gets nothing. `internal/pushseal` seals; the iOS and Android apps open. `internal/pushseal/testdata/vectors.json` pins exact outputs for their tests.
 
 ## The key
 

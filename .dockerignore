@@ -1,8 +1,9 @@
-# Only the Go source the relay and tunnel gateway images build from.
+# Only the Go source the relay, push service and tunnel gateway images build from.
 *
 !go.mod
 !go.sum
 !hrelay
+!push
 !tunnelgateway
 !tunnelwire
 !internal

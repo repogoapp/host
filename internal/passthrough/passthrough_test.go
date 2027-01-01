@@ -504,20 +504,3 @@ func TestHeldStreamsDoNotFillTheWaitingCap(t *testing.T) {
 	}
 	resp.Body.Close()
 }
-
-// One machine is usually handed an IPv6 /64 whole, so the per-address cap
-// counts the /64; IPv4, and IPv4 written as IPv6, count per address.
-func TestAddressKeyCountsAnIPv6PrefixAsOne(t *testing.T) {
-	for in, want := range map[string]string{
-		"2001:db8:1:2::1":      "2001:db8:1:2::/64",
-		"2001:db8:1:2:ffff::9": "2001:db8:1:2::/64",
-		"2001:db8:1:3::1":      "2001:db8:1:3::/64",
-		"203.0.113.9":          "203.0.113.9",
-		"::ffff:203.0.113.9":   "::ffff:203.0.113.9",
-		"not an address":       "not an address",
-	} {
-		if got := addressKey(in); got != want {
-			t.Errorf("addressKey(%q) = %q, want %q", in, got, want)
-		}
-	}
-}

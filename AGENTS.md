@@ -3,9 +3,9 @@
 Applies to everything in this repo. Checked out as `apps/host` inside the RepoGo
 app repo, that repo's root `AGENTS.md` and internal notes apply too.
 
-One Go module (`github.com/repogoapp/host`): the `repogo` host binary and the two hosted
-services, the relay (`hrelay`) and the tunnel gateway (`tunnelgateway`). `README.md` is the
-public, customer-facing page. No hosted database and two small services are the point; keep
+One Go module (`github.com/repogoapp/host`): the `repogo` host binary and the three hosted
+services, the relay (`hrelay`), the push service (`push`) and the tunnel gateway (`tunnelgateway`). `README.md` is the
+public, customer-facing page. No hosted database and three small services are the point; keep
 it that way.
 
 ## Never
@@ -70,7 +70,8 @@ them; comments explain why, in one line, only where it isn't obvious.
 | `jsonrpc`, `handshake`, `wirecodec`, `tunnelwire` | Wire structs, codes and the per-message codec, no other behaviour; `tunnelwire` is what the host and the tunnel gateway say to each other | any import |
 | `chatwire`, `wirejson` | What leaves the host: a chat's transcript as the phone receives it, and required arrays at JSON boundaries | parsing transcripts |
 | `wsserver`, `wsconn`, `passthrough`, `hosttls`, `redial`, `hostclient`, `api` | Move bytes: server (and its `/stream` media sockets, direct or through the relay), shared WebSocket connection, the relay that pipes phones' TLS and the host's link to it, the host's pinned TLS key, the one reconnect loop, the Go client (`repogo watch`, tests), loopback HTTP onto `rpc` | knows what a chat is |
-| `pushgate` | The relay's side of a push: the phone's grant, rate limits, APNs and FCM, Play Integrity | host state |
+| `pushservice` | A push as one signed HTTPS request: the host's client and the service's handler | the phone's grant, delivery |
+| `pushgate` | The sending side of a push, in the push service and, for older hosts, the relay: the phone's grant, rate limits, APNs and FCM, Play Integrity | host state |
 | `tunnelgateway` | The gateway's side of a tunnel: each host's socket and its proof, forwarding visitors' requests and WebSockets, the response cache, rate limits, the Upstash rows | host state, imports from the host beyond `tunnelwire` |
 | `appattest` | Verify Apple app attestation and assertions for push authorization | app or host state |
 | `pushseal` | Seal a push for one phone's key (`docs/push-seal.md`); the phones open it | imports from the host, keys of its own |

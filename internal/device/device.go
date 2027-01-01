@@ -155,12 +155,16 @@ type PushTarget struct {
 	// ends a Live Activity after eight hours, so an older activity token is dead.
 	At int64 `json:"at,omitempty"`
 	// Grant carries PushProof for this host and token; GrantedAt is when the
-	// phone signed it. The relay requires the accompanying platform evidence.
+	// phone signed it. The push service requires the accompanying platform evidence.
 	Grant     []byte `json:"grant,omitempty"`
 	GrantedAt int64  `json:"granted_at,omitempty"`
 	// Integrity is the Play Integrity token an Android phone got for this
-	// grant, which the relay decodes on its first push.
+	// grant, which the push service decodes on its first push.
 	Integrity string `json:"integrity,omitempty"`
+	// ForService is whether the phone sent Integrity since pushes go to the
+	// push service. Google decodes a token only once and the relay used up the
+	// ones before, so the host asks for those again (HeldPush).
+	ForService bool `json:"for_service,omitempty"`
 	// Quiet is an alert token of a phone with notifications off: only a turn's
 	// end goes to it, which wakes the app and shows nothing.
 	Quiet bool `json:"quiet,omitempty"`

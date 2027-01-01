@@ -1,6 +1,6 @@
 // Package push sends alerts to the paired phones: a chat waiting on the user
 // or ending, a plugin's notice, a reminder, low battery. APNs for iOS, FCM
-// data messages for Android. The relay holds both keys, so every send
+// data messages for Android. The push service holds both keys, so every send
 // is a push request on the host's link to it. Each alert is sealed for its
 // phone (pushseal); a phone that can't open sealed alerts gets none.
 package push
@@ -37,12 +37,12 @@ const (
 	lowBatteryRearm = 15
 )
 
-// Sender delivers one push through the relay: the passthrough link.
+// Sender delivers one push: the push service's client (pushservice).
 type Sender interface {
 	Push(ctx context.Context, req pushgate.PushRequest) error
 }
 
-// Send asks the relay to deliver req. dead reports Apple saying the token is
+// Send has s deliver req. dead reports Apple saying the token is
 // gone, for the caller to forget; any other failure is only logged.
 func Send(ctx context.Context, s Sender, log *slog.Logger, req pushgate.PushRequest) (dead bool) {
 	dead, err := Try(ctx, s, req)
@@ -385,7 +385,7 @@ type sealedAlert struct {
 	Body     string            `json:"body"`
 	Thread   string            `json:"thread,omitempty"`
 	Fields   map[string]string `json:"fields,omitempty"`
-	// At is when the host sent it (Unix ms), inside the box so the relay can't
+	// At is when the host sent it (Unix ms), inside the box so the service can't
 	// change it: a phone refuses an alert too old, or one it already opened.
 	At int64 `json:"at"`
 	// Reply is a turn end's rows (Reply's JSON), for a phone that saves them.
@@ -775,7 +775,7 @@ func (n *Notifier) sealed(peer device.Peer, key []byte, m note) ([]byte, error) 
 }
 
 // Backoff is how long a push waits after failures rounds in a row failed:
-// first, doubling up to most, so a phone the relay keeps refusing can't spend
+// first, doubling up to most, so a phone the service keeps refusing can't spend
 // the host's push budget.
 func Backoff(failures int, first, most time.Duration) time.Duration {
 	gap := first
@@ -788,7 +788,7 @@ func Backoff(failures int, first, most time.Duration) time.Duration {
 	return min(gap, most)
 }
 
-// Granted hides targets the relay would refuse. Keep the stored token so the
+// Granted hides targets the service would refuse. Keep the stored token so the
 // phone can sign it again when its next hello shows a grant over three days old.
 func Granted(peer device.Peer, now time.Time) device.Peer {
 	current := func(target *device.PushTarget) *device.PushTarget {
@@ -817,7 +817,7 @@ func Granted(peer device.Peer, now time.Time) device.Peer {
 }
 
 // Request addresses one of peer's tokens, carrying the grant the phone signed
-// for this host; the relay refuses a push without it.
+// for this host; the service refuses a push without it.
 func Request(peer device.Peer, target device.PushTarget) pushgate.PushRequest {
 	return pushgate.PushRequest{
 		Token: target.Token, Service: target.Service, Environment: target.Environment,
@@ -833,7 +833,7 @@ func IsFCM(target *device.PushTarget) bool {
 }
 
 // Data is an FCM data message's payload: a flat map of strings, with any
-// other value as its JSON. The relay hands it to FCM as the message's data.
+// other value as its JSON. The service hands it to FCM as the message's data.
 func Data(fields map[string]any) []byte {
 	data := make(map[string]string, len(fields))
 	for k, v := range fields {

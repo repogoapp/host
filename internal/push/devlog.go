@@ -10,7 +10,7 @@ import (
 )
 
 // Logged is s in a dev build with a line for every push it sends: an alert
-// or a Live Activity, to which phone, APNs or FCM, and whether the relay took
+// or a Live Activity, to which phone, APNs or FCM, and whether the service took
 // it. It's for seeing how often the host pushes; a release host logs none.
 func Logged(s Sender, log *slog.Logger) Sender {
 	if !release.IsDev() {

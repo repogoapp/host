@@ -20,7 +20,6 @@ import (
 	"github.com/repogoapp/host/internal/chatlive"
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/host"
-	"github.com/repogoapp/host/internal/passthrough"
 	"github.com/repogoapp/host/internal/power"
 	"github.com/repogoapp/host/internal/pushgate"
 	"github.com/repogoapp/host/internal/pushseal"
@@ -365,37 +364,34 @@ func (failingAdapter) Send(_ context.Context, req agent.TurnRequest, io agent.Tu
 	return agent.Result{}, errors.New("no")
 }
 
-// pushPhone is a host linked to a relay with one paired phone, and the
-// alerts that phone gets, opened.
+// pushPhone is a host with a push service, no relay and one paired phone, and
+// the alerts that phone gets, opened.
 func pushPhone(t *testing.T, configure ...func(*host.Config)) (*testhost.Host, device.ID, <-chan string) {
 	t.Helper()
 	key := bytes.Repeat([]byte{3}, pushseal.SecretSize)
 	alerts := make(chan string, 4)
 	var hostID device.ID
-	relay := testhost.StartRelay(t, func(r *passthrough.Relay) {
-		r.Push = pushgate.New(func(_ context.Context, req pushgate.PushRequest) error {
-			var body struct {
-				Sealed pushseal.Envelope `json:"sealed"`
-			}
-			_ = json.Unmarshal(req.Payload, &body)
-			plain, err := pushseal.Open(key, string(hostID), pushseal.Alert, "", body.Sealed)
-			if err != nil || req.Token != "abcd" {
-				t.Errorf("APNs got %+v (%v)", req, err)
-			}
-			if bytes.Contains(req.Payload, plain) {
-				t.Error("the alert went out in the clear")
-			}
-			alerts <- string(plain)
-			return nil
-		}, func([]byte, []byte, []byte, []byte, string, time.Time) error { return nil })
+	pushURL := testhost.StartPushes(t, func(_ context.Context, req pushgate.PushRequest) error {
+		var body struct {
+			Sealed pushseal.Envelope `json:"sealed"`
+		}
+		_ = json.Unmarshal(req.Payload, &body)
+		plain, err := pushseal.Open(key, string(hostID), pushseal.Alert, "", body.Sealed)
+		if err != nil || req.Token != "abcd" {
+			t.Errorf("APNs got %+v (%v)", req, err)
+		}
+		if bytes.Contains(req.Payload, plain) {
+			t.Error("the alert went out in the clear")
+		}
+		alerts <- string(plain)
+		return nil
 	})
-	th := testhost.New(t, append(configure, relay.On)...)
+	th := testhost.New(t, append(configure, func(c *host.Config) { c.PushURL = pushURL })...)
 	hostID = th.Devices.Identity().ID
 	if _, err := th.Listen(); err != nil {
 		t.Fatal(err)
 	}
 	th.Start()
-	testwait.For(t, "the host's link", func() bool { return relay.Linked(hostID) && th.Config.Host.Status().RelayConnected })
 
 	phone, err := device.Generate()
 	if err != nil {
@@ -416,14 +412,14 @@ func nextAlert(t *testing.T, alerts <-chan string) string {
 	case alert := <-alerts:
 		return alert
 	case <-time.After(testwait.Timeout):
-		t.Fatal("no push reached the relay")
+		t.Fatal("no push reached the service")
 		return ""
 	}
 }
 
-// The host's pushes go out on its link to the relay, which checks the phone's
-// grant against the host that link proved and hands them to APNs.
-func TestPushesGoOutOnTheRelayLink(t *testing.T) {
+// The host's pushes go to the push service with no relay, and it checks the
+// phone's grant against the host that signed them and hands them to APNs.
+func TestPushesGoOutWithNoRelay(t *testing.T) {
 	th, _, alerts := pushPhone(t)
 	th.Remind(t.Context(), reminder.Alert{ID: "r1", Text: "Stand up"})
 	if alert := nextAlert(t, alerts); !strings.Contains(alert, "Stand up") {

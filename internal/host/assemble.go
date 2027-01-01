@@ -58,6 +58,7 @@ import (
 	"github.com/repogoapp/host/internal/projectsync"
 	"github.com/repogoapp/host/internal/projectwatch"
 	"github.com/repogoapp/host/internal/push"
+	"github.com/repogoapp/host/internal/pushservice"
 	"github.com/repogoapp/host/internal/release"
 	"github.com/repogoapp/host/internal/reminder"
 	"github.com/repogoapp/host/internal/remotehost"
@@ -163,10 +164,10 @@ func (h *Host) openAgents() error {
 	return nil
 }
 
-// testAlert pushes a developer's alert; a host with no relay sends no pushes.
+// testAlert pushes a developer's alert; a host with no push service sends none.
 func (h *Host) testAlert(ctx context.Context, to device.ID, a push.TestAlert) (int, error) {
 	if h.alerts == nil {
-		return 0, errkind.ErrUnavailable.Errorf("this host has no relay to send alerts through")
+		return 0, errkind.ErrUnavailable.Errorf("this host has no push service to send alerts through")
 	}
 	return h.alerts.Test(ctx, to, a), nil
 }
@@ -196,7 +197,7 @@ func (h *Host) openTools() error {
 		Send: func(d device.ID, req repogomcp.Request) bool { return h.emitter.To(d, req) == nil },
 		Alert: func(d device.ID, req repogomcp.Request) {
 			if h.alerts != nil {
-				h.alerts.BrowserRequest(h.ctx, d, req.RequestID)
+				go h.alerts.BrowserRequest(h.ctx, d, req.RequestID)
 			}
 		},
 	})
@@ -206,14 +207,12 @@ func (h *Host) openTools() error {
 		Runtime: h.pluginsRuntime(), Bun: h.bun, Socket: h.state("plugins.sock"), DataDir: h.state("plugin-data"),
 		Global: h.state("plugins"), Crons: h.state("crons.json"), LogsPath: h.state("plugin-logs.db"), Redact: h.redact,
 		Notify: func(n pluginscore.Notice) {
-			// A host with no relay has no notifier, and nowhere to push.
 			if h.alerts != nil {
-				h.alerts.Plugin(h.ctx, push.PluginNotice(n))
+				go h.alerts.Plugin(h.ctx, push.PluginNotice(n))
 			}
 		},
 		Events: h.emitter,
 		Keys:   h.db,
-		// A host with no relay has no notifier, and nowhere to push.
 		KeyChanged: func(c pluginscore.KeyChange) {
 			if h.alerts != nil {
 				go h.alerts.PluginKey(h.ctx, c.Plugin, c.Made, c.By)
@@ -257,7 +256,6 @@ func (h *Host) openTools() error {
 	h.onClose(func() { asked.Close() })
 	h.Services.Approvals = approvals.New(approvals.Config{
 		Events: h.emitter, Store: asked, Log: h.log,
-		// A host with no relay has no notifier, and nowhere to push.
 		// One device's question alerts it alone, and only when its app isn't
 		// connected to be told.
 		Notify: func(a approvals.Approval) {
@@ -284,8 +282,8 @@ func (h *Host) openTools() error {
 }
 
 // appAlerts pushes the phones about apps outside RepoGo, in the background,
-// since its callers hold locks or a page's reply; a host with no relay has no
-// notifier, and nowhere to push. The other pushes here go the same way.
+// since its callers hold locks or a page's reply and a push can wait on the
+// network. The other pushes here go the same way.
 type appAlerts struct{ h *Host }
 
 func (a appAlerts) Asking(s repogomcp.SignIn) {
@@ -450,7 +448,6 @@ func (h *Host) openDevices() error {
 
 	h.devices.OnRevoke(func(r device.Revoked) {
 		h.emitter.All(devicesrpc.Changed{})
-		// A host with no relay has no notifier, and nowhere to push.
 		if h.alerts != nil {
 			go h.alerts.DeviceRemoved(h.ctx, r.Device, r.By)
 		}
@@ -460,7 +457,6 @@ func (h *Host) openDevices() error {
 		if done.InviteID != "" {
 			h.emitter.All(pairingrpc.Completed{InviteID: done.InviteID})
 		}
-		// A host with no relay has no notifier, and nowhere to push.
 		if h.alerts != nil {
 			go h.alerts.DevicePaired(h.ctx, done.Device)
 		}
@@ -791,7 +787,7 @@ func (h *Host) openProjects() error {
 }
 
 // openTransports builds the router and the ways a device reaches it: the
-// loopback server and, when there is one, the relay with APNs behind it.
+// loopback server and, when they are set, the relay and the push service.
 func (h *Host) openTransports() error {
 	var err error
 	h.Router, err = registry.New(h.Services)
@@ -810,9 +806,21 @@ func (h *Host) openTransports() error {
 		SelfAuthed: map[string]http.Handler{repogomcp.Path: h.tools},
 		Stream:     screensrpc.Deps{Screens: h.Services.Screens, PhoneName: h.phoneName}.Stream,
 	})
-	if err != nil || h.cfg.Relay == "" {
+	if err != nil {
 		return err
 	}
+	// The device that started an assistant held at a usage limit says whether it goes on.
+	h.Services.Assistants.OnUsagePause(h.askUsagePause)
+	if h.cfg.Relay != "" {
+		h.openRelay()
+	}
+	if h.cfg.PushURL != "" {
+		return h.openPushes()
+	}
+	return nil
+}
+
+func (h *Host) openRelay() {
 	h.relay = &passthrough.Listener{
 		RelayAddr: h.cfg.Relay,
 		LinkTLS:   &tls.Config{ServerName: h.relayName(), RootCAs: h.cfg.RelayRoots, MinVersion: tls.VersionTLS13},
@@ -824,15 +832,21 @@ func (h *Host) openTransports() error {
 		Spares: 2,
 		Log:    h.log,
 	}
-	pushes := push.Logged(h.relay, h.log)
-	h.alerts = push.New(h.devices, pushes, h.log)
+}
+
+// openPushes sends through the push service, relay or not.
+func (h *Host) openPushes() error {
+	service, err := pushservice.NewClient(h.cfg.PushURL, h.devices.Identity())
+	if err != nil {
+		return err
+	}
+	h.pushes = push.Logged(service, h.log)
+	h.alerts = push.New(h.devices, h.pushes, h.log)
 	// The device that started a voice assistant hears that it stopped as it left.
 	h.Services.Assistants.OnOwnerLeft(func(l assistants.Left) {
 		h.alerts.AssistantStopped(h.ctx, device.ID(l.Device), l.Assistant, l.Session)
 	})
-	// The device that started one held at a usage limit says whether it goes on.
-	h.Services.Assistants.OnUsagePause(h.askUsagePause)
-	h.activities = liveactivity.New(h.db, h.devices, pushes, h.log)
+	h.activities = liveactivity.New(h.db, h.devices, h.pushes, h.log)
 	return nil
 }
 

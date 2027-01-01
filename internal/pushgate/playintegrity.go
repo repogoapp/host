@@ -25,7 +25,7 @@ import (
 
 // Play Integrity is Android's App Attest: Google vouches that a grant was
 // signed by RepoGo as Play installed it, on a genuine device. The phone asks
-// for a token whose request hash is IntegrityHash of its grant; the relay has
+// for a token whose request hash is IntegrityHash of its grant; the gate has
 // Google decode it once, then trusts the grant until it expires.
 const playDecode = "https://playintegrity.googleapis.com/v1/%s:decodeIntegrityToken"
 
@@ -46,12 +46,12 @@ func IntegrityHash(pub, grantMessage []byte) string {
 // only if allowDecode agrees.
 type CheckIntegrity func(ctx context.Context, pub, msg []byte, grantedAt time.Time, token string, allowDecode func() bool) error
 
-// PlayIntegrity checks with FCM_SERVICE_ACCOUNT's key (in the Cloud project
+// playIntegrityFromEnv checks with FCM_SERVICE_ACCOUNT's key (in the Cloud project
 // Play Console links) for PLAY_PACKAGE signed with PLAY_CERT_SHA256, the app
-// signing key's fingerprint. Passed grants are kept in HRELAY_VERDICTS, since
-// Google decodes a token only once. Nil without a key or a fingerprint, so the
-// relay sends to trusted Android devices alone.
-func PlayIntegrity(log *slog.Logger) CheckIntegrity {
+// signing key's fingerprint. Passed grants are kept in PLAY_VERDICTS, since
+// Google decodes a token only once. Nil without a key or a fingerprint, so
+// only trusted Android devices are sent to.
+func playIntegrityFromEnv(log *slog.Logger) CheckIntegrity {
 	_, auth := googleAccount(log, playScope)
 	cert, err := hex.DecodeString(strings.ReplaceAll(os.Getenv("PLAY_CERT_SHA256"), ":", ""))
 	if auth == nil || err != nil || len(cert) != sha256.Size {
@@ -63,7 +63,7 @@ func PlayIntegrity(log *slog.Logger) CheckIntegrity {
 	pkg := cmp.Or(os.Getenv("PLAY_PACKAGE"), "app.repogo")
 	p := &playChecker{
 		auth: auth, pkg: pkg, cert: cert, endpoint: fmt.Sprintf(playDecode, pkg), now: time.Now,
-		verdicts: openVerdicts(cmp.Or(os.Getenv("HRELAY_VERDICTS"), "/data/play-verdicts.json"), log),
+		verdicts: openVerdicts(cmp.Or(os.Getenv("PLAY_VERDICTS"), "/data/play-verdicts.json"), log),
 	}
 	return p.check
 }
@@ -144,7 +144,7 @@ func (p *playChecker) release(hash string, done chan struct{}) {
 	close(done)
 }
 
-// integrityPayload is the part of Google's verdict the relay reads.
+// integrityPayload is the part of Google's verdict the gate reads.
 type integrityPayload struct {
 	RequestDetails struct {
 		RequestPackageName string `json:"requestPackageName"`

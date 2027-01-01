@@ -171,18 +171,26 @@ each method and what it answers.
 
 #### Push notifications
 
-The relay holds the APNs key, so the host sends each push on its link to it.
+The push service, [`push/`](push/) at `push.repogo.app`, holds the keys for
+Apple and Google. The host sends it each push as one HTTPS request signed with
+the host's identity key, with nothing held open between them, so pushes work
+with the relay off. What a push says is sealed for the phone
+([`docs/push-seal.md`](docs/push-seal.md)); the service sees the host's
+address, the phone's push token, and the time and size. `REPOGO_PUSH` names
+another service or turns pushes `off`. Hosts up to 0.1.60 push on their link
+to the relay, which still takes them.
+
 Push notifications require a grant signed by the paired phone and an Apple App
 Attest assertion covering the host, token, APNs environment, and grant time. The
-relay checks the grant against the host its link proved. The app only grants
-tokens received through its notification APIs. The relay pins Apple's App
+service checks the grant against the host that signed the request. The app only grants
+tokens received through its notification APIs. The service pins Apple's App
 Attest root and the app's identifier; a self-created identity and a leaked token
 are insufficient. Grants are reusable for up to 7 days, with Apple's
 certificates checked as of the grant's signed time, so their assertion counters
 are not treated as one-shot login counters. The attestation binds the app key to
 the phone identity.
 
-The relay can't revoke a grant, so an unpaired host can push until its last
+The service can't revoke a grant, so an unpaired host can push until its last
 grant expires. On connect, phones sign a new grant when the host has none,
 the token or environment changed, or the grant is over three days old.
 Each host may send 240 pushes a minute and each token may receive 120.
@@ -277,7 +285,8 @@ local WebSocket, and the host's pinned TLS, on temporary data.
 
 ```
 repogo/        the host binary: commands, config, start, update
-hrelay/        the relay behind h.repogo.app: pipes phones' TLS, sends pushes
+hrelay/        the relay behind h.repogo.app: pipes phones' TLS, sends older hosts' pushes
+push/          the push service behind push.repogo.app
 tunnelgateway/ the tunnel gateway behind <slug>.repogo.dev
 npm/           the `npx @repogo/host` installer
 plugins-sdk/   `@repogo/plugins`, the package plugins are written with

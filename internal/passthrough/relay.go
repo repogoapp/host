@@ -1,7 +1,7 @@
 // Package passthrough is the relay phones reach hosts through: phones open TLS
 // to a host through it, and it only pipes bytes. It reads the ClientHello's
-// server name to pick the host and never holds a key for that TLS. Hosts also
-// send their pushes on their link, since the relay holds the APNs key.
+// server name to pick the host and never holds a key for that TLS. Hosts up
+// to 0.1.60 also send their pushes on their link, where later ones use pushservice.
 package passthrough
 
 import (
@@ -18,7 +18,6 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -207,7 +206,7 @@ func (r *Relay) handle(ctx context.Context, c net.Conn) {
 			return
 		}
 	}
-	ip := addressKey(hostOnly(addr))
+	ip := pushgate.AddressKey(hostOnly(addr))
 	if !r.admit(ip) {
 		r.Log.Debug("passthrough: address over its cap")
 		return
@@ -510,7 +509,7 @@ func (r *Relay) holdLink(ctx context.Context, conn *tls.Conn, reader *bufio.Read
 // its own goroutine, so a slow APNs never holds up the next. addr is the
 // link's address key, for the budgets the hosts it mints share.
 func (r *Relay) readPushes(ctx context.Context, id device.ID, addr string, reader *bufio.Reader, l *link) {
-	var window pushgate.Window
+	var sent pushgate.Limiter
 	inFlight := make(chan struct{}, maxPushes)
 	for {
 		var line hostLine
@@ -524,7 +523,7 @@ func (r *Relay) readPushes(ctx context.Context, id device.ID, addr string, reade
 		case r.Push == nil:
 			l.send(relayLine{ID: line.ID, Code: jsonrpc.CodeUnavailable, Error: "this relay has no APNs key"})
 			continue
-		case !window.Allow(pushgate.HostBurst):
+		case !sent.Allow(time.Now(), string(id), pushgate.HostBurst):
 			l.send(relayLine{ID: line.ID, Code: jsonrpc.CodeDenied, Error: "push rate limit"})
 			continue
 		}
@@ -539,13 +538,10 @@ func (r *Relay) readPushes(ctx context.Context, id device.ID, addr string, reade
 			ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 			defer cancel()
 			reply := relayLine{ID: line.ID, OK: true}
-			if err := r.Push.SendFrom(ctx, id, addr, *line.Push); err != nil {
-				reply = relayLine{ID: line.ID, Code: jsonrpc.CodeInternal, Error: err.Error()}
-				var rpcErr *jsonrpc.Error
-				if errors.As(err, &rpcErr) {
-					reply.Code, reply.Error = rpcErr.Code, rpcErr.Message
-				}
-				if reply.Code == jsonrpc.CodeInternal {
+			if err := r.Push.Send(ctx, id, addr, *line.Push); err != nil {
+				refused := pushgate.Refusal(err)
+				reply = relayLine{ID: line.ID, Code: refused.Code, Error: refused.Message}
+				if refused.Code == jsonrpc.CodeInternal {
 					r.Log.Warn("passthrough: push failed", "host", id, "err", err)
 				}
 			}
@@ -711,20 +707,6 @@ func readProxyLine(r *bufio.Reader) (string, error) {
 
 func newToken() string {
 	return randhex.New(16)
-}
-
-// addressKey is what MaxPerIP counts: the address, or an IPv6 address's /64,
-// which one machine is usually handed whole.
-func addressKey(ip string) string {
-	addr, err := netip.ParseAddr(ip)
-	if err != nil || !addr.Is6() || addr.Is4In6() {
-		return ip
-	}
-	prefix, err := addr.Prefix(64)
-	if err != nil {
-		return ip
-	}
-	return prefix.String()
 }
 
 func hostOnly(addr string) string {

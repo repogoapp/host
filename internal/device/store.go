@@ -224,6 +224,7 @@ func (s *Store) RegisterPush(id ID, kind string, target PushTarget) error {
 		}
 		// The host stamps when it first saw a token; the phone saves the same
 		// one again on every reconnect, which must not restart the clock.
+		target.ForService = true
 		target.At = time.Now().UnixMilli()
 		if old := *field; old != nil && old.Token == target.Token {
 			target.At = old.At
@@ -249,6 +250,7 @@ func (s *Store) RegisterStepsPush(id ID, key string, target PushTarget) error {
 		if target.Token == "" {
 			delete(steps, key)
 		} else {
+			target.ForService = true
 			target.At = time.Now().UnixMilli()
 			if old, ok := steps[key]; ok && old.Token == target.Token {
 				target.At = old.At
@@ -272,8 +274,8 @@ type HeldPush struct {
 	TokenSHA256 string `json:"token_sha256"`
 	Environment string `json:"environment"`
 	GrantedAt   int64  `json:"granted_at"`
-	// Integrity is whether an Android phone sent Play Integrity evidence
-	// with the grant; one sent without it re-sends once it can.
+	// Integrity is whether an Android phone sent Play Integrity evidence with
+	// the grant that is still good; one without it re-sends once it can.
 	Integrity bool `json:"integrity,omitempty"`
 	Quiet     bool `json:"quiet,omitempty"`
 }
@@ -289,7 +291,7 @@ func (s *Store) HeldPush(id ID) []HeldPush {
 	held := func(kind, activity string, t PushTarget) HeldPush {
 		sum := sha256.Sum256([]byte(t.Token))
 		return HeldPush{Kind: kind, Activity: activity, TokenSHA256: hex.EncodeToString(sum[:]),
-			Environment: t.Environment, GrantedAt: t.GrantedAt, Integrity: t.Integrity != "", Quiet: t.Quiet}
+			Environment: t.Environment, GrantedAt: t.GrantedAt, Integrity: t.Integrity != "" && t.ForService, Quiet: t.Quiet}
 	}
 	out := []HeldPush{}
 	for _, kind := range []string{"", PushToStart, PushActivity, PushStepsStart} {

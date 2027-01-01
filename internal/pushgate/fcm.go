@@ -42,10 +42,10 @@ type serviceAccount struct {
 	PrivateKey  string `json:"private_key"`
 }
 
-// FCM delivers with the service account key in FCM_SERVICE_ACCOUNT (its JSON),
-// to FCM_PROJECT_ID or the key's own project; nil with no key, so the relay
-// refuses Android's pushes.
-func FCM(log *slog.Logger) Deliver {
+// fcmFromEnv delivers with the service account key in FCM_SERVICE_ACCOUNT (its JSON),
+// to FCM_PROJECT_ID or the key's own project; nil with no key, so
+// Android's pushes are refused.
+func fcmFromEnv(log *slog.Logger) Deliver {
 	account, auth := googleAccount(log, fcmScope)
 	if auth == nil {
 		return nil

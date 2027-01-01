@@ -81,7 +81,7 @@ func TestAWaitingDecodeEndsWithItsCaller(t *testing.T) {
 }
 
 // Minted hosts on one address share its budget, every address shares the
-// relay's, and windows past their minute are dropped.
+// total, and windows past their minute are dropped.
 func TestDecodeBudgetsAreSharedAndPruned(t *testing.T) {
 	now := time.Now()
 	g := New(nil, nil).WithFCM(nil, nil, nil)
@@ -98,16 +98,16 @@ func TestDecodeBudgetsAreSharedAndPruned(t *testing.T) {
 		t.Fatalf("one address's fresh hosts got %d decodes, want %d", allowed, decodesPerMinute)
 	}
 
-	// Each new address may spend its own budget, until the relay's runs out.
+	// Each new address may spend its own budget, until the total runs out.
 	spent := decodesPerMinute
-	for a := 0; spent < decodesPerRelay; a++ {
+	for a := 0; spent < decodesInAll; a++ {
 		if !g.allowDecode(host(1000+a), fmt.Sprintf("198.51.100.%d", a)) {
-			t.Fatalf("decode %d refused before the relay's budget", spent+1)
+			t.Fatalf("decode %d refused before the total", spent+1)
 		}
 		spent++
 	}
 	if g.allowDecode(host(5000), "192.0.2.1") {
-		t.Fatal("a decode past the relay's budget was allowed")
+		t.Fatal("a decode past the total was allowed")
 	}
 
 	// A minute on, the lapsed windows go, and the budgets are fresh.
@@ -115,10 +115,7 @@ func TestDecodeBudgetsAreSharedAndPruned(t *testing.T) {
 	if !g.allowDecode(host(0), "203.0.113.7") {
 		t.Fatal("a fresh minute refused a decode")
 	}
-	g.mu.Lock()
-	kept := len(g.decodes)
-	g.mu.Unlock()
-	if kept != 2 {
-		t.Fatalf("%d decode windows kept, want just this call's host and address", kept)
+	if kept := len(g.decodes.windows); kept != 3 {
+		t.Fatalf("%d decode windows kept, want just this call's host and address, and the total", kept)
 	}
 }

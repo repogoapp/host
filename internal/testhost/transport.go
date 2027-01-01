@@ -15,6 +15,8 @@ import (
 	"log/slog"
 	"math/big"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
@@ -26,6 +28,8 @@ import (
 	"github.com/repogoapp/host/internal/hostclient"
 	"github.com/repogoapp/host/internal/hosttls"
 	"github.com/repogoapp/host/internal/passthrough"
+	"github.com/repogoapp/host/internal/pushgate"
+	"github.com/repogoapp/host/internal/pushservice"
 	"github.com/repogoapp/host/internal/rpc"
 	"github.com/repogoapp/host/internal/wsserver"
 )
@@ -116,17 +120,14 @@ type Relay struct {
 	Roots *x509.CertPool
 }
 
-// StartRelay runs a relay; adjust sets its fields, such as Push, first.
-func StartRelay(t testing.TB, adjust ...func(*passthrough.Relay)) *Relay {
+// StartRelay runs a relay.
+func StartRelay(t testing.TB) *Relay {
 	t.Helper()
 	cert, roots := selfSigned(t, RelayName)
 	r := &passthrough.Relay{
 		Suffixes: []string{"." + RelayName}, LinkName: RelayName, DialTimeout: 5 * time.Second,
 		LinkTLS: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13},
 		Log:     slog.New(slog.DiscardHandler),
-	}
-	for _, f := range adjust {
-		f(r)
 	}
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -153,6 +154,19 @@ func (r *Relay) Through(cfg hostclient.Config, host device.ID, pin [32]byte) hos
 		return (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort("127.0.0.1", port))
 	}
 	return cfg
+}
+
+// StartPushes runs a push service on loopback that hands each push whose grant
+// holds to deliver, whatever the phone's proof of its app, and answers its URL
+// for Config.PushURL.
+func StartPushes(t testing.TB, deliver pushgate.Deliver) string {
+	t.Helper()
+	srv := httptest.NewServer(&pushservice.Server{
+		Name: "127.0.0.1", Address: func(r *http.Request) string { return r.RemoteAddr }, Log: slog.New(slog.DiscardHandler),
+		Gate: pushgate.New(deliver, func([]byte, []byte, []byte, []byte, string, time.Time) error { return nil }),
+	})
+	t.Cleanup(srv.Close)
+	return srv.URL
 }
 
 func selfSigned(t testing.TB, name string) (tls.Certificate, *x509.CertPool) {

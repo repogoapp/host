@@ -128,6 +128,15 @@ func relayFor(flagged *string, override string) string {
 	return cmp.Or(override, defaultRelay)
 }
 
+// pushFor is the push service to send through: REPOGO_PUSH ("off" sends no
+// pushes), else RepoGo's.
+func pushFor(override string) string {
+	if override == "off" {
+		return ""
+	}
+	return cmp.Or(override, defaultPush)
+}
+
 // relayRoots trusts the certificates in REPOGO_HRELAY_CA as well as the
 // system's, for a relay of one's own with a private certificate.
 func relayRoots() (*x509.CertPool, error) {
@@ -179,7 +188,8 @@ func hostConfig(log *slog.Logger, conf *localConf, lan bool, relay string, self 
 		// Visible in the user's home rather than under a dotfile: it holds their source.
 		Projects: projectsDir(home),
 		Port:     conf.Port, Token: conf.Token, ServerID: conf.ServerID, Relay: relay, RelayRoots: roots,
-		Label: device.Label(), PairHost: defaultPairHost,
+		PushURL: pushFor(os.Getenv("REPOGO_PUSH")),
+		Label:   device.Label(), PairHost: defaultPairHost,
 		// Phones on the same tailnet, and with --lan the same network, dial these before the relay.
 		DirectPort: host.DefaultDirectPort, Tailnet: !conf.NoTailscale, LAN: conf.LAN || lan,
 		Gateway: gateway, GatewayPlaintext: gatewayHost == "localhost" || gatewayHost == "127.0.0.1",

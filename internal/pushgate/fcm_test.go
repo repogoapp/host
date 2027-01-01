@@ -34,20 +34,20 @@ func noIntegrity(context.Context, []byte, []byte, time.Time, string, func() bool
 }
 
 // Anyone can sign a grant for an FCM token they learned, so an Android grant
-// needs Play Integrity, or a phone the relay was told to trust.
+// needs Play Integrity, or a phone in the trusted list.
 func TestFCMNeedsIntegrityOrATrustedDevice(t *testing.T) {
 	var apns, fcm atomic.Int32
 	toAPNs := func(context.Context, PushRequest) error { apns.Add(1); return nil }
 	toFCM := func(context.Context, PushRequest) error { fcm.Add(1); return nil }
 
 	req := fcmRequest(t, host, "tok:1")
-	if err := New(toAPNs, anyApp).WithFCM(toFCM, nil, nil).Send(t.Context(), host, req); code(err) != jsonrpc.CodeDenied {
+	if err := New(toAPNs, anyApp).WithFCM(toFCM, nil, nil).Send(t.Context(), host, "", req); code(err) != jsonrpc.CodeDenied {
 		t.Fatalf("no integrity check: %v", err)
 	}
-	if err := New(toAPNs, anyApp).WithFCM(toFCM, noIntegrity, nil).Send(t.Context(), host, req); code(err) != jsonrpc.CodeDenied {
+	if err := New(toAPNs, anyApp).WithFCM(toFCM, noIntegrity, nil).Send(t.Context(), host, "", req); code(err) != jsonrpc.CodeDenied {
 		t.Fatalf("failed integrity: %v", err)
 	}
-	if err := New(toAPNs, anyApp).WithFCM(toFCM, noIntegrity, []device.ID{req.Grant.Device}).Send(t.Context(), host, req); err != nil {
+	if err := New(toAPNs, anyApp).WithFCM(toFCM, noIntegrity, []device.ID{req.Grant.Device}).Send(t.Context(), host, "", req); err != nil {
 		t.Fatalf("trusted device: %v", err)
 	}
 	var gotToken string
@@ -56,7 +56,7 @@ func TestFCMNeedsIntegrityOrATrustedDevice(t *testing.T) {
 		return nil
 	}
 	req.Integrity = "play-token"
-	if err := New(toAPNs, anyApp).WithFCM(toFCM, passes, nil).Send(t.Context(), host, req); err != nil {
+	if err := New(toAPNs, anyApp).WithFCM(toFCM, passes, nil).Send(t.Context(), host, "", req); err != nil {
 		t.Fatalf("passed integrity: %v", err)
 	}
 	if gotToken != "play-token" || fcm.Load() != 2 || apns.Load() != 0 {
@@ -68,30 +68,30 @@ func TestFCMStillChecksTheSignature(t *testing.T) {
 	req := fcmRequest(t, host, "tok:1")
 	g := New(nil, nil).WithFCM(func(context.Context, PushRequest) error { return nil }, nil, []device.ID{req.Grant.Device})
 	req.Token = "tok:2"
-	if err := g.Send(t.Context(), host, req); code(err) != jsonrpc.CodeDenied {
+	if err := g.Send(t.Context(), host, "", req); code(err) != jsonrpc.CodeDenied {
 		t.Fatalf("grant for another token: %v", err)
 	}
-	if err := g.Send(t.Context(), device.ID("00000000000000000000000000000002"), fcmRequest(t, host, "tok:1")); code(err) != jsonrpc.CodeDenied {
+	if err := g.Send(t.Context(), device.ID("00000000000000000000000000000002"), "", fcmRequest(t, host, "tok:1")); code(err) != jsonrpc.CodeDenied {
 		t.Fatalf("grant for another host: %v", err)
 	}
 }
 
 func TestEachServiceNeedsItsKey(t *testing.T) {
 	apnsOnly := New(func(context.Context, PushRequest) error { return nil }, anyApp)
-	if err := apnsOnly.Send(t.Context(), host, fcmRequest(t, host, "tok:1")); code(err) != jsonrpc.CodeUnavailable {
+	if err := apnsOnly.Send(t.Context(), host, "", fcmRequest(t, host, "tok:1")); code(err) != jsonrpc.CodeUnavailable {
 		t.Fatalf("fcm without a key: %v", err)
 	}
 	fcmOnly := New(nil, nil).WithFCM(func(context.Context, PushRequest) error { return nil }, noIntegrity, nil)
-	if err := fcmOnly.Send(t.Context(), host, request(t, host, "abcd", time.Now())); code(err) != jsonrpc.CodeUnavailable {
+	if err := fcmOnly.Send(t.Context(), host, "", request(t, host, "abcd", time.Now())); code(err) != jsonrpc.CodeUnavailable {
 		t.Fatalf("apns without a key: %v", err)
 	}
 	req := fcmRequest(t, host, "tok:1")
 	req.Environment = EnvironmentSandbox
-	if err := fcmOnly.Send(t.Context(), host, req); code(err) != jsonrpc.CodeInvalidParams {
+	if err := fcmOnly.Send(t.Context(), host, "", req); code(err) != jsonrpc.CodeInvalidParams {
 		t.Fatalf("fcm with an environment: %v", err)
 	}
 	req.Service, req.Environment = "webpush", ""
-	if err := fcmOnly.Send(t.Context(), host, req); code(err) != jsonrpc.CodeInvalidParams {
+	if err := fcmOnly.Send(t.Context(), host, "", req); code(err) != jsonrpc.CodeInvalidParams {
 		t.Fatalf("unknown service: %v", err)
 	}
 }

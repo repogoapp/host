@@ -372,9 +372,9 @@ func TestExpiredSenderGrantFallsBackOnlyForChatAlerts(t *testing.T) {
 		kinds = append(kinds, openedData(t, store, req.Payload)["alert_kind"])
 		return nil
 	}
-	relay := pushgate.New(nil, nil).WithFCM(deliver, nil, []device.ID{phone.ID})
+	gate := pushgate.New(nil, nil).WithFCM(deliver, nil, []device.ID{phone.ID})
 	for _, req := range sender.Calls {
-		if err := relay.Send(t.Context(), host, req); err != nil {
+		if err := gate.Send(t.Context(), host, "", req); err != nil {
 			t.Fatal(err)
 		}
 	}
