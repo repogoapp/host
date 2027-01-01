@@ -18,11 +18,12 @@ Read this before changing how a message is sent, how a chat is copied, or how it
 | `agent_position` | The position the sender last saw. If the chat has moved since, the send is refused |
 | `fork` | Sends into a copy instead |
 | `fork_after_turn` | With `fork`: the last turn the copy keeps, as `chats.messages` names it |
+| `fork_cwd` | With `fork`: the project folder the copy runs in. Without it, the chat's own |
 | `steer` | Adds to the running turn, where the agent can. See [Send Now](#send-now-while-a-turn-runs) |
 
 `chats.start` still works for apps and plugins, but agents are no longer offered it. Released apps send the old payloads, so both shapes stay until those apps are gone.
 
-An older host **ignores** fields it doesn't know and does something else. So clients check `chat_send_agent` before switching and `fork_after_turn` before sending a cut.
+An older host **ignores** fields it doesn't know and does something else. So clients check `chat_send_agent` before switching, `fork_after_turn` before sending a cut, and `fork_cwd` before sending a fork to another folder.
 
 ### Who may do what
 
@@ -85,7 +86,8 @@ If an agent can't copy its session, the flow falls back to `new`. The log line `
 - A copy is checked against its original (`SameStart`, `CheckCut`): the same kinds and texts in the same order. Ids may differ. If they don't match, the copy is deleted and the fork fails or falls back.
 - Forking a chat mid-reply works. The copy has what was saved so far, and its unfinished turn is marked interrupted.
 - If the copy was made but its message failed, the answer has both `chat_id` and `send_error`. Send to that chat; don't fork again.
-- **Files on disk are not rewound.** Both chats work in the same folder as it is now.
+- **Files on disk are not rewound or copied.** Both chats work in the same folder as it is now, unless `fork_cwd` names another, which is used as it is.
+- **`fork_cwd` moves the copy, not its history.** It must be a known project. Claude's copy goes in the new folder's project directory with its first `cwd` changed, which is the one a listing reads; Codex's `thread/fork` takes the folder. Both tell the agent it moved. Grok and Antigravity don't move a copy, so the flow falls back to `new`, whose note doesn't mention the move.
 - A device's repeat with the same idempotency key finds the first fork. Agents' and plugins' keys are ignored.
 
 ## Switching

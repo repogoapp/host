@@ -176,6 +176,8 @@ type SendParams struct {
 	// its turn; without it the copy has the whole chat. A device's fork
 	// with an empty turn sends nothing: the copy waits for its first message.
 	ForkAfterTurn string `json:"fork_after_turn,omitempty" doc:"With fork: the last turn the copy keeps, as the chat's messages name it. Omit it to copy the whole chat"`
+	// ForkCwd is the project the copy runs in. Files aren't copied there.
+	ForkCwd string `json:"fork_cwd,omitempty" doc:"With fork: the project folder the copy runs in, such as another worktree. Files the chat changed aren't copied there. Omit it to stay in the chat's own folder"`
 	// Target is ChatID, or the project of a new chat.
 	Target *SendTarget `json:"target,omitempty" doc:"Where the message goes: exactly one of chat_id, for a chat there is, or cwd, for a new one"`
 }

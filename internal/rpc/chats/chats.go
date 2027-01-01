@@ -76,7 +76,7 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "chats.send", byChat(d, d.send), rpc.MCP, rpc.NotFromChild, rpc.NotRemote, rpc.Hide("chat_id", "agent_position"), rpc.Tool("Send a message to a chat, "+
 		"or start one with it. target.chat_id is a chat there is: the message starts a turn, or queues behind the running one; "+
 		"steer adds it to the running turn where the agent allows it, and agent hands an idle chat to a different agent, which reads what came before. "+
-		"fork sends it into a new copy of that chat instead, your own chat included, on agent if you name one; the answer's chat_id is the copy, a normal chat for the user. "+
+		"fork sends it into a new copy of that chat instead, your own chat included, on agent if you name one; the answer's chat_id is the copy, a normal chat for the user; fork_cwd runs the copy in another project folder. "+
 		"An existing chat keeps its own permission_mode and mode unless you name one; yours is the most you can give it. "+
 		"target.cwd starts a new chat in that project with agent. Started by an agent, it runs under the calling chat, out of the drawer, "+
 		"with no broader permissions; child false opens a normal chat for the user instead."), rpc.Write)
@@ -214,7 +214,7 @@ func (a SendParams) aim(c rpc.Caller) (SendParams, *StartParams, error) {
 		a.ChatID = t.ChatID
 		return a, nil, nil
 	}
-	if a.Steer || a.Fork || a.ForkAfterTurn != "" || a.AgentPosition != nil {
+	if a.Steer || a.Fork || a.ForkAfterTurn != "" || a.ForkCwd != "" || a.AgentPosition != nil {
 		return a, nil, errkind.ErrInvalid.Errorf("steer, fork and agent_position are for a chat there is, not cwd")
 	}
 	return a, &StartParams{Turn: a.Turn, Cwd: t.Cwd, Agent: string(a.Agent), Title: t.Title, Child: t.Child, IdempotencyKey: a.IdempotencyKey}, nil
@@ -255,11 +255,15 @@ func (d Deps) send(ctx context.Context, c rpc.Caller, a SendParams) (SendResult,
 	if a.ForkAfterTurn != "" && !a.Fork {
 		return SendResult{}, errkind.ErrInvalid.Errorf("fork_after_turn is for a fork")
 	}
+	if a.ForkCwd != "" && !a.Fork {
+		return SendResult{}, errkind.ErrInvalid.Errorf("fork_cwd is for a fork")
+	}
 	out, replayed, err := idempotency.Do(ctx, d.Keys, scope, "chats.send", key, request, func() (SendResult, error) {
 		if a.Fork {
 			// The copy and its message finish even if the phone's link drops,
 			// so a repeat finds one fork rather than making a second.
-			f, err := d.Chats.Fork(context.WithoutCancel(ctx), a.ChatID, c.Device, a.Turn, a.Agent, a.ForkAfterTurn)
+			f, err := d.Chats.Fork(context.WithoutCancel(ctx), a.ChatID, c.Device, a.Turn,
+				chat.ForkTo{Agent: a.Agent, After: a.ForkAfterTurn, Cwd: a.ForkCwd})
 			out := SendResult{ChatID: f.ChatID, TurnID: f.Turn.TurnID, State: f.Turn.State}
 			if f.SendErr != nil {
 				out.SendError = f.SendErr.Error()

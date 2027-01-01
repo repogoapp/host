@@ -73,3 +73,12 @@ func TestForkIsRefusedByAnAgentWithoutIt(t *testing.T) {
 		t.Fatalf("a refused fork left %d chats", len(files))
 	}
 }
+
+// A process works in one folder, so a copy can't move to another.
+func TestForkIntoAnotherFolderIsRefused(t *testing.T) {
+	dir, root := project(t)
+	p := provider(t, root, "REPOGO_FAKE_ACP_FORK=1")
+	if _, err := p.Fork(t.Context(), agent.ForkRequest{SessionID: "any", Cwd: dir, Moved: true}); !errors.Is(err, errkind.ErrUnavailable) {
+		t.Fatalf("fork: %v", err)
+	}
+}

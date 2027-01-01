@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/repogoapp/host/internal/agent"
+	"github.com/repogoapp/host/internal/errkind"
 	"github.com/repogoapp/host/internal/session"
 )
 
@@ -94,5 +95,40 @@ func TestForkEndsAtATurn(t *testing.T) {
 	}
 	if found, _ := filepath.Glob(filepath.Join(dir, "*")); len(found) != 3 {
 		t.Fatalf("left %v", found)
+	}
+}
+
+// A fork into another folder is listed there, and its later lines still say
+// where their turns ran. The original stays where it was.
+func TestForkIntoAnotherFolder(t *testing.T) {
+	p := New(agent.Dependencies{Root: t.TempDir()})
+	dir := filepath.Join(p.home, "projects", "-srv-demo")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"type":"user","sessionId":"old","cwd":"/srv/demo","message":{"role":"user","content":"hi"}}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "old.jsonl"), []byte(line+line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id, err := p.Fork(t.Context(), agent.ForkRequest{SessionID: "old", Cwd: "/srv/demo.two", Moved: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	line = strings.ReplaceAll(line, `"old"`, `"`+id+`"`)
+	want := strings.Replace(line, "/srv/demo", "/srv/demo.two", 1) + line
+	if got, err := os.ReadFile(filepath.Join(p.home, "projects", "-srv-demo-two", id+".jsonl")); string(got) != want {
+		t.Fatalf("copy is\n%s\n%v", got, err)
+	}
+	metas, err := p.sessions.List()
+	if err != nil || len(metas) != 2 {
+		t.Fatalf("List = %+v, %v", metas, err)
+	}
+	for _, m := range metas {
+		if want := map[string]string{"old": "/srv/demo", id: "/srv/demo.two"}[m.ID]; m.Cwd != want {
+			t.Errorf("%s runs in %q, want %q", m.ID, m.Cwd, want)
+		}
+	}
+	if _, err := p.Fork(t.Context(), agent.ForkRequest{SessionID: "old", Cwd: "/" + strings.Repeat("a", 200), Moved: true}); !errors.Is(err, errkind.ErrUnavailable) {
+		t.Errorf("fork into a folder Claude shortens: %v", err)
 	}
 }

@@ -20,6 +20,9 @@ type Forker interface {
 type ForkRequest struct {
 	SessionID string
 	Cwd       string
+	// Moved is whether Cwd is another folder than the conversation ran in. An
+	// agent that can't move a copy answers ErrUnavailable.
+	Moved bool
 	// Device asked for the fork: an agent that opens the copy at once gives
 	// it that device's instructions, which its first message then matches.
 	Device device.ID

@@ -89,6 +89,7 @@ func TestAResentForkCopiesOnce(t *testing.T) {
 	}{
 		"no device": {rpc.Caller{Scope: rpc.ScopeLocal}, `{"chat_id":"claude:sess-1","turn":{"prompt":"go"},"fork":true}`, errkind.ErrDenied},
 		"no fork":   {phone, `{"chat_id":"claude:sess-1","turn":{"prompt":"go"},"fork_after_turn":"p1"}`, errkind.ErrInvalid},
+		"cwd alone": {phone, `{"chat_id":"claude:sess-1","turn":{"prompt":"go"},"fork_cwd":"/srv/demo"}`, errkind.ErrInvalid},
 		"no turn":   {phone, `{"chat_id":"claude:sess-1","fork":true,"fork_after_turn":"gone"}`, errkind.ErrInvalid},
 		"steer":     {phone, `{"chat_id":"claude:sess-1","turn":{"prompt":"go"},"fork":true,"steer":true}`, errkind.ErrInvalid},
 	} {

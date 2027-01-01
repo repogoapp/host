@@ -133,6 +133,9 @@ const (
 	// and a fork with no message. An older one ignores the first, so the copy
 	// would have the whole chat.
 	CapabilityForkAfterTurn = "fork_after_turn"
+	// CapabilityForkCwd is a host whose chats.send takes fork_cwd. An older one
+	// ignores it and runs the copy in the chat's own folder.
+	CapabilityForkCwd = "fork_cwd"
 )
 
 // Battery is the machine's last power reading.
@@ -372,7 +375,7 @@ func discoverCapabilities(d Deps) []string {
 	probes.Wait()
 
 	caps := []string{CapabilityDevices, CapabilityUsage, CapabilityUsageProjects, CapabilityUsageRepos,
-		CapabilityUsageTime, CapabilityUsageTimeLocal, CapabilityAgentTime, CapabilitySubscribeCursor, CapabilityChatAgent, CapabilityMultiSubscribe, CapabilityStreamAudioOnly, CapabilityAgentTurnRows, CapabilityAttachments, CapabilityPairInvite, CapabilityHosts, CapabilityAskWrites, CapabilityApprovals, CapabilityForkAfterTurn}
+		CapabilityUsageTime, CapabilityUsageTimeLocal, CapabilityAgentTime, CapabilitySubscribeCursor, CapabilityChatAgent, CapabilityMultiSubscribe, CapabilityStreamAudioOnly, CapabilityAgentTurnRows, CapabilityAttachments, CapabilityPairInvite, CapabilityHosts, CapabilityAskWrites, CapabilityApprovals, CapabilityForkAfterTurn, CapabilityForkCwd}
 	if d.Trash {
 		caps = append(caps, CapabilityTrash)
 	}

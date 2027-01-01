@@ -583,7 +583,7 @@ Result:
 
 ## `chats.send`
 
-Tool (write): Send a message to a chat, or start one with it. target.chat_id is a chat there is: the message starts a turn, or queues behind the running one; steer adds it to the running turn where the agent allows it, and agent hands an idle chat to a different agent, which reads what came before. fork sends it into a new copy of that chat instead, your own chat included, on agent if you name one; the answer's chat_id is the copy, a normal chat for the user. An existing chat keeps its own permission_mode and mode unless you name one; yours is the most you can give it. target.cwd starts a new chat in that project with agent. Started by an agent, it runs under the calling chat, out of the drawer, with no broader permissions; child false opens a normal chat for the user instead.
+Tool (write): Send a message to a chat, or start one with it. target.chat_id is a chat there is: the message starts a turn, or queues behind the running one; steer adds it to the running turn where the agent allows it, and agent hands an idle chat to a different agent, which reads what came before. fork sends it into a new copy of that chat instead, your own chat included, on agent if you name one; the answer's chat_id is the copy, a normal chat for the user; fork_cwd runs the copy in another project folder. An existing chat keeps its own permission_mode and mode unless you name one; yours is the most you can give it. target.cwd starts a new chat in that project with agent. Started by an agent, it runs under the calling chat, out of the drawer, with no broader permissions; child false opens a normal chat for the user instead.
 
 Params:
 
@@ -595,6 +595,7 @@ Params:
 - `agent_position` int (omitted when empty) (nullable): Optional last seen handoff position, zero before the first switch
 - `fork` bool (omitted when empty): Send it into a new copy of the chat instead, leaving this one as it is. A chat can fork itself
 - `fork_after_turn` string (omitted when empty): With fork: the last turn the copy keeps, as the chat's messages name it. Omit it to copy the whole chat
+- `fork_cwd` string (omitted when empty): With fork: the project folder the copy runs in, such as another worktree. Files the chat changed aren't copied there. Omit it to stay in the chat's own folder
 - `target` object{SendTarget} (omitted when empty) (nullable): Where the message goes: exactly one of chat_id, for a chat there is, or cwd, for a new one
 
 Result:

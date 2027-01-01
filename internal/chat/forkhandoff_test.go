@@ -207,7 +207,7 @@ func (h *forkHarness) fork(id store.ChatID) store.ChatID { h.t.Helper(); return 
 func (h *forkHarness) forkAfter(id store.ChatID, turn string) store.ChatID {
 	h.t.Helper()
 	later(h.t)
-	f, err := h.Fork(h.t.Context(), id, "phone", chat.Turn{Config: askInPlan}, "", turn)
+	f, err := h.Fork(h.t.Context(), id, "phone", chat.Turn{Config: askInPlan}, chat.ForkTo{After: turn})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -382,7 +382,7 @@ func TestForkIsHandedOffAndForkedAgain(t *testing.T) {
 func (h *forkHarness) forkTo(id store.ChatID, to agent.Kind, prompt string) (store.ChatID, string) {
 	h.t.Helper()
 	later(h.t)
-	f, err := h.Fork(h.t.Context(), id, "phone", chat.Turn{Prompt: prompt, Device: "phone"}, to, "")
+	f, err := h.Fork(h.t.Context(), id, "phone", chat.Turn{Prompt: prompt, Device: "phone"}, chat.ForkTo{Agent: to})
 	if err != nil || f.SendErr != nil {
 		h.t.Fatal(err, f.SendErr)
 	}
@@ -540,7 +540,7 @@ func TestForkToAnAgentThatFails(t *testing.T) {
 	grok := h.agents[agent.KindGrok]
 	grok.fails = "opening"
 	turn := chat.Turn{Prompt: "third", Device: "phone"}
-	if f, err := h.Fork(t.Context(), firstChat, "phone", turn, agent.KindGrok, ""); err == nil {
+	if f, err := h.Fork(t.Context(), firstChat, "phone", turn, chat.ForkTo{Agent: agent.KindGrok}); err == nil {
 		t.Fatalf("forked %+v", f)
 	}
 	h.lists(firstChat)
@@ -549,7 +549,7 @@ func TestForkToAnAgentThatFails(t *testing.T) {
 	}
 
 	grok.fails = "answering"
-	f, err := h.Fork(t.Context(), firstChat, "phone", turn, agent.KindGrok, "")
+	f, err := h.Fork(t.Context(), firstChat, "phone", turn, chat.ForkTo{Agent: agent.KindGrok})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -627,7 +627,7 @@ func TestForkAfterAReply(t *testing.T) {
 		h.lists(all...)
 		h.rebuild()
 	}
-	if _, err := h.Fork(t.Context(), firstChat, "phone", chat.Turn{}, "", "gone"); !errors.Is(err, errkind.ErrInvalid) {
+	if _, err := h.Fork(t.Context(), firstChat, "phone", chat.Turn{}, chat.ForkTo{After: "gone"}); !errors.Is(err, errkind.ErrInvalid) {
 		t.Fatalf("fork after an unknown turn: %v", err)
 	}
 }
@@ -648,7 +648,7 @@ func TestForkAfterAReplyToAnotherAgent(t *testing.T) {
 		{"3:sixth", agent.KindClaude, "fifth sixth", "first second | third fourth | fifth | sixth < | next"},
 	} {
 		later(t)
-		f, err := h.Fork(t.Context(), firstChat, "phone", chat.Turn{Prompt: "next", Device: "phone"}, c.to, c.turn)
+		f, err := h.Fork(t.Context(), firstChat, "phone", chat.Turn{Prompt: "next", Device: "phone"}, chat.ForkTo{Agent: c.to, After: c.turn})
 		if err != nil || f.SendErr != nil {
 			t.Fatal(err, f.SendErr)
 		}
@@ -854,7 +854,7 @@ func TestForkWhileItsSessionIsCopied(t *testing.T) {
 	h.send(firstChat, "third", agent.KindCodex)
 	h.send(firstChat, "fourth", agent.KindClaude)
 	claude.forked = func(path string) error { return os.WriteFile(path, []byte("1000 unrelated\n"), 0o600) }
-	if _, err := h.Fork(t.Context(), firstChat, "phone", chat.Turn{}, "", ""); !errors.Is(err, store.ErrBoundary) {
+	if _, err := h.Fork(t.Context(), firstChat, "phone", chat.Turn{}, chat.ForkTo{}); !errors.Is(err, store.ErrBoundary) {
 		t.Fatalf("fork of a session that changed: %v", err)
 	}
 	h.lists(firstChat, copied)

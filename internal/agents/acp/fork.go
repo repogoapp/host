@@ -21,6 +21,9 @@ func (p *Provider) Fork(ctx context.Context, req agent.ForkRequest) (string, err
 	if req.AfterTurn != "" {
 		return "", fmt.Errorf("%w: %s copies a chat only as it stands", errkind.ErrUnavailable, p.cfg.Name)
 	}
+	if req.Moved {
+		return "", fmt.Errorf("%w: %s copies a chat only in its own folder", errkind.ErrUnavailable, p.cfg.Name)
+	}
 	turn := agent.TurnRequest{SessionID: req.SessionID, Cwd: req.Cwd, Device: req.Device}
 	from, err := p.open(turn, agent.TurnIO{})
 	if err != nil {

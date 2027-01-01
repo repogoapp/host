@@ -25,12 +25,21 @@ type Forked struct {
 	SendErr error
 }
 
+// ForkTo is how a copy differs from its original. The zero value is a whole
+// copy, with the same agent in the same folder.
+type ForkTo struct {
+	// Agent goes on with the copy; empty is the one it ends on.
+	Agent agent.Kind
+	// After is the last turn the copy keeps; empty is the chat as it stands.
+	After string
+	// Cwd is the project folder the copy runs in; empty is the original's.
+	Cwd string
+}
+
 // Fork copies a chat into a new one, leaving the original and its running turn
 // alone, then sends t into the copy. An empty t of the user's only copies, and
-// the copy waits with t's settings. target is the agent the copy goes on
-// with, empty for the one it ends on. after is the last turn the copy keeps,
-// empty for the chat as it stands.
-func (s *Service) Fork(ctx context.Context, id store.ChatID, by device.ID, t Turn, target agent.Kind, after string) (Forked, error) {
+// the copy waits with t's settings.
+func (s *Service) Fork(ctx context.Context, id store.ChatID, by device.ID, t Turn, to ForkTo) (Forked, error) {
 	id, err := s.ChatAlias(id)
 	if err != nil {
 		return Forked{}, err
@@ -44,11 +53,11 @@ func (s *Service) Fork(ctx context.Context, id store.ChatID, by device.ID, t Tur
 			return Forked{}, err
 		}
 	}
-	from, err := s.forking(id, by, after)
+	from, err := s.forking(id, by, to)
 	if err != nil {
 		return Forked{}, err
 	}
-	target = cmp.Or(target, from.owner())
+	target := cmp.Or(to.Agent, from.owner())
 	flow, reason := chatswitch.DetectFork(target, from.visits)
 	if target == from.owner() {
 		if from.session() == "" {
@@ -80,7 +89,7 @@ func (s *Service) Fork(ctx context.Context, id store.ChatID, by device.ID, t Tur
 	var copied store.ChatID
 	if flow == chatswitch.ForkReturning {
 		// Until the copy is part of the fork, a sweep would list it as a chat.
-		defer s.d.Sync.HoldDiscovery(target, from.info.CWD)()
+		defer s.d.Sync.HoldDiscovery(target, from.cwd)()
 		if copied, err = s.copyLastVisit(ctx, from, target); err != nil {
 			if ctx.Err() != nil {
 				return Forked{}, err
@@ -101,9 +110,11 @@ type forking struct {
 	ranges       []store.ChatSession
 	info         store.Chat
 	by           device.ID
+	// cwd is where the fork runs; info.CWD is where the chat does.
+	cwd string
 }
 
-func (s *Service) forking(id store.ChatID, by device.ID, after string) (forking, error) {
+func (s *Service) forking(id store.ChatID, by device.ID, to ForkTo) (forking, error) {
 	f := forking{id: id, by: by}
 	var err error
 	if f.assigned, err = s.d.Cache.ResolveChatID(id); err != nil {
@@ -115,7 +126,13 @@ func (s *Service) forking(id store.ChatID, by device.ID, after string) (forking,
 	if f.info, err = s.d.Cache.Info(id); err != nil {
 		return f, err
 	}
-	if f.at, err = s.d.Cache.ForkPoint(f.assigned, after); err != nil {
+	f.cwd = f.info.CWD
+	if to.Cwd != "" {
+		if f.cwd, err = s.d.Files.Contain(to.Cwd); err != nil {
+			return f, err
+		}
+	}
+	if f.at, err = s.d.Cache.ForkPoint(f.assigned, to.After); err != nil {
 		return f, err
 	}
 	all := store.Visits(f.ranges)
@@ -230,7 +247,8 @@ func (s *Service) copyLastVisit(ctx context.Context, from forking, target agent.
 // forkSession copies one agent's session, whole or up to the turn after.
 func (s *Service) forkSession(ctx context.Context, from forking, session store.ChatID, after string) (store.ChatID, error) {
 	kind := session.Kind()
-	sessionID, err := s.d.Sender.Fork(ctx, kind, agent.ForkRequest{SessionID: session.SessionID(), Cwd: from.info.CWD, Device: from.by, AfterTurn: after})
+	sessionID, err := s.d.Sender.Fork(ctx, kind, agent.ForkRequest{SessionID: session.SessionID(), Cwd: from.cwd, Moved: from.cwd != from.info.CWD,
+		Device: from.by, AfterTurn: after})
 	if err != nil {
 		return "", err
 	}
@@ -273,7 +291,7 @@ func (s *Service) startFork(ctx context.Context, from forking, t Turn) (store.Ch
 	if err != nil {
 		return "", err
 	}
-	like := session.Meta{Agent: from.owner(), Cwd: from.info.CWD, Title: forkTitle(from.info.Title), Model: from.info.Model, Settings: from.settings(t)}
+	like := session.Meta{Agent: from.owner(), Cwd: from.cwd, Title: forkTitle(from.info.Title), Model: from.info.Model, Settings: from.settings(t)}
 	return s.d.Cache.StartFork(h, like, from.event(), from.at, time.Now())
 }
 
@@ -286,7 +304,7 @@ func (s *Service) copySession(ctx context.Context, from forking) (store.ChatID, 
 		return "", err
 	}
 	if earlier != nil || !from.at.Whole() {
-		defer s.d.Sync.HoldDiscovery(original.Kind(), from.info.CWD)()
+		defer s.d.Sync.HoldDiscovery(original.Kind(), from.cwd)()
 	}
 	copied, err := s.forkSession(ctx, from, original, from.at.Turn)
 	if err != nil {

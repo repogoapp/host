@@ -13,8 +13,19 @@ import (
 	"github.com/repogoapp/host/internal/chatsync"
 	"github.com/repogoapp/host/internal/errkind"
 	"github.com/repogoapp/host/internal/host"
+	"github.com/repogoapp/host/internal/store"
 	"github.com/repogoapp/host/internal/testhost"
 )
+
+// onlyProject is the one folder a chat may go to.
+type onlyProject string
+
+func (p onlyProject) Contain(path string) (string, error) {
+	if path != string(p) {
+		return "", errkind.ErrDenied
+	}
+	return path, nil
+}
 
 // forkable is a chat service over a real Claude transcript, claude:sess-1,
 // forked by Claude's own provider. more are the lines its transcript goes on with.
@@ -36,6 +47,8 @@ func forkable(t *testing.T, more ...string) (*chat.Service, *recorder, *chatsync
 	}
 	d := th.ChatDeps
 	provider := claude.New(agent.Dependencies{Root: root})
+	// A project outside the temporary folders, whose chats are never listed.
+	d.Files = onlyProject("/srv/other")
 	rec := &recorder{fork: func(req agent.ForkRequest) (string, error) { return provider.Fork(t.Context(), req) }}
 	d.Sender = rec
 	svc, err := chat.New(d)
@@ -48,7 +61,7 @@ func forkable(t *testing.T, more ...string) (*chat.Service, *recorder, *chatsync
 
 func TestForkCopiesTheChatAndSendsIntoTheCopy(t *testing.T) {
 	svc, rec, _ := forkable(t)
-	f, err := svc.Fork(t.Context(), "claude:sess-1", "phone", chat.Turn{Prompt: "try it another way"}, "", "")
+	f, err := svc.Fork(t.Context(), "claude:sess-1", "phone", chat.Turn{Prompt: "try it another way"}, chat.ForkTo{})
 	if err != nil || f.SendErr != nil {
 		t.Fatal(err, f.SendErr)
 	}
@@ -70,12 +83,31 @@ func TestForkCopiesTheChatAndSendsIntoTheCopy(t *testing.T) {
 		t.Fatalf("the original is now %q", original.Title)
 	}
 	// A fork of a fork is marked once.
-	again, err := svc.Fork(t.Context(), f.ChatID, "phone", chat.Turn{}, "", "")
+	again, err := svc.Fork(t.Context(), f.ChatID, "phone", chat.Turn{}, chat.ForkTo{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c, _ := svc.Info(again.ChatID); c.Title != "Login (fork)" || again.Turn.TurnID != "" || rec.n != 1 {
 		t.Fatalf("fork without a message: %+v titled %q, %d turns", again, c.Title, rec.n)
+	}
+}
+
+// A fork given a project runs there, and one given any other folder isn't made.
+func TestForkIntoAnotherFolder(t *testing.T) {
+	svc, rec, _ := forkable(t)
+	const into = "/srv/other"
+	f, err := svc.Fork(t.Context(), "claude:sess-1", "phone", chat.Turn{Prompt: "go"}, chat.ForkTo{Cwd: into})
+	if err != nil || f.SendErr != nil || rec.last.Cwd != into {
+		t.Fatalf("sent in %q, want %q: %v, %v", rec.last.Cwd, into, err, f.SendErr)
+	}
+	for id, want := range map[store.ChatID]string{f.ChatID: into, "claude:sess-1": "/srv/demo"} {
+		if c, err := svc.Info(id); err != nil || c.CWD != want {
+			t.Errorf("%s is in %q, want %q: %v", id, c.CWD, want, err)
+		}
+	}
+	rec.fork = func(agent.ForkRequest) (string, error) { t.Fatal("forked"); return "", nil }
+	if _, err := svc.Fork(t.Context(), "claude:sess-1", "phone", chat.Turn{}, chat.ForkTo{Cwd: "/srv/unknown"}); !errors.Is(err, errkind.ErrDenied) {
+		t.Errorf("fork into a folder that is no project: %v", err)
 	}
 }
 
@@ -85,11 +117,11 @@ func TestForkWhenTheMessageFails(t *testing.T) {
 	svc, rec, _ := forkable(t)
 	forks, copied := 0, rec.fork
 	rec.fork = func(req agent.ForkRequest) (string, error) { forks++; return copied(req) }
-	if _, err := svc.Fork(t.Context(), "claude:sess-1", "phone", chat.Turn{Prompt: " ", From: &chat.Caller{ChatID: "claude:sess-1"}}, "", ""); !errors.Is(err, errkind.ErrInvalid) || forks != 0 {
+	if _, err := svc.Fork(t.Context(), "claude:sess-1", "phone", chat.Turn{Prompt: " ", From: &chat.Caller{ChatID: "claude:sess-1"}}, chat.ForkTo{}); !errors.Is(err, errkind.ErrInvalid) || forks != 0 {
 		t.Fatalf("empty message: %v, %d forks", err, forks)
 	}
 	rec.sendErr = errors.New("busy")
-	f, err := svc.Fork(t.Context(), "claude:sess-1", "phone", chat.Turn{Prompt: "go"}, "", "")
+	f, err := svc.Fork(t.Context(), "claude:sess-1", "phone", chat.Turn{Prompt: "go"}, chat.ForkTo{})
 	if err != nil || f.ChatID == "" || !errors.Is(f.SendErr, rec.sendErr) {
 		t.Fatalf("refused message: %+v, %v", f, err)
 	}
@@ -114,7 +146,7 @@ func TestForkKeepsThePermission(t *testing.T) {
 		"the device's, cut":         {sent: agent.TurnConfig{PermissionMode: edits, Mode: "plan"}, after: "p2", permission: edits, mode: "plan"},
 		"the device's, out of plan": {sent: agent.TurnConfig{PermissionMode: edits}, permission: edits, mode: "agent"},
 	} {
-		f, err := svc.Fork(t.Context(), "claude:sess-1", "phone", chat.Turn{Config: c.sent}, "", c.after)
+		f, err := svc.Fork(t.Context(), "claude:sess-1", "phone", chat.Turn{Config: c.sent}, chat.ForkTo{After: c.after})
 		if err != nil {
 			t.Fatal(name, err)
 		}
@@ -143,7 +175,7 @@ func TestDeleteWaitsForAForkBeingMade(t *testing.T) {
 		during = svc.Delete("claude:sess-1")
 		return copied(req)
 	}
-	if _, err := svc.Fork(t.Context(), "claude:sess-1", "phone", chat.Turn{}, "", ""); err != nil {
+	if _, err := svc.Fork(t.Context(), "claude:sess-1", "phone", chat.Turn{}, chat.ForkTo{}); err != nil {
 		t.Fatal(err)
 	}
 	if !errors.Is(during, chatswitch.ErrBusy) {
@@ -160,15 +192,15 @@ func TestForkRefusesAPickItCannotRun(t *testing.T) {
 	svc, rec, _ := forkable(t)
 	forks, copied := 0, rec.fork
 	rec.fork = func(req agent.ForkRequest) (string, error) { forks++; return copied(req) }
-	if _, err := svc.Fork(t.Context(), "claude:sess-1", "phone", chat.Turn{}, agent.KindCodex, ""); !errors.Is(err, errkind.ErrInvalid) || forks != 0 {
+	if _, err := svc.Fork(t.Context(), "claude:sess-1", "phone", chat.Turn{}, chat.ForkTo{Agent: agent.KindCodex}); !errors.Is(err, errkind.ErrInvalid) || forks != 0 {
 		t.Fatalf("pick without a message: %v, %d forks", err, forks)
 	}
 	turn := chat.Turn{Prompt: "go", Device: "phone"}
-	if _, err := svc.Fork(t.Context(), "claude:sess-1", "phone", turn, agent.KindCodex, ""); !errors.Is(err, errkind.ErrUnavailable) || forks != 0 {
+	if _, err := svc.Fork(t.Context(), "claude:sess-1", "phone", turn, chat.ForkTo{Agent: agent.KindCodex}); !errors.Is(err, errkind.ErrUnavailable) || forks != 0 {
 		t.Fatalf("sender that can't switch: %v, %d forks", err, forks)
 	}
 	// The chat's own agent is no pick: the copy is made and sent into as usual.
-	f, err := svc.Fork(t.Context(), "claude:sess-1", "phone", turn, agent.KindClaude, "")
+	f, err := svc.Fork(t.Context(), "claude:sess-1", "phone", turn, chat.ForkTo{Agent: agent.KindClaude})
 	if err != nil || f.SendErr != nil || forks != 1 || rec.last.Agent != agent.KindClaude || rec.last.SessionID != f.ChatID.SessionID() {
 		t.Fatalf("same agent: %+v, %v, %d forks, sent %+v", f, err, forks, rec.last)
 	}
