@@ -76,6 +76,9 @@ type liveSession struct {
 	// is steered meanwhile waits in held, oldest first.
 	reply string
 	held  []heldSteer
+	// steers are the messages being given to Codex. A turn ends only once each
+	// is answered, or one Codex took would count as unread and run again.
+	steers sync.WaitGroup
 }
 
 // heldSteer is a message waiting to be steered in, by its queue's id.
@@ -124,12 +127,13 @@ func (s *liveSession) send(ctx context.Context, req agent.TurnRequest, io agent.
 	model := s.model
 	s.mu.Unlock()
 	defer func() {
-		cancel()
 		s.mu.Lock()
 		s.io, s.turnCtx, s.turnCancel, s.outcome = nil, nil, nil, nil
 		s.reply, s.held = "", nil
 		s.lastActivity = time.Now()
 		s.mu.Unlock()
+		s.steers.Wait()
+		cancel()
 	}()
 	if err := io.ReportSession(s.id, model); err != nil {
 		return agent.Result{}, err
@@ -185,10 +189,13 @@ func (s *liveSession) steer(ctx context.Context, turnID, id string, req agent.Tu
 		s.mu.Unlock()
 		return nil
 	}
-	s.mu.Unlock()
 	if !bound {
+		s.mu.Unlock()
 		return errors.New("no Codex turn to steer")
 	}
+	s.steers.Add(1)
+	s.mu.Unlock()
+	defer s.steers.Done()
 	return s.steerNow(ctx, io, codexTurn, id, req)
 }
 
@@ -228,7 +235,9 @@ func (s *liveSession) wrote(itemID string) {
 	}
 	io, turnCtx, codexTurn, held := s.io, s.turnCtx, s.turnID, s.held
 	s.reply, s.held = "", nil
+	s.steers.Add(1)
 	s.mu.Unlock()
+	defer s.steers.Done()
 	for _, h := range held {
 		ctx, cancel := context.WithTimeout(turnCtx, steerTimeout)
 		err := s.steerNow(ctx, io, codexTurn, h.id, h.req)
