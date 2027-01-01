@@ -894,6 +894,7 @@ func (m *Manager) finish(t *turn, res Result, err error) {
 		t.settle(StateDone, "", res.Usage, res.SessionID)
 	}
 
+	m.logStream(t)
 	m.forget(t)
 	m.advance(chatID)
 }
