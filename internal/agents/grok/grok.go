@@ -167,8 +167,8 @@ func (p *Provider) Send(ctx context.Context, req agent.TurnRequest, io agent.Tur
 
 // Steer sends req after the chat's running prompt; grok queues it and
 // answers it next, in the same turn.
-func (p *Provider) Steer(ctx context.Context, turnID string, req agent.TurnRequest) error {
-	return p.run.Steer(ctx, turnID, req)
+func (p *Provider) Steer(ctx context.Context, turnID, id string, req agent.TurnRequest) error {
+	return p.run.Steer(ctx, turnID, id, req)
 }
 
 // Sessions is Grok's chats: RepoGo's, and the ones grok ran on its own.

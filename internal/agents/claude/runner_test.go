@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -45,6 +44,20 @@ func fakeRunner() {
 	}
 	var pending, held string
 	hasHook := false
+	say := func(id, text string) {
+		_ = encoder.Encode(map[string]any{"type": "assistant", "session_id": session, "message": map[string]any{"id": id, "content": []map[string]string{{"type": "text", "text": text}}}})
+	}
+	state := func(state string) {
+		_ = encoder.Encode(map[string]any{"type": "system", "subtype": "session_state_changed", "state": state})
+	}
+	result := func(id string, all ...string) {
+		_ = encoder.Encode(map[string]any{"type": "result", "subtype": "success", "session_id": session, "user_message_uuid": id, "user_message_uuids": append(all, id)})
+	}
+	// busy is what Claude is on, and unread the message sent meanwhile, whose
+	// frame is echoed only once Claude takes it up.
+	var busy, unread string
+	var begun bool
+	var unreadFrame json.RawMessage
 	for scanner.Scan() {
 		var frame struct {
 			Type      string `json:"type"`
@@ -53,6 +66,7 @@ func fakeRunner() {
 			Request   struct {
 				Subtype string `json:"subtype"`
 				Model   string `json:"model"`
+				Message string `json:"message_uuid"`
 			} `json:"request"`
 			Message claudecode.Assistant `json:"message"`
 		}
@@ -70,16 +84,66 @@ func fakeRunner() {
 					f.Close()
 				}
 			}
-			_ = encoder.Encode(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": frame.RequestID, "response": map[string]any{}}})
+			answer := map[string]any{}
+			if frame.Request.Subtype == "cancel_async_message" {
+				answer["cancelled"] = unread != "" && frame.Request.Message == unread && !begun
+				if answer["cancelled"] == true {
+					unread = ""
+				}
+			}
+			_ = encoder.Encode(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": frame.RequestID, "response": answer}})
+			if frame.Request.Subtype == "interrupt" && busy != "" {
+				result(busy)
+				busy = ""
+				if unread != "" { // an interrupt leaves it to run next
+					_ = encoder.Encode(unreadFrame)
+					say(unread, " ran anyway")
+					result(unread)
+				}
+				state("idle")
+				continue
+			}
 			if frame.Request.Subtype == "interrupt" && pending != "" {
 				_ = encoder.Encode(map[string]any{"type": "result", "subtype": "success", "session_id": session, "user_message_uuid": pending})
 			}
 		case "user":
-			_ = encoder.Encode(json.RawMessage(scanner.Bytes()))
 			prompt := ""
 			for _, block := range frame.Message.Content {
 				prompt += block.Text
 			}
+			if busy != "" {
+				switch {
+				case prompt == "finish":
+					answered := []string{frame.UUID}
+					if begun { // echoed only now, a moment after it began
+						_ = encoder.Encode(unreadFrame)
+						answered = append(answered, unread)
+					}
+					_ = encoder.Encode(json.RawMessage(scanner.Bytes()))
+					result(busy, answered...)
+					state("idle")
+					busy = ""
+				case unread == "":
+					unread, unreadFrame = frame.UUID, slices.Clone(scanner.Bytes())
+				}
+				continue
+			}
+			// Sent while Claude writes its reply, or just as it goes idle: the
+			// reply ends with a result of its own, and the message runs after.
+			if held != "" && (pending == "write" || pending == "late") {
+				result(held)
+				if pending == "late" {
+					state("idle")
+					state("running")
+				}
+				_ = encoder.Encode(json.RawMessage(scanner.Bytes()))
+				say(frame.UUID, " then "+prompt)
+				result(frame.UUID)
+				state("idle")
+				held, pending = "", ""
+				continue
+			}
+			_ = encoder.Encode(json.RawMessage(scanner.Bytes()))
 			if prompt == "handoff-check" {
 				if !hasHook {
 					os.Exit(18)
@@ -112,6 +176,25 @@ func fakeRunner() {
 				_ = encoder.Encode(map[string]any{"type": "result", "subtype": "success", "session_id": session, "user_message_uuid": held})
 				_ = encoder.Encode(map[string]any{"type": "system", "subtype": "session_state_changed", "state": "idle"})
 				held = ""
+				continue
+			}
+			if prompt == "write" || prompt == "late" {
+				held, pending = frame.UUID, prompt
+				state("running")
+				say(held, "reply")
+				continue
+			}
+			if prompt == "busy" || prompt == "begun" {
+				busy, begun = frame.UUID, prompt == "begun"
+				state("running")
+				say(busy, "working")
+				continue
+			}
+			// Folded into a turn Claude was on, as one result names them both.
+			if prompt == "folded" {
+				say(frame.UUID, "both")
+				result("another", frame.UUID)
+				state("idle")
 				continue
 			}
 			pending = frame.UUID
@@ -587,52 +670,6 @@ func TestProviderRunsClaudeDirectly(t *testing.T) {
 	}
 	if result.SessionID == "" || text.String() != "hello" {
 		t.Fatalf("result %#v, text %q", result, text.String())
-	}
-}
-
-// A message steered into a running turn reaches Claude mid-turn, and the turn
-// ends once, on its own prompt's result; a steer for any other turn is refused.
-func TestSteerJoinsTheRunningTurn(t *testing.T) {
-	r := directTestRunner(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	var mu sync.Mutex
-	var text strings.Builder
-	chatID := make(chan string, 1)
-	io := agent.TurnIO{TurnID: "turn",
-		Session: func(id, _ string) error {
-			select {
-			case chatID <- agent.ChatID(agent.KindClaude, id):
-			default:
-			}
-			return nil
-		},
-		Emit: func(e agent.Event) { mu.Lock(); text.WriteString(e.Text); mu.Unlock() }}
-	done := make(chan error, 1)
-	go func() {
-		_, err := r.Send(ctx, agent.TurnRequest{ChatID: "new", Cwd: t.TempDir(), Prompt: "hold"}, io)
-		done <- err
-	}()
-	id := <-chatID
-	testwait.For(t, "the turn to start", func() bool { mu.Lock(); defer mu.Unlock(); return text.String() == "working" })
-
-	if err := r.Steer(ctx, "other", agent.TurnRequest{ChatID: id, Prompt: "nope"}); err == nil {
-		t.Fatal("a steer for another turn was taken")
-	}
-	if err := r.Steer(ctx, "turn", agent.TurnRequest{ChatID: id, Prompt: "how's it going?"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	mu.Lock()
-	got := text.String()
-	mu.Unlock()
-	if got != "working also how's it going?" {
-		t.Fatalf("turn text %q", got)
-	}
-	if err := r.Steer(ctx, "turn", agent.TurnRequest{ChatID: id, Prompt: "late"}); err == nil {
-		t.Fatal("a steer after the turn ended was taken")
 	}
 }
 

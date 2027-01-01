@@ -93,19 +93,22 @@ type StreamEvent struct {
 
 // Message retains the envelope so an unknown subtype can be diagnosed without losing the stream.
 type Message struct {
-	Type            string          `json:"type"`
-	Subtype         string          `json:"subtype"`
-	SessionID       string          `json:"session_id"`
-	UUID            string          `json:"uuid"`
-	ParentToolUseID string          `json:"parent_tool_use_id"`
-	UserMessageUUID string          `json:"user_message_uuid"`
-	Message         Assistant       `json:"message"`
-	Event           StreamEvent     `json:"event"`
-	Result          string          `json:"result"`
-	Content         json.RawMessage `json:"content"`
-	StopReason      string          `json:"stop_reason"`
-	NumTurns        int             `json:"num_turns"`
-	Origin          struct {
+	Type            string `json:"type"`
+	Subtype         string `json:"subtype"`
+	SessionID       string `json:"session_id"`
+	UUID            string `json:"uuid"`
+	ParentToolUseID string `json:"parent_tool_use_id"`
+	UserMessageUUID string `json:"user_message_uuid"`
+	// UserMessageUUIDs is every message a result answers: Claude folds one
+	// sent mid-turn into the turn it is on.
+	UserMessageUUIDs []string        `json:"user_message_uuids"`
+	Message          Assistant       `json:"message"`
+	Event            StreamEvent     `json:"event"`
+	Result           string          `json:"result"`
+	Content          json.RawMessage `json:"content"`
+	StopReason       string          `json:"stop_reason"`
+	NumTurns         int             `json:"num_turns"`
+	Origin           struct {
 		Kind string `json:"kind"`
 	} `json:"origin"`
 	Errors       []string `json:"errors"`

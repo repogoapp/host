@@ -252,7 +252,7 @@ func TestSaveQueueFeedsTheRowAndChatsQueue(t *testing.T) {
 	turns := []agent.StoredTurn{
 		{TurnID: "t1", QueuedAt: time.UnixMilli(2000), Request: agent.TurnRequest{ChatID: "claude:a", Agent: agent.KindClaude,
 			Prompt: "first", Config: agent.TurnConfig{Model: "opus"}, Attachments: []agent.Attachment{shot}}},
-		{TurnID: "t2", QueuedAt: time.UnixMilli(3000), Held: true, Request: agent.TurnRequest{ChatID: "claude:a", Agent: agent.KindCodex, Prompt: "second"}},
+		{TurnID: "t2", QueuedAt: time.UnixMilli(3000), Held: true, Steering: true, Request: agent.TurnRequest{ChatID: "claude:a", Agent: agent.KindCodex, Prompt: "second"}},
 	}
 	if err := db.SaveQueue("claude:a", turns); err != nil {
 		t.Fatal(err)
@@ -267,6 +267,7 @@ func TestSaveQueueFeedsTheRowAndChatsQueue(t *testing.T) {
 	if q.QueueRevision != 1 || len(q.Queued) != 2 || q.Queued[0].Prompt != "first" || len(q.Queued[0].Attachments) != 1 ||
 		q.Queued[0].Agent != string(agent.KindClaude) || q.Queued[0].Model != "opus" ||
 		q.Queued[1].Agent != string(agent.KindCodex) || q.Queued[1].Model != "" ||
+		q.Queued[0].Steering || !q.Queued[1].Steering ||
 		q.Queued[0].Attachments[0] != shot || !q.Queued[1].QueuedAt.Equal(time.UnixMilli(3000)) {
 		t.Fatalf("chats.queue = %+v", q)
 	}

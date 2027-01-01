@@ -191,7 +191,8 @@ type SendTarget struct {
 type SendResult struct {
 	TurnID string          `json:"turn_id"`
 	State  agent.TurnState `json:"state"`
-	// Steered means the running turn TurnID took it; otherwise it was queued or started.
+	// Steered means the running turn TurnID has read it. Otherwise TurnID is its
+	// own, started or queued: chats.queue says when it waits to be read.
 	Steered bool `json:"steered"`
 	// ChatID is the copy a fork made. SendError is why the message didn't go
 	// into it: the copy exists, so a client sends to it again rather than

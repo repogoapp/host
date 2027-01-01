@@ -101,8 +101,13 @@ func (s *liveSession) turnCompleted(turn codexappserver.Turn) {
 }
 
 // itemStarted announces a tool call, remembering its name for the result and
-// the files a file change will ask to write.
+// the files a file change will ask to write. A message starting holds steers.
 func (s *liveSession) itemStarted(item codexappserver.Item) {
+	if item.Type == "agentMessage" {
+		s.mu.Lock()
+		s.reply = item.ID
+		s.mu.Unlock()
+	}
 	call, ok := toolCall(item)
 	if !ok {
 		return
@@ -129,6 +134,7 @@ func (s *liveSession) itemStarted(item codexappserver.Item) {
 // chat's row for it; it goes out as an EventMessage, for the alert.
 func (s *liveSession) itemCompleted(item codexappserver.Item) {
 	if item.Type == "agentMessage" {
+		go s.wrote(item.ID)
 		if item.Delivery == "async" {
 			var whole markerFilter
 			if text := whole.push(item.Text) + whole.flush(); text != "" {

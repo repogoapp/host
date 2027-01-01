@@ -74,6 +74,16 @@ func (c *Client) Initialize(ctx context.Context) (InitializeResponse, error) {
 func (c *Client) Interrupt(ctx context.Context) error {
 	return c.requestControl(ctx, map[string]any{"subtype": "interrupt"}, nil)
 }
+
+// CancelMessage takes back a message by its uuid; false means Claude has
+// already begun on it.
+func (c *Client) CancelMessage(ctx context.Context, uuid string) (bool, error) {
+	var out struct {
+		Cancelled bool `json:"cancelled"`
+	}
+	err := c.requestControl(ctx, map[string]any{"subtype": "cancel_async_message", "message_uuid": uuid}, &out)
+	return out.Cancelled, err
+}
 func (c *Client) SetModel(ctx context.Context, model string) error {
 	return c.requestControl(ctx, map[string]any{"subtype": "set_model", "model": model}, nil)
 }

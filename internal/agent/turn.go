@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"sync"
 	"time"
@@ -17,6 +18,9 @@ type turn struct {
 	// Restored after a restart: advance skips it until Send Now. Guarded by
 	// the Manager's mu, as req is while queued.
 	held bool
+	// steering is set while a queued turn has been sent into the running one
+	// and its agent hasn't read it. Guarded as held is.
+	steering bool
 	// opening is set while Hooks.Open settles a queued turn's session, retry is
 	// its next try, and problem why the last one failed. Guarded as held is.
 	opening bool
@@ -57,6 +61,11 @@ func (t *turn) snapshot() TurnStatus {
 	s := t.status
 	s.EventCount = len(t.events)
 	return s
+}
+
+// sessionID is the agent's session a running turn is on, "" until it names one.
+func (t *turn) sessionID() string {
+	return cmp.Or(t.snapshot().SessionID, t.req.SessionID)
 }
 
 func (t *turn) publish(e Event) {

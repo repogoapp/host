@@ -82,6 +82,10 @@ func (s *liveSession) handleMessage(m claudecode.Message) {
 	if m.Type == "user" && m.UUID == s.promptID {
 		s.promptEchoed = true
 	}
+	var read []string
+	if m.Type == "user" {
+		read = s.readLocked(m.UUID)
+	}
 	var events []agent.Event
 	if m.ParentToolUseID == "" {
 		switch m.Type {
@@ -128,14 +132,15 @@ func (s *liveSession) handleMessage(m claudecode.Message) {
 	autonomous := autonomousOrigin(m.Origin.Kind)
 	// A joined turn's own result is autonomous and answers no prompt of ours.
 	own := m.Type == "result" && m.ParentToolUseID == "" &&
-		(s.joined && s.deferred == nil || !autonomous && (m.UserMessageUUID == "" || m.UserMessageUUID == s.promptID))
+		(s.joined && s.deferred == nil || !autonomous && s.answersLocked(m))
 	if m.Type == "result" && autonomous && !own {
-		if s.deferred != nil && m.NumTurns > 0 && !s.awaitingSubagentsLocked() {
+		if s.deferred != nil && m.NumTurns > 0 && !s.unfinishedLocked() {
 			completion = s.deferred
 			s.owedIdle++
 		}
 	}
 	if own {
+		read = s.readLocked(append(m.UserMessageUUIDs, m.UserMessageUUID)...)
 		s.usage.InputTokens += m.Usage.InputTokens
 		s.usage.OutputTokens += m.Usage.OutputTokens
 		s.usage.CacheReadTokens += m.Usage.CacheReadTokens
@@ -163,7 +168,7 @@ func (s *liveSession) handleMessage(m claudecode.Message) {
 		if !s.sawText && m.Usage.OutputTokens == 0 && m.Result != "" && !m.IsError {
 			events = append(events, agent.Event{Kind: agent.EventText, Text: m.Result})
 		}
-		if result.err == nil && s.awaitingSubagentsLocked() {
+		if s.unreadLocked() || result.err == nil && s.awaitingSubagentsLocked() {
 			s.deferred = &result
 		} else {
 			completion = &result
@@ -173,11 +178,13 @@ func (s *liveSession) handleMessage(m claudecode.Message) {
 	if m.Type == "system" && m.Subtype == "session_state_changed" && m.State == "idle" {
 		switch {
 		case s.deferred != nil:
-			if !s.awaitingSubagentsLocked() {
+			// With a message unread this idle is from before Claude got it.
+			if !s.unfinishedLocked() {
 				completion = s.deferred
 			}
 		case s.owedIdle > 0:
 			s.owedIdle--
+		case s.unreadLocked():
 		case s.joined:
 			completion = &turnOutcome{result: agent.Result{SessionID: s.id, StopReason: "end_turn"}}
 		case s.promptEchoed:
@@ -202,12 +209,26 @@ func (s *liveSession) handleMessage(m claudecode.Message) {
 	if io.Activity != nil {
 		io.Activity(busy)
 	}
+	for _, id := range read {
+		io.ReportRead(id)
+	}
 	for _, event := range events {
 		io.Emit(event)
 	}
 	if completion != nil {
 		outcome <- *completion
 	}
+}
+
+// answersLocked reports a result for this turn: for its prompt or a message
+// steered into it, or for none it names, as an older Claude's.
+func (s *liveSession) answersLocked(m claudecode.Message) bool {
+	if m.UserMessageUUID == "" && len(m.UserMessageUUIDs) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(append(m.UserMessageUUIDs, m.UserMessageUUID), func(uuid string) bool {
+		return uuid != "" && (uuid == s.promptID || s.steers[uuid] != nil)
+	})
 }
 
 // autonomousOrigin is a message Claude queued for itself rather than a prompt.

@@ -253,7 +253,7 @@ func (p *Provider) turn(ctx context.Context, proc *agentProcess, c chat, req age
 }
 
 // Steer sends req into its chat's running turn, for an agent that takes one.
-func (p *Provider) Steer(_ context.Context, turnID string, req agent.TurnRequest) error {
+func (p *Provider) Steer(_ context.Context, turnID, id string, req agent.TurnRequest) error {
 	if !p.cfg.Steers {
 		return fmt.Errorf("%s takes no message during a turn", p.cfg.Name)
 	}
@@ -261,7 +261,7 @@ func (p *Provider) Steer(_ context.Context, turnID string, req agent.TurnRequest
 	if !ok {
 		return errors.New("no turn to steer")
 	}
-	return v.(*agentProcess).steer(req.ChatID, turnID, req)
+	return v.(*agentProcess).steer(req.ChatID, turnID, id, req)
 }
 
 // open finds the chat a turn belongs to. A new one gets its id and file here,

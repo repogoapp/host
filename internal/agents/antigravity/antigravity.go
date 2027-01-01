@@ -143,8 +143,8 @@ var errRunningInApp = errors.New("Antigravity is answering this chat in its app.
 
 // Steer sends req into the chat's running turn; agy reads it before its next
 // step.
-func (p *Provider) Steer(ctx context.Context, turnID string, req agent.TurnRequest) error {
-	return p.run.Steer(ctx, turnID, req)
+func (p *Provider) Steer(ctx context.Context, turnID, id string, req agent.TurnRequest) error {
+	return p.run.Steer(ctx, turnID, id, req)
 }
 
 // Fork copies a chat with agy's own fork, also one its app is answering.

@@ -173,7 +173,7 @@ func TestLiveGrok(t *testing.T) {
 	steered := make(chan error, 1)
 	text, _, _, result = run(agent.TurnRequest{Cwd: dir, Agent: agent.KindGrok, SessionID: chat,
 		Prompt: "Count from 1 to 80, one number per line, nothing else."}, "t3", func(key string) {
-		steered <- p.Steer(ctx, "t3", agent.TurnRequest{ChatID: key, Prompt: "Also: after the last number, write a line that says BANANA."})
+		steered <- p.Steer(ctx, "t3", "m1", agent.TurnRequest{ChatID: key, Prompt: "Also: after the last number, write a line that says BANANA."})
 	})
 	if err := <-steered; err != nil {
 		t.Fatalf("steer: %v", err)

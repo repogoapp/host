@@ -72,13 +72,24 @@ func (r *runner) Send(ctx context.Context, req agent.TurnRequest, io agent.TurnI
 // Steer writes req into the chat's running turn turnID. Claude reads it once
 // its current step ends and answers it in the same turn. An error means it
 // was not written, so the Manager queues it instead.
-func (r *runner) Steer(ctx context.Context, turnID string, req agent.TurnRequest) error {
+func (r *runner) Steer(ctx context.Context, turnID, id string, req agent.TurnRequest) error {
 	s, ok := r.pool.Get(req.ChatID)
 	if !ok {
 		return errors.New("no Claude session for the chat")
 	}
 	defer r.pool.Release(req.ChatID, s)
-	return s.steer(ctx, turnID, req)
+	return s.steer(ctx, turnID, id, req)
+}
+
+// Unsteer takes back a message Claude hasn't read.
+func (r *runner) Unsteer(ctx context.Context, chatID, id string) bool {
+	s, ok := r.pool.Get(chatID)
+	if !ok {
+		return false
+	}
+	defer r.pool.Release(chatID, s)
+	uuid, ok := s.unread()[id]
+	return ok && s.unsteer(ctx, uuid)
 }
 
 func (r *runner) Delegating(chatID string) bool {

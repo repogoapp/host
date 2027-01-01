@@ -468,7 +468,8 @@ func (s *Service) MoveParent(id store.ChatID, parent string) error {
 }
 
 // Steer adds t to the chat's running turn when its agent reads input
-// mid-turn, and otherwise sends it as Send does; steered says which.
+// mid-turn, and otherwise sends it as Send does. steered means the agent has
+// read it: until then it waits in the queue.
 // Only a device steers: the running turn keeps its own permission, so an
 // agent's words would run past the cap on what it sends. Its steer is sent.
 func (s *Service) Steer(id store.ChatID, t Turn) (status agent.TurnStatus, steered bool, err error) {

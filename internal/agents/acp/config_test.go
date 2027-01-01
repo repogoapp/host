@@ -95,7 +95,9 @@ func TestSteerJoinsTheRunningTurn(t *testing.T) {
 	var chat string
 	started := make(chan struct{})
 	var once sync.Once
+	var read []string
 	io := agent.TurnIO{TurnID: "turn-steer",
+		Read: func(id string) { read = append(read, id) },
 		Emit: func(e agent.Event) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -124,11 +126,14 @@ func TestSteerJoinsTheRunningTurn(t *testing.T) {
 	mu.Lock()
 	key := agent.ChatID("shipped", chat)
 	mu.Unlock()
-	if err := p.Steer(ctx, "another-turn", agent.TurnRequest{ChatID: key, Prompt: "x"}); err == nil {
+	if err := p.Steer(ctx, "another-turn", "m1", agent.TurnRequest{ChatID: key, Prompt: "x"}); err == nil {
 		t.Fatal("steered a turn that isn't running")
 	}
-	if err := p.Steer(ctx, "turn-steer", agent.TurnRequest{ChatID: key, Prompt: "this"}); err != nil {
+	if err := p.Steer(ctx, "turn-steer", "m2", agent.TurnRequest{ChatID: key, Prompt: "this"}); err != nil {
 		t.Fatal(err)
+	}
+	if len(read) != 1 || read[0] != "m2" {
+		t.Fatalf("read %v, want the message that was sent", read)
 	}
 	got := <-done
 	if got.err != nil || got.result.StopReason != stopEndTurn || text.String() != "counting then this" {
@@ -139,7 +144,7 @@ func TestSteerJoinsTheRunningTurn(t *testing.T) {
 		t.Fatalf("history %s", history)
 	}
 	// Once the turn is over a steer is refused, so it is sent as a turn.
-	if err := p.Steer(ctx, "turn-steer", agent.TurnRequest{ChatID: key, Prompt: "late"}); err == nil {
+	if err := p.Steer(ctx, "turn-steer", "m3", agent.TurnRequest{ChatID: key, Prompt: "late"}); err == nil {
 		t.Fatal("steered a finished turn")
 	}
 }
@@ -147,7 +152,7 @@ func TestSteerJoinsTheRunningTurn(t *testing.T) {
 // Without Steers a message during a turn is refused, and queues instead.
 func TestAgentsThatDontSteerRefuse(t *testing.T) {
 	p, _ := shipped(t, Config{})
-	if err := p.Steer(t.Context(), "t", agent.TurnRequest{ChatID: "c", Prompt: "x"}); err == nil {
+	if err := p.Steer(t.Context(), "t", "m1", agent.TurnRequest{ChatID: "c", Prompt: "x"}); err == nil {
 		t.Fatal("steer accepted")
 	}
 }

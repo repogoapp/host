@@ -54,9 +54,11 @@ type liveSession struct {
 	planRejected      string
 	planRejectionSeen bool
 	promptSent        bool
-	promptEchoed      bool
-	sawText           bool
-	owedIdle          int
+	// steers is what was sent into the running turn, by its message's uuid.
+	steers       map[string]*steered
+	promptEchoed bool
+	sawText      bool
+	owedIdle     int
 	// working is Claude's own state: true from "running" to "idle", including
 	// a turn it starts by itself when a background task finishes.
 	working bool
@@ -108,18 +110,105 @@ func (s *liveSession) send(ctx context.Context, req agent.TurnRequest, io agent.
 	return s.wait(ctx, outcome)
 }
 
-// steer writes req to Claude while turnID runs. The turn still ends on its
-// own prompt's result: Claude folds the message into it rather than
-// answering it with a result of its own. A message that lands just as the
-// turn ends starts one Claude runs by itself, which the Manager adopts.
-func (s *liveSession) steer(ctx context.Context, turnID string, req agent.TurnRequest) error {
+// steered is a message sent into the running turn, by its queue's id.
+type steered struct {
+	id string
+	// read is set once Claude has it, from its replay or a result naming it.
+	read bool
+}
+
+// steer writes req to Claude while turnID runs. Sent during a tool, Claude
+// reads it at the next step and answers it in the same result; sent while it
+// writes its reply, it answers after, with a result of its own. The turn
+// lasts until Claude has read everything steered into it.
+func (s *liveSession) steer(ctx context.Context, turnID, id string, req agent.TurnRequest) error {
+	message := userMessage(req, s.id)
 	s.mu.Lock()
 	running := !s.closed && s.io != nil && s.outcome != nil && s.handoff == nil && s.promptSent && s.io.TurnID == turnID
+	if running {
+		s.steers[message.UUID] = &steered{id: id}
+	}
 	s.mu.Unlock()
 	if !running {
 		return errors.New("no Claude turn to steer")
 	}
-	return s.client.Send(ctx, userMessage(req, s.id))
+	err := s.client.Send(ctx, message)
+	if err != nil {
+		s.dropSteer(message.UUID)
+	}
+	return err
+}
+
+// unsteer takes back a message Claude hasn't read, by its uuid. One it has
+// already begun on counts as read; an older Claude can't take any back.
+func (s *liveSession) unsteer(ctx context.Context, uuid string) bool {
+	back, err := s.client.CancelMessage(ctx, uuid)
+	if err != nil {
+		return false
+	}
+	if back {
+		s.dropSteer(uuid)
+		return true
+	}
+	s.mu.Lock()
+	io, read := s.io, s.readLocked(uuid)
+	s.mu.Unlock()
+	for _, id := range read {
+		io.ReportRead(id)
+	}
+	return false
+}
+
+// dropSteer forgets a message Claude won't answer. When it was all the turn
+// still waited for, the turn ends as its last result said.
+func (s *liveSession) dropSteer(uuid string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.steers, uuid)
+	if s.outcome != nil && s.deferred != nil && !s.working && !s.unfinishedLocked() {
+		s.outcome <- *s.deferred
+		s.outcome, s.deferred = nil, nil
+	}
+}
+
+// unread is the uuids of the messages Claude hasn't read, by the id each was
+// steered under.
+func (s *liveSession) unread() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string]string{}
+	for uuid, m := range s.steers {
+		if !m.read {
+			out[m.id] = uuid
+		}
+	}
+	return out
+}
+
+// readLocked marks steered messages read and answers the ids of the new ones.
+func (s *liveSession) readLocked(uuids ...string) (ids []string) {
+	for _, uuid := range uuids {
+		if m := s.steers[uuid]; m != nil && !m.read {
+			m.read = true
+			ids = append(ids, m.id)
+		}
+	}
+	return ids
+}
+
+// unfinishedLocked is what keeps a turn going past its result: subagents it
+// runs, and messages Claude hasn't read.
+func (s *liveSession) unfinishedLocked() bool {
+	return s.unreadLocked() || s.awaitingSubagentsLocked()
+}
+
+func (s *liveSession) unreadLocked() bool {
+	for _, m := range s.steers {
+		if !m.read {
+			return true
+		}
+	}
+	return false
 }
 
 // join runs the turn Claude started by itself as the host's: it ends with
@@ -163,6 +252,7 @@ func (s *liveSession) beginLocked(ctx context.Context, io agent.TurnIO) (context
 	}
 	s.planRejectionSeen = false
 	s.promptSent = false
+	s.steers = map[string]*steered{}
 	s.promptEchoed = false
 	s.sawText = false
 	s.joined = false
@@ -196,11 +286,19 @@ func (s *liveSession) wait(ctx context.Context, outcome <-chan turnOutcome) (age
 }
 
 // stop interrupts the turn once its context ends, and waits for Claude to
-// unwind it; past the grace period the process is closed.
+// unwind it; past the grace period the process is closed. An interrupt leaves
+// what Claude hasn't read to run next, so that is taken back first.
 func (s *liveSession) stop(ctx context.Context, outcome <-chan turnOutcome) (agent.Result, error) {
 	stopCtx, stopCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer stopCancel()
-	go func() { _ = s.client.Interrupt(stopCtx) }()
+	go func() {
+		backCtx, cancel := context.WithTimeout(stopCtx, time.Second)
+		defer cancel()
+		for _, uuid := range s.unread() {
+			s.unsteer(backCtx, uuid)
+		}
+		_ = s.client.Interrupt(stopCtx)
+	}()
 	select {
 	case <-outcome:
 	case <-s.consumed:

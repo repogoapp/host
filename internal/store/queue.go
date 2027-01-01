@@ -20,6 +20,9 @@ type QueuedTurn struct {
 	Model       string             `json:"model,omitempty"`
 	// Problem is why the turn could not start. It waits for Send Now.
 	Problem string `json:"problem,omitempty"`
+	// Steering means Send Now put it into the running turn and the agent hasn't
+	// read it yet: it leaves the queue when it has.
+	Steering bool `json:"steering,omitempty"`
 }
 
 // Queue is a chat's queued turns, oldest first, and the version a device
@@ -47,9 +50,9 @@ func (s *Store) SaveQueue(chatID string, queued []agent.StoredTurn) error {
 		if err != nil {
 			return fmt.Errorf("store: save queue: %w", err)
 		}
-		if _, err := tx.Exec(`INSERT INTO state.queued_turns (turn_id, chat_id, position, queued_at, held, request, problem)
-			VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, ''))`,
-			turn.TurnID, chatID, position, turn.QueuedAt.UnixMilli(), turn.Held, request, turn.Problem); err != nil {
+		if _, err := tx.Exec(`INSERT INTO state.queued_turns (turn_id, chat_id, position, queued_at, held, request, problem, steering)
+			VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, 0))`,
+			turn.TurnID, chatID, position, turn.QueuedAt.UnixMilli(), turn.Held, request, turn.Problem, turn.Steering); err != nil {
 			return fmt.Errorf("store: save queue: %w", err)
 		}
 	}
@@ -67,7 +70,8 @@ func (s *Store) SaveQueue(chatID string, queued []agent.StoredTurn) error {
 	return s.touch(ChatID(chatID))
 }
 
-// LoadQueues is every chat's queued turns in order, for the Manager to restore.
+// LoadQueues is every chat's queued turns in order, for the Manager to
+// restore. No turn runs after a restart, so none comes back steering.
 func (s *Store) LoadQueues() (map[string][]agent.StoredTurn, error) {
 	rows, err := s.db.Query(`SELECT chat_id, turn_id, queued_at, held, request, COALESCE(problem, '') FROM state.queued_turns
 		ORDER BY chat_id, position`)
@@ -110,7 +114,7 @@ func (s *Store) Queue(id ChatID) (Queue, error) {
 	if err != nil {
 		return Queue{}, fmt.Errorf("store: read queue: %w", err)
 	}
-	rows, err := tx.Query(`SELECT turn_id, queued_at, request, COALESCE(problem, '') FROM state.queued_turns
+	rows, err := tx.Query(`SELECT turn_id, queued_at, request, COALESCE(problem, ''), COALESCE(steering, 0) FROM state.queued_turns
 		WHERE chat_id = ? ORDER BY position`, string(id))
 	if err != nil {
 		return Queue{}, fmt.Errorf("store: read queue: %w", err)
@@ -120,7 +124,7 @@ func (s *Store) Queue(id ChatID) (Queue, error) {
 		var turn QueuedTurn
 		var queuedAt int64
 		var request []byte
-		if err := rows.Scan(&turn.TurnID, &queuedAt, &request, &turn.Problem); err != nil {
+		if err := rows.Scan(&turn.TurnID, &queuedAt, &request, &turn.Problem, &turn.Steering); err != nil {
 			return Queue{}, err
 		}
 		var req agent.TurnRequest

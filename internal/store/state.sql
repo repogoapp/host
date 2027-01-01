@@ -121,7 +121,8 @@ CREATE TABLE IF NOT EXISTS queued_turns (
   held      INTEGER NOT NULL DEFAULT 0,
   -- agent.TurnRequest as JSON: the prompt, its settings and attachment paths.
   request   TEXT    NOT NULL,
-  problem   TEXT    -- why the turn could not start, NULL for one only waiting
+  problem   TEXT,   -- why the turn could not start, NULL for one only waiting
+  steering  INTEGER -- 1 while sent into the running turn and not read yet, else NULL
 );
 CREATE INDEX IF NOT EXISTS idx_queued_turns_chat ON queued_turns(chat_id, position);
 

@@ -101,13 +101,23 @@ func (r *runner) Send(ctx context.Context, req agent.TurnRequest, io agent.TurnI
 
 // Steer adds req to the chat's running turn, which reads it before its next
 // model request. An error means Codex did not take it.
-func (r *runner) Steer(ctx context.Context, turnID string, req agent.TurnRequest) error {
+func (r *runner) Steer(ctx context.Context, turnID, id string, req agent.TurnRequest) error {
 	s, ok := r.pool.Get(req.ChatID)
 	if !ok {
 		return errors.New("no Codex session for the chat")
 	}
 	defer r.pool.Release(req.ChatID, s)
-	return s.steer(ctx, turnID, req)
+	return s.steer(ctx, turnID, id, req)
+}
+
+// Unsteer takes back a message Codex hasn't been given yet.
+func (r *runner) Unsteer(_ context.Context, chatID, id string) bool {
+	s, ok := r.pool.Get(chatID)
+	if !ok {
+		return false
+	}
+	defer r.pool.Release(chatID, s)
+	return s.unsteer(id)
 }
 
 // acquireSession returns the chat's live session, or opens one when there is

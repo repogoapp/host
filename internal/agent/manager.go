@@ -76,8 +76,10 @@ type StoredTurn struct {
 	TurnID   string
 	QueuedAt time.Time
 	// Restored after a restart: it waits for Send Now instead of running.
-	Held    bool
-	Request TurnRequest
+	Held bool
+	// Steering is a turn sent into the running one, not read yet.
+	Steering bool
+	Request  TurnRequest
 	// Problem is why the turn could not start, "" for one only waiting.
 	Problem string
 }
@@ -190,7 +192,7 @@ func (m *Manager) queuedLocked(chatID string) []StoredTurn {
 	q := m.pending[chatID]
 	out := make([]StoredTurn, 0, len(q))
 	for _, t := range q {
-		out = append(out, StoredTurn{TurnID: t.status.TurnID, QueuedAt: t.status.QueuedAt, Held: t.held, Request: t.req, Problem: t.problem})
+		out = append(out, StoredTurn{TurnID: t.status.TurnID, QueuedAt: t.status.QueuedAt, Held: t.held, Steering: t.steering, Request: t.req, Problem: t.problem})
 	}
 	return out
 }
@@ -400,20 +402,25 @@ func (m *Manager) send(req TurnRequest, change *switchRequest) (TurnStatus, erro
 		return TurnStatus{}, err
 	}
 	t := m.newTurn(req, ids.New(), time.Now())
-	if change != nil {
-		// A finished turn can stay in the manager long after dispatch.
-		t.req.Handoff = nil
-		if err := m.claimSession(req.ChatID); err != nil {
-			t.cancel()
-			return TurnStatus{}, err
-		}
-		defer m.releaseSession(req.ChatID)
-		reply, err := m.openTurn(t, req, adapter, change)
-		if err != nil {
-			t.cancel()
-		}
-		return reply, err
+	if change == nil {
+		return m.submit(t, adapter)
 	}
+	// A finished turn can stay in the manager long after dispatch.
+	t.req.Handoff = nil
+	if err := m.claimSession(req.ChatID); err != nil {
+		t.cancel()
+		return TurnStatus{}, err
+	}
+	defer m.releaseSession(req.ChatID)
+	reply, err := m.openTurn(t, req, adapter, change)
+	if err != nil {
+		t.cancel()
+	}
+	return reply, err
+}
+
+// submit runs t, or queues it behind its chat's running turn.
+func (m *Manager) submit(t *turn, adapter Adapter) (TurnStatus, error) {
 	reply, err := m.enqueue(t, false)
 	if err != nil {
 		t.cancel()
@@ -446,7 +453,9 @@ func (m *Manager) enqueue(t *turn, reserved bool) (TurnStatus, error) {
 	m.turns[t.status.TurnID] = t
 	var queue []StoredTurn
 	opened := t.opening
+	save := opened
 	if start {
+		t.steering = false
 		m.running[req.ChatID] = t
 		if opened {
 			queue = m.dequeueLocked(req.ChatID, t)
@@ -454,9 +463,12 @@ func (m *Manager) enqueue(t *turn, reserved bool) (TurnStatus, error) {
 	} else {
 		m.pending[req.ChatID] = append(m.pending[req.ChatID], t)
 		queue = m.queuedLocked(req.ChatID)
+		// Steer saves its own once the agent answers, so a message read at
+		// once never shows as queued.
+		save = !t.steering
 	}
 	m.mu.Unlock()
-	if !start || opened {
+	if save {
 		m.saveQueue(req.ChatID, queue)
 	}
 
@@ -506,35 +518,6 @@ func (m *Manager) newTurn(req TurnRequest, turnID string, queuedAt time.Time) *t
 			Attachments: req.Attachments,
 		},
 	}
-}
-
-// How long an agent may take to accept input into its running turn before
-// the input queues instead.
-const steerTimeout = 10 * time.Second
-
-// Steer adds req to its chat's running turn when the agent reads input
-// mid-turn. Anything else, a refusal included, sends it as Send does;
-// steered says which, so a device never shows a steer that did not land.
-func (m *Manager) Steer(req TurnRequest) (status TurnStatus, steered bool, err error) {
-	if strings.TrimSpace(req.Prompt) == "" && len(req.Attachments) == 0 {
-		return TurnStatus{}, false, fmt.Errorf("%w: prompt is required", ErrInvalidTurn)
-	}
-	m.mu.Lock()
-	t := m.running[req.ChatID]
-	m.mu.Unlock()
-	steerer, ok := m.adapters[req.Agent].(Steerer)
-	if t != nil && ok && t.req.Agent == req.Agent {
-		running := t.snapshot()
-		ctx, cancel := context.WithTimeout(t.ctx, steerTimeout)
-		err := steerer.Steer(ctx, running.TurnID, req.forAdapter())
-		cancel()
-		if err == nil {
-			return running, true, nil
-		}
-		m.log.Info("steer refused; queueing", "chat", req.ChatID, "turn", running.TurnID, "err", err)
-	}
-	status, err = m.Send(req)
-	return status, false, err
 }
 
 // ErrNotQueued answers RemoveQueued or EditQueued for a turn that has already started
@@ -623,10 +606,14 @@ func (m *Manager) Respond(turnID, callID string, answer json.RawMessage) error {
 
 // EditQueued replaces the prompt of a turn still waiting in its chat's queue,
 // keeping its place. Decided under advance's queue lock: changed before it
-// starts, or refused with ErrNotQueued.
+// starts, or refused with ErrNotQueued. One sent into the running turn is
+// taken back first, and waits again.
 func (m *Manager) EditQueued(turnID, prompt string) error {
 	if strings.TrimSpace(prompt) == "" {
 		return fmt.Errorf("%w: prompt is required", ErrInvalidTurn)
+	}
+	if err := m.takeBack(turnID); err != nil {
+		return err
 	}
 	m.queueMu.Lock()
 	defer m.queueMu.Unlock()
@@ -662,6 +649,9 @@ func (m *Manager) EditQueued(turnID, prompt string) error {
 func (m *Manager) RemoveQueued(turnID string) error { return m.stop(turnID, true) }
 
 func (m *Manager) stop(turnID string, queuedOnly bool) error {
+	if err := m.takeBack(turnID); err != nil {
+		return err
+	}
 	m.queueMu.Lock()
 	defer m.queueMu.Unlock()
 	m.mu.Lock()
@@ -857,6 +847,7 @@ func (m *Manager) turnIO(t *turn) TurnIO {
 		Config:   t.req.Config,
 		Parent:   t.req.Parent,
 		App:      t.req.App,
+		Read:     m.steerRead,
 	}
 }
 
@@ -916,8 +907,13 @@ func (m *Manager) advance(chatID string) {
 	delete(m.running, chatID)
 	close(m.ended)
 	m.ended = make(chan struct{})
+	unread := m.unreadLocked(chatID)
+	queue := m.queuedLocked(chatID)
 	start := m.nextLocked(chatID)
 	m.mu.Unlock()
+	if unread {
+		m.saveQueue(chatID, queue)
+	}
 	start()
 }
 
@@ -985,11 +981,18 @@ func (m *Manager) Restore(queues map[string][]StoredTurn) {
 	}
 }
 
-// SendQueued starts a queued turn now with the request it was queued with:
-// Send Now. Only while its chat runs nothing, since a chat runs one turn at a
-// time; device is who pressed it, for the tools that drive that phone.
+// errRunning is Send Now for a turn that has to wait for the running one.
+var errRunning = fmt.Errorf("%w: the chat is running a turn; this one waits its turn", ErrInvalidTurn)
+
+// SendQueued is Send Now: it starts a queued turn with the request it was
+// queued with, or sends its message into the turn its chat is running, and
+// then answers that one. device is who pressed it, for the tools that drive
+// that phone.
 func (m *Manager) SendQueued(turnID string, device device.ID) (TurnStatus, error) {
 	t, opens, err := m.takeQueued(turnID, device)
+	if errors.Is(err, errRunning) {
+		return m.steerQueued(t)
+	}
 	if err != nil {
 		return TurnStatus{}, err
 	}
@@ -1006,7 +1009,7 @@ func (m *Manager) SendQueued(turnID string, device device.ID) (TurnStatus, error
 }
 
 // takeQueued starts a queued turn, or reserves its chat for one that opens a
-// session first.
+// session first. errRunning comes with the turn.
 func (m *Manager) takeQueued(turnID string, device device.ID) (t *turn, opens bool, err error) {
 	m.queueMu.Lock()
 	defer m.queueMu.Unlock()
@@ -1029,7 +1032,7 @@ func (m *Manager) takeQueued(turnID string, device device.ID) (t *turn, opens bo
 	}
 	if m.running[chatID] != nil || m.reserving[chatID] {
 		m.mu.Unlock()
-		return nil, false, fmt.Errorf("%w: the chat is running a turn; this one waits its turn", ErrInvalidTurn)
+		return t, false, errRunning
 	}
 	// A restored turn can refer to a session outside this chat.
 	opens = m.straysLocked(chatID, t)

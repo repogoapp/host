@@ -494,8 +494,9 @@ func (proc *agentProcess) send(ctx context.Context, session string, blocks []con
 }
 
 // steer sends req into the chat's running turn, which then lasts until its
-// answer; an error means the turn had ended, or wasn't turnID.
-func (proc *agentProcess) steer(chatKey, turnID string, req agent.TurnRequest) error {
+// answer; an error means the turn had ended, or wasn't turnID. It is in the
+// transcript from here, so it counts as read.
+func (proc *agentProcess) steer(chatKey, turnID, id string, req agent.TurnRequest) error {
 	proc.mu.Lock()
 	cs := proc.chats[chatKey]
 	var t *turnState
@@ -510,9 +511,13 @@ func (proc *agentProcess) steer(chatKey, turnID string, req agent.TurnRequest) e
 	if err != nil {
 		return err
 	}
-	return t.steer(req.Prompt, func() <-chan promptAnswer {
+	err = t.steer(req.Prompt, func() <-chan promptAnswer {
 		return proc.send(context.WithoutCancel(t.ctx), cs.id, blocks)
 	})
+	if err == nil {
+		t.io.ReportRead(id)
+	}
+	return err
 }
 
 // blocks is the prompt as ACP content: the text, each image the agent can

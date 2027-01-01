@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -16,6 +17,13 @@ import (
 // How long an interrupted turn may unwind before the process is closed; past
 // this, a turn still running would interleave with the next one.
 const stopGrace = 5 * time.Second
+
+// How long after a message a turn that goes on takes to show it: Codex ends
+// one within milliseconds of its last message.
+const replyGrace = time.Second
+
+// How long Codex may take to accept a held message.
+const steerTimeout = 10 * time.Second
 
 type turnOutcome struct {
 	result agent.Result
@@ -64,6 +72,16 @@ type liveSession struct {
 	// Messages streaming as deltas, each with its marker filter.
 	streamed map[string]*markerFilter
 	changes  map[string]json.RawMessage
+	// reply is the message Codex is writing, or wrote within replyGrace. What
+	// is steered meanwhile waits in held, oldest first.
+	reply string
+	held  []heldSteer
+}
+
+// heldSteer is a message waiting to be steered in, by its queue's id.
+type heldSteer struct {
+	id  string
+	req agent.TurnRequest
 }
 
 func newLiveSession(cwd string) *liveSession {
@@ -99,6 +117,7 @@ func (s *liveSession) send(ctx context.Context, req agent.TurnRequest, io agent.
 	s.usage = agent.Usage{}
 	s.names, s.own, s.streamed = map[string]string{}, map[string]bool{}, map[string]*markerFilter{}
 	s.changes = map[string]json.RawMessage{}
+	s.reply, s.held = "", nil
 	outcome := s.outcome
 	params := s.turnParams(req)
 	// The one requested, else the one thread/start said Codex runs.
@@ -108,6 +127,7 @@ func (s *liveSession) send(ctx context.Context, req agent.TurnRequest, io agent.
 		cancel()
 		s.mu.Lock()
 		s.io, s.turnCtx, s.turnCancel, s.outcome = nil, nil, nil, nil
+		s.reply, s.held = "", nil
 		s.lastActivity = time.Now()
 		s.mu.Unlock()
 	}()
@@ -142,8 +162,9 @@ func (s *liveSession) send(ctx context.Context, req agent.TurnRequest, io agent.
 }
 
 // steer adds req to the bound turn when it is turnID, waiting for Codex to
-// name it. It never retries another id: a mismatch means the turn has ended.
-func (s *liveSession) steer(ctx context.Context, turnID string, req agent.TurnRequest) error {
+// name it. Codex drops a message it is writing when steered and starts it
+// again, so one sent meanwhile is held until that message is done.
+func (s *liveSession) steer(ctx context.Context, turnID, id string, req agent.TurnRequest) error {
 	s.mu.Lock()
 	io, turnCtx, named := s.io, s.turnCtx, s.named
 	s.mu.Unlock()
@@ -159,14 +180,67 @@ func (s *liveSession) steer(ctx context.Context, turnID string, req agent.TurnRe
 	}
 	s.mu.Lock()
 	bound, codexTurn := s.io == io, s.turnID
+	if bound && s.reply != "" {
+		s.held = append(s.held, heldSteer{id, req})
+		s.mu.Unlock()
+		return nil
+	}
 	s.mu.Unlock()
 	if !bound {
 		return errors.New("no Codex turn to steer")
 	}
+	return s.steerNow(ctx, io, codexTurn, id, req)
+}
+
+// steerNow sends req to Codex, which puts it in the thread at once. It never
+// retries another turn's id: a mismatch means the turn has ended.
+func (s *liveSession) steerNow(ctx context.Context, io *agent.TurnIO, codexTurn, id string, req agent.TurnRequest) error {
 	_, err := s.client.TurnSteer(ctx, codexappserver.SteerParams{
 		ThreadID: s.id, ExpectedTurnID: codexTurn, Input: prompt(req), ClientUserMessageID: uuid.NewString(),
 	})
+	if err == nil {
+		io.ReportRead(id)
+	}
 	return err
+}
+
+// unsteer takes back a held message; one Codex has can't be.
+func (s *liveSession) unsteer(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.held, func(h heldSteer) bool { return h.id == id })
+	if i < 0 {
+		return false
+	}
+	s.held = slices.Delete(s.held, i, i+1)
+	return true
+}
+
+// wrote steers in what waited for the message itemID, unless the turn ended
+// with it or Codex is already on the next. One Codex refuses waits on, for
+// the next message or the turn's end.
+func (s *liveSession) wrote(itemID string) {
+	time.Sleep(replyGrace)
+	s.mu.Lock()
+	if s.reply != itemID || s.io == nil {
+		s.mu.Unlock()
+		return
+	}
+	io, turnCtx, codexTurn, held := s.io, s.turnCtx, s.turnID, s.held
+	s.reply, s.held = "", nil
+	s.mu.Unlock()
+	for _, h := range held {
+		ctx, cancel := context.WithTimeout(turnCtx, steerTimeout)
+		err := s.steerNow(ctx, io, codexTurn, h.id, h.req)
+		cancel()
+		if err != nil {
+			s.mu.Lock()
+			if s.io == io {
+				s.held = append(s.held, h)
+			}
+			s.mu.Unlock()
+		}
+	}
 }
 
 // stop interrupts the turn once its context ends, and waits for Codex to

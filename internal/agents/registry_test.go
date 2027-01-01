@@ -42,7 +42,8 @@ func TestRegistryConstructsIsolatedProviders(t *testing.T) {
 		if agent.Kind(p.Kind) != a.Agents[i].Kind() || p.Name == "" || p.Category != clitool.CategoryAgent {
 			t.Fatalf("bad identity: %+v", p)
 		}
-		if !slices.Contains(p.Capabilities, agent.CapabilityRun) || !slices.Contains(p.Capabilities, clitool.CapabilityLogin) {
+		if !slices.Contains(p.Capabilities, agent.CapabilityRun) || !slices.Contains(p.Capabilities, agent.CapabilitySteer) ||
+			!slices.Contains(p.Capabilities, clitool.CapabilityLogin) {
 			t.Fatalf("missing capabilities: %v", p.Capabilities)
 		}
 		if a.Adapters[i] == b.Adapters[i] || a.Sessions[i] == b.Sessions[i] || p.Home == b.Tools()[i].Home {

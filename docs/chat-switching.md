@@ -18,7 +18,7 @@ Read this before changing how a message is sent, how a chat is copied, or how it
 | `agent_position` | The position the sender last saw. If the chat has moved since, the send is refused |
 | `fork` | Sends into a copy instead |
 | `fork_after_turn` | With `fork`: the last turn the copy keeps, as `chats.messages` names it |
-| `steer` | Adds to the running turn, where the agent can |
+| `steer` | Adds to the running turn, where the agent can. See [Send Now](#send-now-while-a-turn-runs) |
 
 `chats.start` still works for apps and plugins, but agents are no longer offered it. Released apps send the old payloads, so both shapes stay until those apps are gone.
 
@@ -120,7 +120,30 @@ Each queued message keeps the agent and model it was sent with, and its session 
 - **Held** means it waits for Send Now. A stop, a restart and a failure each hold the whole queue, since later messages usually follow from earlier ones.
 - **Held messages don't block new ones.** A message sent now runs past them.
 - The message stays in the queue until its agent accepts it, so a crash mid-switch can't lose it. Removing or stopping it before then means nothing switches; editing it means it is tried again with the new text.
-- Send Now is refused while a turn runs.
+
+### Send Now while a turn runs
+
+`turns.send_queued`, `chats.send` with `steer`, and a device's `/btw` put a message into the running turn. One rule covers the rest: **it stays in the queue until the agent has read it**, with `steering` set, and nothing it does cuts the agent off.
+
+| What happens | Then |
+| --- | --- |
+| The agent reads it | It leaves the queue. The running turn answers it |
+| The turn ends first | It waits like the others again, and runs next |
+| Stop, or the host restarts | It is held with the rest of the queue |
+| Edit or Delete | The host asks the agent for it back. Refused, as for a started turn, once it has been read |
+| The agent can't take it | It keeps its place, and Send Now answers `invalid` |
+
+- It joins with the running turn's model, mode and permissions. So Send Now refuses one queued for another agent, for a plan, or with other permissions.
+- Only a device steers. An agent's message queues, since it would run past its own limits.
+- An agent that takes messages mid-turn lists `steer` in its capabilities.
+
+Agents differ in when they read, so each adapter says when through `TurnIO.Read`:
+
+| Agent | Reads it | Until then |
+| --- | --- | --- |
+| Claude | At its next step, or after the reply it is writing, as a turn of its own. The host's turn lasts through that one | Claude holds it and gives it back when asked. Stop asks first: an interrupt alone leaves it to run |
+| Codex | At once. But one sent while it writes would make it drop the half-written reply and start again | The host holds it until that reply is done |
+| Grok, Antigravity | At once | Nothing to wait for |
 
 ### Why `Reserved` exists
 

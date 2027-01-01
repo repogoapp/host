@@ -14,7 +14,8 @@
       ],
       "agent": "agent",
       "model": "model",
-      "problem": "problem"
+      "problem": "problem",
+      "steering": true
     }
   ]
 }

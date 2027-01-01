@@ -27,6 +27,8 @@ const (
 	CapabilityHooks      = "hooks"
 	CapabilityShipping   = "shipping"
 	CapabilityFork       = "fork"
+	// CapabilitySteer is an agent that takes a message during its turn.
+	CapabilitySteer = "steer"
 )
 
 // InstallProvider is an agent whose CLI the host can find, install, update

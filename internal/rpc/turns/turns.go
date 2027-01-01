@@ -45,7 +45,9 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "turns.edit_queued", d.editQueued)
 	rpc.Add(r, "turns.remove_queued", d.removeQueued)
 	// Send Now: a queued turn runs at once with what it was queued with, its
-	// files included, while its chat runs nothing.
+	// files included. While its chat runs a turn its message goes into that
+	// one, which is then the turn answered; it stays in chats.queue, steering,
+	// until the agent has read it. An agent that lists no steer refuses.
 	rpc.Add(r, "turns.send_queued", d.sendQueued)
 }
 

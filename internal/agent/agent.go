@@ -363,6 +363,17 @@ type TurnIO struct {
 	Parent string
 	// App is the outside app that sent the turn; its tools are that app's grant.
 	App string
+
+	// Read is told a message Steer took is with the agent, by the id it was
+	// steered under: until then it can still be taken back or run as a turn.
+	Read func(id string)
+}
+
+// ReportRead is a steered message reaching the agent.
+func (io TurnIO) ReportRead(id string) {
+	if io.Read != nil {
+		io.Read(id)
+	}
 }
 
 // ReportSession lets a caller reject the session before any prompt is sent.
@@ -396,9 +407,17 @@ type Delegator interface {
 }
 
 // Steerer is an Adapter that adds input to its running turn turnID, read
-// before the model's next request. An error means the input was not added.
+// before the model's next request, and never cuts off what the agent is doing.
+// It reports id through the turn's TurnIO.Read once the agent has it, which
+// can be before Steer returns or never. An error means it was not added.
 type Steerer interface {
-	Steer(ctx context.Context, turnID string, req TurnRequest) error
+	Steer(ctx context.Context, turnID, id string, req TurnRequest) error
+}
+
+// Unsteerer is a Steerer that can take back a message the agent hasn't read;
+// false means it can't any more.
+type Unsteerer interface {
+	Unsteer(ctx context.Context, chatID, id string) bool
 }
 
 // Joiner is an Adapter whose process for a chat can start a turn by itself,

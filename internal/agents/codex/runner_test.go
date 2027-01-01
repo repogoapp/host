@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,6 +50,7 @@ func fakeAppServer() {
 	send := func(v any) { _ = out.Encode(v) }
 	notify := func(method string, params map[string]any) { send(map[string]any{"method": method, "params": params}) }
 	thread, turns := "", 0
+	var wrote time.Time
 	injected := false
 	// The turn left running for steers, and whether it is planning.
 	active, planning := "", false
@@ -119,6 +123,9 @@ func fakeAppServer() {
 				send(map[string]any{"id": f.ID, "error": map[string]any{"code": -32600, "message": "no active turn to steer"}})
 				continue
 			}
+			if time.Since(wrote) < replyGrace/2 {
+				os.Exit(21) // cut off a message, or raced the turn's end
+			}
 			if p.ExpectedTurnID != active || p.ClientUserMessageID == "" {
 				send(map[string]any{"id": f.ID, "error": map[string]any{"code": -32600, "message": "expected active turn id"}})
 				continue
@@ -172,6 +179,8 @@ func fakeAppServer() {
 				continue
 			}
 			reply(map[string]any{"turn": map[string]any{"id": turn, "status": "inProgress"}})
+			// The page a message under way stays open for, until it answers.
+			text, writing, _ := strings.Cut(text, " until ")
 			switch text {
 			case "handoff-check":
 				if injected {
@@ -187,6 +196,19 @@ func fakeAppServer() {
 			case "stop":
 				delta(thread, "started")
 				continue
+			case "write", "write last":
+				// A message under way: a steer sent now would cut it off.
+				active = turn
+				notify("item/started", map[string]any{"threadId": thread, "turnId": turn, "item": map[string]any{"id": "m1", "type": "agentMessage"}})
+				delta(thread, "started")
+				if answer, err := http.Get(writing); err == nil {
+					answer.Body.Close()
+				}
+				wrote = time.Now()
+				notify("item/completed", map[string]any{"threadId": thread, "turnId": turn, "item": map[string]any{"id": "m1", "type": "agentMessage", "text": "started"}})
+				if text == "write" {
+					continue
+				}
 			case "wait":
 				active, planning = turn, p.CollaborationMode != nil && p.CollaborationMode.Mode == "plan"
 				delta(thread, "started")
@@ -490,7 +512,7 @@ func TestSteerJoinsTheRunningTurn(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			r := testRunner(t)
 			answer := agent.TurnRequest{ChatID: "codex:thread-new", Prompt: "blue"}
-			if err := r.Steer(t.Context(), "turn", answer); err == nil {
+			if err := r.Steer(t.Context(), "turn", "m1", answer); err == nil {
 				t.Fatal("steered a chat with no session")
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -509,10 +531,10 @@ func TestSteerJoinsTheRunningTurn(t *testing.T) {
 				done <- err
 			}()
 			<-started
-			if err := r.Steer(ctx, "another", answer); err == nil {
+			if err := r.Steer(ctx, "another", "m1", answer); err == nil {
 				t.Fatal("steered a turn the host is not running")
 			}
-			err := r.Steer(ctx, "turn", answer)
+			err := r.Steer(ctx, "turn", "m1", answer)
 			if mode == "plan" {
 				if err == nil {
 					t.Fatal("steered a planning turn")
@@ -526,6 +548,66 @@ func TestSteerJoinsTheRunningTurn(t *testing.T) {
 			}
 			if err := <-done; err != nil || text.String() != "started+blue" {
 				t.Fatalf("turn said %q: %v", text.String(), err)
+			}
+		})
+	}
+}
+
+// A message sent while Codex writes its reply waits for the reply to end, so
+// none is cut off. It goes into the turn if the turn goes on; one that ends
+// there leaves it unread, and until Codex has it, it can be taken back.
+func TestSteerWaitsForTheReplyBeingWritten(t *testing.T) {
+	for _, tc := range []struct {
+		prompt, want string
+		takeBack     bool
+	}{
+		{prompt: "write", want: "started+blue"},
+		{prompt: "write last", want: "started"},
+		{prompt: "write last", want: "started", takeBack: true},
+	} {
+		t.Run(fmt.Sprintf("%s back=%v", tc.prompt, tc.takeBack), func(t *testing.T) {
+			t.Parallel()
+			r := testRunner(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			started, held := make(chan struct{}), make(chan struct{})
+			reply := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				select {
+				case <-held:
+				case <-t.Context().Done():
+				}
+			}))
+			t.Cleanup(reply.Close)
+			read := make(chan string, 1)
+			var text strings.Builder
+			io := agent.TurnIO{TurnID: "turn", Read: func(id string) { read <- id }, Emit: func(e agent.Event) {
+				text.WriteString(e.Text)
+				if e.Text == "started" {
+					close(started)
+				}
+			}}
+			done := make(chan error, 1)
+			go func() {
+				_, err := r.Send(ctx, agent.TurnRequest{ChatID: "new", Cwd: t.TempDir(), Prompt: tc.prompt + " until " + reply.URL}, io)
+				done <- err
+			}()
+			<-started
+			chat := "codex:thread-new"
+			if err := r.Steer(ctx, "turn", "m1", agent.TurnRequest{ChatID: chat, Prompt: "blue"}); err != nil {
+				t.Fatal(err)
+			}
+			if len(read) != 0 {
+				t.Fatal("read while the reply was being written")
+			}
+			if tc.takeBack && (!r.Unsteer(ctx, chat, "m1") || r.Unsteer(ctx, chat, "m1")) {
+				t.Fatal("a held message comes back once")
+			}
+			close(held)
+			if err := <-done; err != nil || text.String() != tc.want {
+				t.Fatalf("turn said %q: %v", text.String(), err)
+			}
+			if got := len(read) == 1; got != (tc.prompt == "write") {
+				t.Fatalf("read = %v", got)
 			}
 		})
 	}
