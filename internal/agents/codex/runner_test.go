@@ -72,12 +72,14 @@ func fakeAppServer() {
 			os.Exit(12)
 		}
 		var p struct {
-			ThreadID            string `json:"threadId"`
-			TurnID              string `json:"turnId"`
-			ExpectedTurnID      string `json:"expectedTurnId"`
-			LastTurnID          string `json:"lastTurnId"`
-			ClientUserMessageID string `json:"clientUserMessageId"`
-			Model               string `json:"model"`
+			ThreadID            string         `json:"threadId"`
+			TurnID              string         `json:"turnId"`
+			ExpectedTurnID      string         `json:"expectedTurnId"`
+			LastTurnID          string         `json:"lastTurnId"`
+			ClientUserMessageID string         `json:"clientUserMessageId"`
+			Model               string         `json:"model"`
+			Effort              string         `json:"effort"`
+			Config              map[string]any `json:"config"`
 			CollaborationMode   *struct {
 				Mode string `json:"mode"`
 			} `json:"collaborationMode"`
@@ -104,6 +106,10 @@ func fakeAppServer() {
 			}
 			if p.ThreadID == "locked" {
 				send(map[string]any{"id": f.ID, "error": map[string]any{"code": -32600, "message": "thread locked already has an active writer"}})
+				continue
+			}
+			if p.Model != "" || p.Config["model_reasoning_effort"] != nil {
+				send(map[string]any{"id": f.ID, "error": map[string]any{"code": -32600, "message": "the resume wrote new settings to the thread"}})
 				continue
 			}
 			thread = p.ThreadID
@@ -191,6 +197,8 @@ func fakeAppServer() {
 				}
 			case "model":
 				delta(thread, "["+p.Model+"]")
+			case "settings":
+				delta(thread, p.Model+" "+p.Effort)
 			case "die":
 				os.Exit(17)
 			case "stop":
@@ -352,6 +360,17 @@ func TestUnsetModelMovesThreadBackToDefault(t *testing.T) {
 	}
 	if want := []string{"[gpt-6]", "[gpt-5]", "[]"}; !slices.Equal(said, want) {
 		t.Fatalf("turns ran %q, want %q", said, want)
+	}
+}
+
+// Codex writes settings that differ into the thread's file as it resumes, and
+// a switch back to it then takes the file for changed elsewhere.
+func TestResumeLeavesNewSettingsToTheTurn(t *testing.T) {
+	r := testRunner(t)
+	_, text, _, err := turnOf(t, r, agent.TurnRequest{ChatID: "codex:old", SessionID: "old", Cwd: t.TempDir(), Prompt: "settings",
+		Config: agent.TurnConfig{Model: "gpt-6", ReasoningLevel: "high"}}, nil)
+	if err != nil || text != "gpt-6 high" {
+		t.Fatalf("turn ran on %q: %v", text, err)
 	}
 }
 

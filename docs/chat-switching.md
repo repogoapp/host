@@ -45,6 +45,8 @@ An agent may set the chat's permission up to its own level, and a broader one is
 - **Returning, and its old session is unchanged:** that session is resumed, and the note covers only what came after it left.
 - **Returning, but its session changed** (someone carried on in a terminal, or the folder differs): a fresh session, told everything. `ReusableSession` compares size, time, row count and hash, and looks only at that agent's last visit.
 
+Reopening a session must not write to its file before the switch is saved, or it counts as changed. So Codex's `thread/resume` names no model or reasoning level, and the turn brings them. If a file did change meanwhile, a device's or agent's direct send reads the chat again and tries once more, which starts a fresh session if it has to. A queued message tries up to six times.
+
 There are two versions of the note, and `SelectHandoff` picks one:
 
 | Note | When | What it has |

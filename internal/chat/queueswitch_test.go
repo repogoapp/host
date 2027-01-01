@@ -28,6 +28,8 @@ type turnAgent struct {
 	opening chan struct{} // holds a session from opening until closed
 	hold    chan struct{}
 	helpers bool
+	// touches has it write to a session's file as it reopens it.
+	touches bool
 }
 
 func (a *turnAgent) Delegating(string) bool {
@@ -53,7 +55,7 @@ func (a *turnAgent) prompts() (out []string) {
 
 func (a *turnAgent) Send(ctx context.Context, req agent.TurnRequest, io agent.TurnIO) (agent.Result, error) {
 	a.mu.Lock()
-	refuse, opening := a.refuse, a.opening
+	refuse, opening, touches := a.refuse, a.opening, a.touches
 	a.mu.Unlock()
 	if opening != nil {
 		a.calls.Add(1)
@@ -65,17 +67,16 @@ func (a *turnAgent) Send(ctx context.Context, req agent.TurnRequest, io agent.Tu
 	session := req.SessionID
 	if session == "" {
 		session = "fresh"
+	} else if touches {
+		if err := a.write(session, "settings"); err != nil {
+			return agent.Result{}, err
+		}
 	}
 	if err := io.Session(session, ""); err != nil {
 		return agent.Result{}, err
 	}
 	a.set(func() { a.ran = append(a.ran, req) })
-	f, err := os.OpenFile(filepath.Join(a.dir, string(a.kind)+"-"+session), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
-	if err != nil {
-		return agent.Result{}, err
-	}
-	defer f.Close()
-	if _, err := f.WriteString(req.Prompt + "\n"); err != nil {
+	if err := a.write(session, req.Prompt); err != nil {
 		return agent.Result{}, err
 	}
 	if req.Prompt == "hold" {
@@ -86,6 +87,16 @@ func (a *turnAgent) Send(ctx context.Context, req agent.TurnRequest, io agent.Tu
 		}
 	}
 	return agent.Result{SessionID: session}, nil
+}
+
+func (a *turnAgent) write(session, line string) error {
+	f, err := os.OpenFile(filepath.Join(a.dir, string(a.kind)+"-"+session), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = f.WriteString(line + "\n")
+	return err
 }
 
 type queueHarness struct {
@@ -347,5 +358,52 @@ func TestQueuedSwitchSaysTheHistoryCouldNotBeRead(t *testing.T) {
 	testwait.For(t, "the reason", func() bool { q := h.queued(t); return len(q) == 1 && q[0].Problem != "" })
 	if got := h.queued(t)[0].Problem; !strings.Contains(got, "couldn't read the whole chat") || strings.Contains(got, "boundary") {
 		t.Errorf("problem %q", got)
+	}
+}
+
+// An agent that writes to its old session while reopening it makes that one
+// unsafe to resume. The message still goes through, to a fresh session, once.
+func TestDirectSwitchSurvivesASessionThatChangesAsItOpens(t *testing.T) {
+	h := openQueue(t)
+	close(h.codex.hold)
+	testwait.For(t, "the first turn", h.settled)
+	h.deps.Sync.Once(t.Context())
+	h.send(t, "one", agent.KindClaude, "")
+	testwait.For(t, "the switch away", func() bool { return len(h.claude.prompts()) == 1 && h.settled() })
+	h.deps.Sync.Once(t.Context())
+	h.codex.set(func() { h.codex.touches = true })
+	h.send(t, "two", agent.KindCodex, "")
+	testwait.For(t, "the switch back", func() bool { return len(h.codex.prompts()) == 2 && h.settled() })
+	if got := h.codex.prompts(); !slices.Equal(got, []string{"hold", "two"}) {
+		t.Fatalf("delivered %v", got)
+	}
+	id, err := h.deps.Cache.CurrentSession(firstChat)
+	if err != nil || id != "codex:fresh" {
+		t.Fatalf("running on %q: %v", id, err)
+	}
+}
+
+// The host may not have read the last turn's file yet when the next message
+// goes to another agent.
+func TestDirectSwitchRightAfterATurn(t *testing.T) {
+	h := openQueue(t)
+	close(h.codex.hold)
+	testwait.For(t, "the first turn", h.settled)
+	h.send(t, "one", agent.KindClaude, "")
+	testwait.For(t, "the switch", func() bool { return len(h.claude.prompts()) == 1 && h.settled() })
+}
+
+// One retry only: a history that stays unreadable is an error.
+func TestDirectSwitchGivesUpOnAnUnreadableHistory(t *testing.T) {
+	h := openQueue(t)
+	close(h.codex.hold)
+	testwait.For(t, "the first turn", h.settled)
+	h.claude.set(func() { h.claude.refuse = store.ErrBoundary })
+	_, _, err := h.SendPicked(t.Context(), firstChat, chat.Turn{Prompt: "one", Device: "phone"}, false, agent.KindClaude, nil, "one")
+	if !errors.Is(err, store.ErrBoundary) {
+		t.Fatalf("send: %v", err)
+	}
+	if got := h.current(t); got != agent.KindCodex {
+		t.Fatalf("chat moved to %s", got)
 	}
 }

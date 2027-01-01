@@ -331,11 +331,16 @@ func (r *runner) environment() []string {
 	return env
 }
 
-// threadParams open the thread on the chat's model and effort, the ones its
+// threadParams open a new thread on the chat's model and effort, the ones its
 // first turn sends: Codex would otherwise start on its defaults and switch
-// once the turn arrives.
+// once the turn arrives. A resumed one keeps its own until the turn: Codex
+// writes different ones to its file at once, and a switch back to the thread
+// resumes it only if the file is as the chat left it.
 func threadParams(req agent.TurnRequest, servers []agent.MCPServer, instructions string) codexappserver.ThreadParams {
 	config := mcpConfig(servers)
+	if req.SessionID != "" {
+		req.Config.Model, req.Config.ReasoningLevel = "", ""
+	}
 	if effort := req.Config.ReasoningLevel; effort != "" {
 		if config == nil {
 			config = map[string]any{}

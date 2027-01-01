@@ -185,7 +185,14 @@ func (s *Service) SendPicked(ctx context.Context, id store.ChatID, t Turn, steer
 		status, err := s.queue(id, t, picked)
 		return status, false, err
 	}
-	receipt, err := s.openSession(ctx, id, head, target, key, t, opening{replace: replace, fork: starts})
+	how := opening{replace: replace, fork: starts}
+	receipt, err := s.openSession(ctx, id, head, target, key, t, how)
+	if errors.Is(err, store.ErrBoundary) {
+		// A file changed since it was last read, as by the turn just ended or an
+		// agent reopening its session. Nothing was sent: read it again, once.
+		s.d.Sync.Once(ctx)
+		receipt, err = s.openSession(ctx, id, head, target, key, t, how)
+	}
 	if t.From == nil && (errors.Is(err, chatswitch.ErrBusy) || errors.Is(err, agent.ErrReserving)) {
 		status, err := s.queue(id, t, picked)
 		return status, false, err
