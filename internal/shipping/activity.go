@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/repogoapp/host/internal/errkind"
 	"github.com/repogoapp/host/internal/ids"
 )
 
@@ -54,6 +57,10 @@ const (
 	maxClockSkew = 5 * time.Minute
 	maxSpanBatch = 500
 )
+
+// activityPage is how many spans one page of Activity holds: about 1.5 MB, well
+// under what one message may carry.
+const activityPage = 5000
 
 // Span is one stretch of activity on a project folder, as usage.time sends it.
 type Span struct {
@@ -148,16 +155,44 @@ func validSpan(s UserSpan, now time.Time) bool {
 // Activity is every span in scope that overlaps [sinceMs, untilMs), every
 // kind, oldest first. A span still open ends at now.
 func (l *Ledger) Activity(ctx context.Context, sinceMs, untilMs int64, scope Scope, now time.Time) ([]Span, error) {
+	return l.activity(ctx, sinceMs, untilMs, scope, now, "", -1)
+}
+
+// ActivityPage is one page of Activity: the spans after the cursor the page
+// before it answered (empty is the first), and the next cursor, empty on the
+// last page.
+func (l *Ledger) ActivityPage(ctx context.Context, sinceMs, untilMs int64, scope Scope, now time.Time, after string) ([]Span, string, error) {
+	// One more than a page says whether another follows.
+	spans, err := l.activity(ctx, sinceMs, untilMs, scope, now, after, activityPage+1)
+	if err != nil || len(spans) <= activityPage {
+		return spans, "", err
+	}
+	spans = spans[:activityPage]
+	last := spans[activityPage-1]
+	return spans, strconv.FormatInt(last.StartedAtMs, 10) + ":" + last.ID, nil
+}
+
+// activity reads at most limit spans past the cursor after; a negative limit is all of them.
+func (l *Ledger) activity(ctx context.Context, sinceMs, untilMs int64, scope Scope, now time.Time, after string, limit int) ([]Span, error) {
 	if sinceMs >= untilMs {
 		return nil, ErrRange
 	}
 	where, args := inFolders(scope)
+	if after != "" {
+		start, id, _ := strings.Cut(after, ":")
+		startMs, err := strconv.ParseInt(start, 10, 64)
+		if err != nil {
+			return nil, errkind.ErrInvalid.Errorf("after isn't a cursor this answered")
+		}
+		where += " AND (started_at, id) > (?, ?)"
+		args = append(args, startMs, id)
+	}
 	at := now.UnixMilli()
 	rows, err := l.db.QueryContext(ctx, `SELECT id, kind, COALESCE(input, ''), cwd, actor, label, COALESCE(platform, ''),
 		  COALESCE(chat_id, ''), COALESCE(turn_id, ''), started_at, COALESCE(ended_at, ?)
 		FROM activity
 		WHERE started_at < ? AND COALESCE(ended_at, ?) > ? AND `+where+`
-		ORDER BY started_at`, append([]any{at, untilMs, at, sinceMs}, args...)...)
+		ORDER BY started_at, id LIMIT ?`, append(append([]any{at, untilMs, at, sinceMs}, args...), limit)...)
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,8 @@ package shipping
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 )
@@ -195,5 +197,44 @@ func TestActivityScopes(t *testing.T) {
 	}
 	if got := spansOf(t, l, Folders(), now); len(got) != 0 {
 		t.Fatalf("no folders: %d spans, want none", len(got))
+	}
+}
+
+// Pages together hold what one read does, in order, even where spans share a
+// start across a page's edge; a cursor this never answered is refused.
+func TestActivityPagesHoldEverySpanOnce(t *testing.T) {
+	l := openTestLedger(t, t.TempDir(), rates{})
+	ctx, now := context.Background(), t0.Add(time.Hour)
+	var batch []UserSpan
+	for i := range 2*activityPage + 7 {
+		batch = append(batch, UserSpan{ID: fmt.Sprintf("s%05d", i), Kind: ActivityUser, Cwd: "/w/app",
+			StartedAtMs: ms(0) + int64(i/10), EndedAtMs: ms(5)})
+	}
+	for chunk := range slices.Chunk(batch, maxSpanBatch) {
+		if skipped, err := l.RecordUser(ctx, phone, chunk, now); err != nil || skipped != 0 {
+			t.Fatalf("record: %d skipped, %v", skipped, err)
+		}
+	}
+	var paged []Span
+	after, sizes := "", []int{}
+	for {
+		page, next, err := l.ActivityPage(ctx, ms(-600), ms(600), Scope{}, now, after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		paged, sizes = append(paged, page...), append(sizes, len(page))
+		if next == "" {
+			break
+		}
+		after = next
+	}
+	if want := []int{activityPage, activityPage, 7}; !slices.Equal(sizes, want) {
+		t.Fatalf("page sizes = %v, want %v", sizes, want)
+	}
+	if whole := spansOf(t, l, Scope{}, now); !slices.Equal(paged, whole) {
+		t.Fatalf("pages hold %d spans, one read %d, or in another order", len(paged), len(whole))
+	}
+	if _, _, err := l.ActivityPage(ctx, ms(-600), ms(600), Scope{}, now, "nonsense"); err == nil {
+		t.Fatal("accepted a cursor it never answered")
 	}
 }

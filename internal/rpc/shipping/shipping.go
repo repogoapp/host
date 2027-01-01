@@ -67,18 +67,29 @@ type TimeParams struct {
 	UntilMs    int64  `json:"until_ms"`
 	Cwd        string `json:"cwd,omitempty"`
 	RootCommit string `json:"root_commit,omitempty"`
+	// Paged answers a page at a time, since a long range is too big for one
+	// message; unset is everything at once, as older apps ask.
+	Paged bool `json:"paged,omitempty" doc:"Answer one page, with next when more follow; else everything at once"`
+	// After is the last page's Next; empty is the first page.
+	After string `json:"after,omitempty" doc:"The last page's next; empty is the first page"`
 }
 
 // Time is every span of activity in the range: devices' screen time and agents'
 // work, never totals. A device counts the union across environments itself.
 type Time struct {
 	Spans []shippingcore.Span `json:"spans" wire:"array"`
+	// Next asks for the page after this one; empty on the last, and unless Paged.
+	Next string `json:"next,omitempty" doc:"Send as after for the next page; empty on the last"`
 }
 
 func (d Deps) time(ctx context.Context, _ rpc.Caller, p TimeParams) (Time, error) {
 	scope, err := d.scope(HistoryParams{Cwd: p.Cwd, RootCommit: p.RootCommit})
 	if err != nil {
 		return Time{}, err
+	}
+	if p.Paged {
+		spans, next, err := d.Usage.ActivityPage(ctx, p.SinceMs, p.UntilMs, scope, time.Now(), p.After)
+		return Time{Spans: spans, Next: next}, err
 	}
 	spans, err := d.Usage.Activity(ctx, p.SinceMs, p.UntilMs, scope, time.Now())
 	return Time{Spans: spans}, err

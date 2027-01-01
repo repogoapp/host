@@ -3322,10 +3322,13 @@ Params:
 - `until_ms` int
 - `cwd` string (omitted when empty)
 - `root_commit` string (omitted when empty)
+- `paged` bool (omitted when empty): Answer one page, with next when more follow; else everything at once
+- `after` string (omitted when empty): The last page's next; empty is the first page
 
 Result:
 
 - `spans` [object{Span}]
+- `next` string (omitted when empty): Send as after for the next page; empty on the last
 
 ## `usage.record_time`
 
