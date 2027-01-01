@@ -4,7 +4,7 @@
 # fly deploy -c tunnelgateway/fly.toml --ha=false
 # Secrets: UPSTASH_TUNNEL_REST_URL, UPSTASH_TUNNEL_REST_TOKEN.
 app = "repogo-tunnel-gateway"
-primary_region = "ewr"
+primary_region = "iad"
 
 [build]
   dockerfile = "Dockerfile"

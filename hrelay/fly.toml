@@ -4,7 +4,7 @@
 # FCM_SERVICE_ACCOUNT, PLAY_CERT_SHA256, FCM_TRUSTED_DEVICES (see .env.relay.example
 # at the root).
 app = "repogo-h-relay"
-primary_region = "ewr"
+primary_region = "iad"
 
 [build]
   dockerfile = "Dockerfile"
