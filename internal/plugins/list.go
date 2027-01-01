@@ -309,7 +309,7 @@ func (s *Service) Plugins(ctx context.Context, path string) ([]Listed, error) {
 	return listedAll(found, s.recentErrors(ctx), pages(checkout(path), s.cfg.Global), s.urlBases()), nil
 }
 
-func listedAll(found []listedPlugin, errorCounts map[string]int, all []Page, bases map[Address]string) []Listed {
+func listedAll(found []listedPlugin, errorCounts map[string]int, all []Page, bases urlBases) []Listed {
 	out := []Listed{}
 	for _, p := range found {
 		out = append(out, listed(p, errorCounts[errorsKey(p.target.Dir, p.Name)], all, bases))
@@ -359,7 +359,7 @@ func (s *Service) manifest(ctx context.Context, t Target) ([]listedPlugin, *outc
 	return out, nil, nil
 }
 
-func listed(p listedPlugin, errorCount int, all []Page, bases map[Address]string) Listed {
+func listed(p listedPlugin, errorCount int, all []Page, bases urlBases) Listed {
 	out := Listed{Name: p.Name, Title: p.Title, Icon: pluginIcon(p.Icon, filepath.Join(p.target.Dir, p.Name)), Errors: errorCount, LoadError: p.LoadError, Page: indexPage(p.Name, all), UI: ownIndex(p.Name, filepath.Join(p.target.Dir, p.Name)), Description: p.Description, Methods: []ListedMethod{}}
 	for _, m := range p.Methods {
 		var at []Address
@@ -371,7 +371,7 @@ func listed(p listedPlugin, errorCount int, all []Page, bases map[Address]string
 	return out
 }
 
-func describe(p listedPlugin, errorCount int, all []Page, crons []Cron, bases map[Address]string) Detail {
+func describe(p listedPlugin, errorCount int, all []Page, crons []Cron, bases urlBases) Detail {
 	dir := filepath.Join(p.target.Dir, p.Name)
 	out := Detail{Name: p.Name, Title: p.Title, Icon: pluginIcon(p.Icon, dir), Path: dir, Errors: errorCount, LoadError: p.LoadError, Description: p.Description, Methods: []DetailMethod{}, Workflows: p.Workflows, Storage: present(p.Storage), Screens: screens(p.Name, dir), Crons: crons}
 	for _, m := range p.Methods {

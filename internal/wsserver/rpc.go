@@ -13,7 +13,6 @@ import (
 
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/jsonrpc"
-	"github.com/repogoapp/host/internal/rpc"
 )
 
 // The headers of a call over plain HTTPS: the device, when it signed, and its
@@ -39,7 +38,7 @@ const (
 // its own body instead, and is taken once.
 func (s *Server) handleRemoteCall(w http.ResponseWriter, r *http.Request, unproven *atomic.Int32) {
 	if id, msg := s.readCall(w, r, unproven); msg != nil {
-		s.answer(w, s.cfg.Router.Dispatch(r.Context(), rpc.Caller{Device: id, Scope: rpc.ScopeRemote}, msg))
+		s.answer(w, s.cfg.Router.Dispatch(r.Context(), remoteCaller(r, id), msg))
 	}
 }
 

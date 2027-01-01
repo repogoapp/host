@@ -42,6 +42,25 @@ type Sender interface {
 	Push(ctx context.Context, req pushgate.PushRequest) error
 }
 
+// ErrOff is a push not sent because the user turned notifications off.
+var ErrOff = errors.New("push: notifications are off on this host")
+
+// While is s while on reports true; otherwise a push fails with ErrOff and
+// nothing leaves the host.
+func While(on func() bool, s Sender) Sender { return whileSender{s, on} }
+
+type whileSender struct {
+	Sender
+	on func() bool
+}
+
+func (w whileSender) Push(ctx context.Context, req pushgate.PushRequest) error {
+	if !w.on() {
+		return ErrOff
+	}
+	return w.Sender.Push(ctx, req)
+}
+
 // Send has s deliver req. dead reports Apple saying the token is
 // gone, for the caller to forget; any other failure is only logged.
 func Send(ctx context.Context, s Sender, log *slog.Logger, req pushgate.PushRequest) (dead bool) {

@@ -6,9 +6,11 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/repogoapp/host/internal/hostoptions"
 	"github.com/repogoapp/host/internal/micdriver"
 	"github.com/repogoapp/host/internal/power"
 	"github.com/repogoapp/host/internal/release"
@@ -21,12 +23,14 @@ import (
 func table() []command {
 	return []command{
 		{name: "", summary: "Install, start and show a pairing code (first run)", flags: withDirect(withPairHost(nil)), run: setup("")},
-		{name: "pair", summary: "Show a pairing code for another device", flags: withPairHost(func(fs *flag.FlagSet) {
-			// Development builds only: for App Review's machine (pair.reusable).
-			if release.IsDev() {
-				fs.String("reusable", "", "an invite many devices may join with, for days or hours (14d, 36h), or off")
-			}
-		}), run: runPair},
+		{name: "pair", args: "[tailscale|lan]", summary: "Show a pairing code for another device; tailscale or lan pairs straight with this machine",
+			details: pairDetails, flags: withPairHost(func(fs *flag.FlagSet) {
+				// Development builds only: for App Review's machine (pair.reusable).
+				if release.IsDev() {
+					fs.String("reusable", "", "an invite many devices may join with, for days or hours (14d, 36h), or off")
+				}
+			}), run: runPair},
+		{name: "network", args: "[<name> on|off]", summary: "Show how phones reach this host and what it sends out, or turn one on or off", details: networkDetails, run: networkCommand},
 		{name: "status", args: "[--json]", summary: "Whether the host is running, its name and version", flags: func(fs *flag.FlagSet) {
 			fs.Bool("json", false, "print the host's answer as JSON")
 		}, run: statusCommand},
@@ -227,11 +231,22 @@ func setup(name string) func(context.Context, *flag.FlagSet, []string) error {
 			return err
 		}
 		err := changeService(ctx, name == "install" || name == "" && os.Getenv("REPOGO_INSTALLER") == "1", func() error {
-			directChanged, err := saveDirectFlags(fs)
-			if err != nil {
+			flagged := networkFlags(fs)
+			// Before the start, so a first one never serves what was turned off.
+			if err := saveDirect(flagged[hostoptions.KeyLAN], flagged[hostoptions.KeyTailscale]); err != nil {
 				return err
 			}
-			return installAndStart(ctx, name == "install", directChanged)
+			if err := installAndStart(ctx, name == "install"); err != nil {
+				return err
+			}
+			for _, key := range directFlags {
+				if on := flagged[key]; on != nil {
+					if err := setOption(ctx, key, *on); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
 		})
 		if errors.Is(err, service.ErrDesktopApp) && name == "" && len(setFlags(fs)) == 0 {
 			return printStatus(ctx)
@@ -244,7 +259,7 @@ func setup(name string) func(context.Context, *flag.FlagSet, []string) error {
 			fmt.Println("Host is running in the background.")
 			return nil
 		}
-		if err := pairOrStatus(ctx, false, pairHostOf(fs)); err != nil {
+		if err := pairOrStatus(ctx, false, "", pairHostOf(fs)); err != nil {
 			return err
 		}
 		// Hosts paired before RepoGo Mic was asked about it here, once.
@@ -261,29 +276,26 @@ func pairHostOf(fs *flag.FlagSet) string {
 	return flagString(fs, "pair-host")
 }
 
-// saveDirectFlags saves --lan and --tailscale when the command line named
-// them, reporting whether either changed.
-func saveDirectFlags(fs *flag.FlagSet) (bool, error) {
+// directFlags are the options withDirect also takes as flags.
+var directFlags = []string{hostoptions.KeyLAN, hostoptions.KeyTailscale}
+
+// networkFlags is --lan and --tailscale, by option, where the command line
+// named them.
+func networkFlags(fs *flag.FlagSet) map[string]*bool {
+	named := map[string]*bool{}
 	set := setFlags(fs)
-	var lan, tailscale *bool
-	if set["lan"] {
-		v := flagBool(fs, "lan")
-		lan = &v
+	for _, key := range directFlags {
+		if set[key] {
+			on := flagBool(fs, key)
+			named[key] = &on
+		}
 	}
-	if set["tailscale"] {
-		v := flagBool(fs, "tailscale")
-		tailscale = &v
-	}
-	if lan == nil && tailscale == nil {
-		return false, nil
-	}
-	return saveDirect(lan, tailscale)
+	return named
 }
 
 // installAndStart installs the service when it doesn't run this binary (or
-// always, for install), puts repogo on PATH, and starts it; a running host
-// restarts only when a saved network setting changed.
-func installAndStart(ctx context.Context, reinstall, directChanged bool) error {
+// always, for install), puts repogo on PATH, and starts it.
+func installAndStart(ctx context.Context, reinstall bool) error {
 	s, err := service.New()
 	if err != nil {
 		return err
@@ -315,11 +327,7 @@ func installAndStart(ctx context.Context, reinstall, directChanged bool) error {
 	}
 	// Every setup, so a host installed before the link gets one too.
 	linkOnPath(os.Stdout)
-	start := s.Start
-	if directChanged && current && !reinstall {
-		start = s.Restart
-	}
-	if err := start(ctx); err != nil {
+	if err := s.Start(ctx); err != nil {
 		return err
 	}
 	if err := waitReady(ctx, ""); err != nil {
@@ -329,8 +337,12 @@ func installAndStart(ctx context.Context, reinstall, directChanged bool) error {
 }
 
 func runPair(ctx context.Context, fs *flag.FlagSet, args []string) error {
-	if err := noArgs("pair", args); err != nil {
-		return err
+	via := ""
+	if len(args) > 0 {
+		via = args[0]
+	}
+	if len(args) > 1 || !slices.Contains([]string{"", hostoptions.KeyTailscale, hostoptions.KeyLAN}, via) {
+		return fmt.Errorf("usage: repogo pair [tailscale|lan]")
 	}
 	// Release builds don't define --reusable (see table).
 	if f := fs.Lookup("reusable"); f != nil && f.Value.String() != "" {
@@ -338,11 +350,11 @@ func runPair(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	}
 	// Not running yet: set it up first, as a bare repogo does.
 	if err := call(ctx, "host.status", nil, nil); err != nil {
-		if err := changeService(ctx, false, func() error { return installAndStart(ctx, false, false) }); err != nil {
+		if err := changeService(ctx, false, func() error { return installAndStart(ctx, false) }); err != nil {
 			return err
 		}
 	}
-	return pairOrStatus(ctx, true, pairHostOf(fs))
+	return pairOrStatus(ctx, true, via, pairHostOf(fs))
 }
 
 func runStop(ctx context.Context, _ *flag.FlagSet, args []string) error {

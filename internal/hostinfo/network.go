@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,7 +17,7 @@ import (
 type Network struct {
 	// LANIP is the address of the interface the default route leaves by.
 	LANIP string `json:"lan_ip,omitempty"`
-	// LANPort is where the host serves phones on LANIP; absent unless started with --lan.
+	// LANPort is where the host serves phones on LANIP; absent unless the lan option is on.
 	LANPort int `json:"lan_port,omitempty"`
 	// LocalHostname is the Mac's Bonjour name, "Jerricks-MacBook-Pro.local"; absent off macOS.
 	LocalHostname string `json:"local_hostname,omitempty"`
@@ -46,6 +47,28 @@ func (s *Service) SetTailnet(ip string, port int) {
 	s.mu.Lock()
 	s.tailnetIP, s.tailnetPort = ip, port
 	s.mu.Unlock()
+}
+
+// TailnetAddress is where the host serves phones on its tailnet, ip:port;
+// empty while it doesn't.
+func (s *Service) TailnetAddress() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return served(s.tailnetIP, s.tailnetPort)
+}
+
+// LANAddress is TailnetAddress for the local network.
+func (s *Service) LANAddress() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return served(s.lanIP, s.lanPort)
+}
+
+func served(ip string, port int) string {
+	if ip == "" || port == 0 {
+		return ""
+	}
+	return net.JoinHostPort(ip, strconv.Itoa(port))
 }
 
 // SetPort records the port Listen bound, which differs from the configured one when that was 0.

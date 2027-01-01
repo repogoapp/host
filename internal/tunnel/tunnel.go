@@ -26,6 +26,7 @@ import (
 var (
 	ErrInvalid  = errkind.New(errkind.Invalid, "invalid tunnel")
 	ErrNotFound = errkind.New(errkind.NotFound, "no such tunnel")
+	ErrOff      = errkind.New(errkind.Unavailable, "the relay is off on this environment, and public addresses go through RepoGo's servers; turn it on with repogo network relay on")
 )
 
 // Domain is where the gateway serves tunnels.
@@ -77,6 +78,9 @@ type Config struct {
 	// containers; zero when unserved. A tunnel to it would publish every
 	// device method with no key, so it is refused: webhooks use the public address.
 	DevicePort int
+	// On reports whether the host may reach the gateway: the relay option.
+	// Tunnels stay listed while it can't, and serve again once it may.
+	On func() bool
 	// Plugins serves the environment's own address; nil serves nothing there.
 	Plugins Plugins
 	Log     *slog.Logger
@@ -121,6 +125,8 @@ func Open(cfg Config) (*Service, error) {
 func (s *Service) Open(by device.ID, slug string, port int, expiresAt int64) (Tunnel, error) {
 	now := s.now()
 	switch {
+	case !s.cfg.On():
+		return Tunnel{}, ErrOff
 	case !tunnelwire.IsSlug(slug):
 		return Tunnel{}, fmt.Errorf("%w: slug must be 10 to 32 lowercase letters and digits", ErrInvalid)
 	case port < 1024 || port > 65535:
@@ -349,14 +355,14 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-// wanted reports whether anything needs the gateway: an open tunnel, or a
-// plugin route at the environment's address.
+// wanted reports whether anything needs the gateway and may reach it: an open
+// tunnel, or a plugin route at the environment's address.
 func (s *Service) wanted() bool {
-	return len(s.List()) > 0 || (s.cfg.Plugins != nil && s.cfg.Plugins.HasRoutes())
+	return s.cfg.On() && (len(s.List()) > 0 || s.cfg.Plugins != nil && s.cfg.Plugins.HasRoutes())
 }
 
 // Wake re-checks at once whether the gateway is needed, for a plugin that
-// just gained or lost its HTTP routes.
+// just gained or lost its HTTP routes, or the relay option set.
 func (s *Service) Wake() {
 	select {
 	case s.wake <- struct{}{}:

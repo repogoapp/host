@@ -13,8 +13,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -73,6 +75,10 @@ type Config struct {
 	// Pairing reports whether a pairing code is live. Only then may a device
 	// this host doesn't know say hello over passthrough, to call pair.complete.
 	Pairing func() bool
+
+	// Parked is the sealed invite a phone pairing straight with this machine
+	// fetches by its code's hash; nil serves none.
+	Parked func(lookup string) (sealed string, ok bool)
 
 	Log *slog.Logger
 }
@@ -199,7 +205,7 @@ func (s *Server) CloseRemote() {
 // listener has its own limits, so one flooded can't starve another. Each
 // also serves /stream, a live view's media; the phone tries a direct
 // listener (the tailnet's, the LAN's) first, the relay when none answers.
-func (s *Server) ServeRemote(lis net.Listener, keys *tls.Config) error {
+func (s *Server) ServeRemote(lis net.Listener, keys *tls.Config, route string) error {
 	var unproven atomic.Int32
 	// Shutdown ends Serve, then waits for each request to: an event stream
 	// only does when told.
@@ -209,14 +215,21 @@ func (s *Server) ServeRemote(lis net.Listener, keys *tls.Config) error {
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) { s.handleRemoteWS(w, r, &unproven, false) })
 	mux.HandleFunc("POST /rpc", func(w http.ResponseWriter, r *http.Request) { s.handleRemoteCall(w, r, &unproven) })
 	mux.HandleFunc("POST /events", func(w http.ResponseWriter, r *http.Request) { s.handleRemoteEvents(w, r, &unproven, stopping) })
+	if s.cfg.Parked != nil {
+		mux.HandleFunc("GET /api/pair/{lookup}", s.handleParked)
+	}
 	if s.cfg.Stream != nil {
 		mux.HandleFunc("/stream", func(w http.ResponseWriter, r *http.Request) { s.handleRemoteWS(w, r, &unproven, true) })
 		mux.HandleFunc("POST /audio", func(w http.ResponseWriter, r *http.Request) { s.handleRemoteAudio(w, r, &unproven, stopping) })
 		mux.HandleFunc("PUT /audio", s.handleRemoteMic)
 	}
-	lis = tls.NewListener(&capped{Listener: freezable(lis, s.log), open: make(chan struct{}, maxOpen)}, keys)
+	sockets := &capped{Listener: freezable(lis, s.log), open: map[*cappedConn]struct{}{}}
+	lis = tls.NewListener(sockets, keys)
 	// Short, as the TLS handshake shares it: a phone sends its request at once.
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: remoteHelloTimeout, MaxHeaderBytes: maxRemoteHeaderBytes,
+		BaseContext: func(net.Listener) context.Context {
+			return context.WithValue(context.Background(), routeKey{}, route)
+		},
 		ConnContext: hosttls.ConnContext,
 		// Between a Watch's calls; a socket has left the server's hands by then.
 		IdleTimeout: time.Minute,
@@ -233,7 +246,32 @@ func (s *Server) ServeRemote(lis net.Listener, keys *tls.Config) error {
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
+	// The listener was closed under it, as when the user turns its route off:
+	// the phones on it go too, not only new ones.
+	sockets.drop()
 	return err
+}
+
+// routeKey is the route a ServeRemote listener was given, on its requests.
+type routeKey struct{}
+
+// remoteCaller is a signed-in device on a request to a ServeRemote listener.
+func remoteCaller(r *http.Request, id device.ID) rpc.Caller {
+	route, _ := r.Context().Value(routeKey{}).(string)
+	return rpc.Caller{Device: id, Scope: rpc.ScopeRemote, Route: route}
+}
+
+// handleParked answers a phone that read code@address off this machine's
+// screen, as the pair host answers one that read a code alone. The invite is
+// sealed under the code, so whoever else fetches it learns nothing.
+func (s *Server) handleParked(w http.ResponseWriter, r *http.Request) {
+	sealed, ok := s.cfg.Parked(r.PathValue("lookup"))
+	if !ok {
+		http.Error(w, "used or expired", http.StatusGone)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"sealed": sealed})
 }
 
 func (s *Server) Shutdown(ctx context.Context) error {
@@ -290,6 +328,7 @@ func (s *Server) handleRemoteWS(w http.ResponseWriter, r *http.Request, unproven
 	c.SetReadLimit(jsonrpc.MaxMessageBytes + wirecodec.Overhead)
 	conn := newConn(s, c)
 	conn.bind = exporter
+	conn.route = remoteCaller(r, "").Route
 	conn.security = connectionSecurity(r.TLS, hosttls.CertificateKey(r.Context()))
 	conn.stream = stream
 	conn.helloDone = done
@@ -576,7 +615,9 @@ func (s *Server) authenticate(h *handshake.Hello, signed []byte) (rpc.Scope, err
 // any TLS work, and frees a place when one closes.
 type capped struct {
 	net.Listener
-	open chan struct{}
+
+	mu   sync.Mutex
+	open map[*cappedConn]struct{}
 }
 
 func (l *capped) Accept() (net.Conn, error) {
@@ -585,22 +626,42 @@ func (l *capped) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		select {
-		case l.open <- struct{}{}:
-			return &cappedConn{Conn: c, free: func() { <-l.open }}, nil
-		default:
-			c.Close()
+		conn := &cappedConn{Conn: c, from: l}
+		if l.admit(conn) {
+			return conn, nil
 		}
+		c.Close()
+	}
+}
+
+func (l *capped) admit(c *cappedConn) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.open) >= maxOpen {
+		return false
+	}
+	l.open[c] = struct{}{}
+	return true
+}
+
+// drop closes every connection still open.
+func (l *capped) drop() {
+	l.mu.Lock()
+	open := slices.Collect(maps.Keys(l.open))
+	l.mu.Unlock()
+	for _, c := range open {
+		c.Close()
 	}
 }
 
 type cappedConn struct {
 	net.Conn
-	once sync.Once
-	free func()
+	from *capped
 }
 
 func (c *cappedConn) Close() error {
-	c.once.Do(c.free)
+	c.from.mu.Lock()
+	delete(c.from.open, c)
+	c.from.mu.Unlock()
 	return c.Conn.Close()
 }

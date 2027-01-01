@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 
 	"github.com/repogoapp/host/internal/device"
-	"github.com/repogoapp/host/internal/errkind"
-
 	"github.com/repogoapp/host/internal/hostinfo"
 	"github.com/repogoapp/host/internal/hostoptions"
 	"github.com/repogoapp/host/internal/hostsetup"
@@ -25,7 +23,7 @@ type Deps struct {
 	// Setup is this host's release, GitHub, the agent CLIs and what each offers.
 	Setup *hostsetup.Keeper
 
-	// TLSRotate replaces the TLS key phones pin; nil when there is none.
+	// TLSRotate replaces the TLS key phones pin.
 	TLSRotate func() (device.SignedPin, error)
 
 	// Permissions is the macOS permissions the host needs.
@@ -80,9 +78,12 @@ func Register(r *rpc.Router, d Deps) {
 	rpc.Add(r, "host.setup", d.setup)
 	// rename names this host for every device, and they hear host.name_changed.
 	rpc.Add(r, "host.rename", d.rename)
-	// Paired: an option can open the environment to the internet, so only a
-	// phone the user paired sets one; every device hears host.options_changed.
-	rpc.Add(r, "host.options_set", d.optionsSet, rpc.Paired)
+	// options is every option alone, for the CLI: setup also reads every CLI
+	// and its newest version, which takes seconds.
+	rpc.Add(r, "host.options", d.options)
+	// Each option says who may set it, a paired device or someone at the
+	// machine; every device hears host.options_changed.
+	rpc.Add(r, "host.options_set", d.optionsSet)
 	// Detached: a binary swapped with no restart after it is worse than either.
 	rpc.Add(r, "host.update", d.update, rpc.Detached)
 	// Local: only someone at the machine replaces its key (repogo tls rotate).
@@ -118,9 +119,6 @@ func (d Deps) permissionsAsk(ctx context.Context, _ rpc.Caller, p PermissionsAsk
 func ping(context.Context, rpc.Caller, rpc.None) (rpc.Ack, error) { return rpc.OK, nil }
 
 func (d Deps) tlsRotate(context.Context, rpc.Caller, rpc.None) (device.SignedPin, error) {
-	if d.TLSRotate == nil {
-		return device.SignedPin{}, errkind.New(errkind.NotFound, "this host has no relay, so no TLS key")
-	}
 	return d.TLSRotate()
 }
 
@@ -128,8 +126,12 @@ func (d Deps) rename(_ context.Context, _ rpc.Caller, a RenameParams) (hostinfo.
 	return d.Service.Rename(a.Name)
 }
 
+func (d Deps) options(context.Context, rpc.Caller, rpc.None) (hostoptions.Options, error) {
+	return d.Options.Get(), nil
+}
+
 func (d Deps) optionsSet(_ context.Context, c rpc.Caller, p OptionsSetParams) (hostoptions.Options, error) {
-	return d.Options.Set(p.Key, p.Value, c.Device)
+	return d.Options.Set(p.Key, p.Value, hostoptions.Setter{Device: c.Device, Local: c.Scope == rpc.ScopeLocal, Route: c.Route})
 }
 
 func (d Deps) status(context.Context, rpc.Caller, rpc.None) (hostinfo.Status, error) {

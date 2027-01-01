@@ -45,7 +45,8 @@
         {
           "address": "address",
           "url": "url",
-          "key": true
+          "key": true,
+          "off": true
         }
       ]
     }

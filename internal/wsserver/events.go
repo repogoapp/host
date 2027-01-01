@@ -99,7 +99,7 @@ func (s *Server) handleRemoteEvents(w http.ResponseWriter, r *http.Request, unpr
 	defer stop()
 	defer context.AfterFunc(stopping, stop)()
 
-	e := &events{caller: rpc.Caller{Device: id, Scope: rpc.ScopeRemote}, lines: linesOn(w, stop),
+	e := &events{caller: remoteCaller(r, id), lines: linesOn(w, stop),
 		assistants: make(chan []byte, 1)}
 	s.log.Info("wsserver: events opened", "device", id)
 	defer s.log.Info("wsserver: events closed", "device", id)

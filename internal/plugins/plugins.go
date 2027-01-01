@@ -82,6 +82,8 @@ type Config struct {
 	// address's port, zero when it isn't served.
 	HostID     func() string
 	DevicePort int
+	// PublicOn is whether the public address serves plugins now; nil never does.
+	PublicOn func() bool
 	// Host runs a host method for a plugin's ctx.host, under what the calling
 	// method may do; nil refuses them.
 	Host func(ctx context.Context, plugin, method string, params json.RawMessage, access HostAccess) (json.RawMessage, error)

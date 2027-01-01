@@ -1,3 +1,9 @@
 {
-  "external_mcp": true
+  "external_mcp": true,
+  "public_plugins": true,
+  "relay": true,
+  "tailscale": true,
+  "lan": true,
+  "notifications": true,
+  "updates": true
 }

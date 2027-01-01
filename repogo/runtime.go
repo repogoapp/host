@@ -13,11 +13,10 @@ type localConf struct {
 	Port     int    `json:"port"`
 	Token    string `json:"token"`
 	ServerID string `json:"server_id"`
-	// LAN serves phones on this machine's local network address too, set by
-	// `repogo start --lan`. Off unless asked: anyone on the network can reach the port.
-	LAN bool `json:"lan,omitempty"`
-	// NoTailscale keeps the host off its tailnet, set by `repogo start
-	// --tailscale=false`: on a shared or work tailnet every member reaches the port.
+	// LAN and NoTailscale are the lan and tailscale options (hostoptions) until
+	// the user sets one, and a copy after: releases up to 0.1.60 read only
+	// these, and an update can roll back to one.
+	LAN         bool `json:"lan,omitempty"`
 	NoTailscale bool `json:"no_tailscale,omitempty"`
 }
 
@@ -47,17 +46,15 @@ func loadOrCreateConf(path string) (*localConf, error) {
 	return &c, nil
 }
 
-// saveDirect records which direct paths the host serves, --lan and
-// --tailscale as given (nil leaves one as it is), and reports whether
-// anything changed, so a running host restarts only when it did.
-func saveDirect(lan, tailscale *bool) (bool, error) {
+// saveDirect records which direct paths the host serves; nil leaves one as it is.
+func saveDirect(lan, tailscale *bool) error {
 	path, err := confPath()
 	if err != nil {
-		return false, err
+		return err
 	}
 	c, err := loadOrCreateConf(path)
 	if err != nil {
-		return false, err
+		return err
 	}
 	was := *c
 	if lan != nil {
@@ -67,9 +64,9 @@ func saveDirect(lan, tailscale *bool) (bool, error) {
 		c.NoTailscale = !*tailscale
 	}
 	if *c == was {
-		return false, nil
+		return nil
 	}
-	return true, writeConf(path, c)
+	return writeConf(path, c)
 }
 
 func writeConf(path string, c *localConf) error {

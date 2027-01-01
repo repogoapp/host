@@ -41,6 +41,8 @@ npx @repogo/host pair
 | --- | --- |
 | `npx @repogo/host` | Install and start the host, then show a pairing code (or, once a device is paired, the status) |
 | `npx @repogo/host pair` | Show a pairing code for another device |
+| `npx @repogo/host pair tailscale` / `pair lan` | Show a code that pairs straight with this computer, on its tailnet or its local network |
+| `npx @repogo/host network` / `network <option> on` / `off` | Show or change how phones reach this computer (`relay`, `tailscale`, `lan`) and what it sends out by itself (`notifications`, `updates`) |
 | `npx @repogo/host status` | Show whether the host is running |
 | `npx @repogo/host devices` / `devices revoke <id>` | List the paired devices, or remove one: its connections close and it can no longer reach the host |
 | `npx @repogo/host start` / `stop` / `restart` | Start, stop or restart the background host |

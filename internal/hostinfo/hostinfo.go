@@ -48,7 +48,7 @@ type Status struct {
 	// hasn't finished in time.
 	Device  *Device `json:"device,omitempty"`
 	Network Network `json:"network"`
-	// TLS is the key phones pin to reach this host; absent without a relay.
+	// TLS is the key phones pin to reach this host.
 	TLS *TLSKey `json:"tls,omitempty"`
 	// Capabilities are what a phone may ask of this host, such as
 	// CapabilitySchedules; a phone filters its pickers on them.
@@ -154,6 +154,9 @@ type Deps struct {
 	Power       Battery
 	// Relay reports whether the relay link is attached; false on a host without one.
 	Relay func() bool
+	// LooksForUpdates reports whether Release may ask for a newer one: the
+	// updates option.
+	LooksForUpdates func() bool
 	// UpdateFailed is why the last update was rolled back, reported until the host restarts.
 	UpdateFailed string
 	// UpdateWaiting is hostupdate.Updater.Waiting; nil reports none.
@@ -167,7 +170,7 @@ type Deps struct {
 	SwiftPreview func() bool
 	// ReadDevice reads what kind of machine this is, once; nil is the system's.
 	ReadDevice func() Device
-	// TLSKey is the key phones pin now; nil, or one returning nil, without a relay.
+	// TLSKey is the key phones pin now; nil reports none.
 	TLSKey func() *TLSKey
 }
 
@@ -250,7 +253,7 @@ func (s *Service) Release(ctx context.Context) Release {
 		canUpdate, latestOf = release.Version != "dev", release.LatestApp
 	}
 	s.mu.Lock()
-	due := time.Since(s.checked) > releaseCheckEvery && canUpdate
+	due := canUpdate && time.Since(s.checked) > releaseCheckEvery && s.d.LooksForUpdates()
 	if due {
 		s.checked = time.Now()
 	}

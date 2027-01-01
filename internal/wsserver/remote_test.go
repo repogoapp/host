@@ -94,7 +94,7 @@ func newRemoteOn(t *testing.T, through func(host *device.Identity) net.Listener)
 		url = "wss://" + lis.Addr().String() + "/ws"
 	}
 	th.Config.Pairer.SetTLSPin(cert.Pin)
-	go srv.ServeRemote(lis, keys.Config())
+	go srv.ServeRemote(lis, keys.Config(), "relay")
 	t.Cleanup(func() { srv.Shutdown(context.Background()); lis.Close() })
 	return &remote{url: url, pin: cert.SPKI, cert: cert, keys: keys, srv: srv, devices: th.Devices, pairer: th.Config.Pairer, root: th.Root, pushes: pushes, gone: gone}
 }
@@ -581,7 +581,7 @@ func (r *remote) alsoOn(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go r.srv.ServeRemote(lis, r.keys.Config())
+	go r.srv.ServeRemote(lis, r.keys.Config(), "relay")
 	t.Cleanup(func() { lis.Close() })
 	return "wss://" + lis.Addr().String() + "/ws"
 }

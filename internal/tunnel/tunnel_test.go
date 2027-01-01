@@ -203,7 +203,7 @@ func newService(t *testing.T, gatewayAddr string, ps peers) (*Service, *device.I
 	}
 	s, err := Open(Config{
 		Path: filepath.Join(t.TempDir(), "tunnels.json"), Identity: id, Peers: ps,
-		Gateway: gatewayAddr, Plaintext: true, Events: emittest.Sink{}, OwnPort: func() int { return ownPort }, DevicePort: 47444, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Gateway: gatewayAddr, Plaintext: true, Events: emittest.Sink{}, OwnPort: func() int { return ownPort }, DevicePort: 47444, On: func() bool { return true }, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -421,7 +421,7 @@ func TestAllowlistPersistsPrivately(t *testing.T) {
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", info.Mode().Perm())
 	}
-	again, err := Open(Config{Path: s.cfg.Path, Identity: id, Peers: peers{phone: {ID: phone}}, Events: emittest.Sink{}, OwnPort: s.cfg.OwnPort, Log: s.cfg.Log})
+	again, err := Open(Config{Path: s.cfg.Path, Identity: id, Peers: peers{phone: {ID: phone}}, Events: emittest.Sink{}, OwnPort: s.cfg.OwnPort, On: s.cfg.On, Log: s.cfg.Log})
 	if err != nil {
 		t.Fatal(err)
 	}

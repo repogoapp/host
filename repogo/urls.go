@@ -28,7 +28,7 @@ func urlsCommand(ctx context.Context, _ *flag.FlagSet, args []string) error {
 		fmt.Println(`No plugin method answers HTTP. Give one http: { device: "none" } or { public: "key" }.`)
 		return nil
 	}
-	plugin, needsKey := "", false
+	plugin, needsKey, off := "", false, false
 	for _, m := range list.Methods {
 		if m.Plugin != plugin {
 			plugin = m.Plugin
@@ -42,11 +42,17 @@ func urlsCommand(ctx context.Context, _ *flag.FlagSet, args []string) error {
 			if u.Key {
 				key, needsKey = "  key", true
 			}
+			if u.Off {
+				key, off = key+"  off", true
+			}
 			fmt.Printf("  %-14s %-7s %s%s\n", name, u.Address, u.URL, key)
 		}
 	}
 	if needsKey {
 		fmt.Println("\nSend a key URL's key as Authorization: Bearer <key>; repogo keys <plugin> prints it.")
+	}
+	if off {
+		fmt.Println("\nPublic URLs answer 404 while Public Plugins is off; turn it on in the app, in this environment's settings.")
 	}
 	return nil
 }

@@ -25,6 +25,11 @@ type Deps struct {
 	// Addr is the address an invite should advertise, resolved late because the
 	// listener picks its port after the router is built.
 	Addr func() string
+	// DirectAddr is the address of this machine on "tailscale" or "lan", or
+	// why it has none.
+	DirectAddr func(ctx context.Context, via string) (string, error)
+	// RelayOn reports whether phones reach the host through the relay.
+	RelayOn func() bool
 	// PairHost is the site pairing links open on and codes are parked at.
 	PairHost string
 	// Name is what a phone that pairs calls this host: hostinfo.Service.Name.
@@ -32,9 +37,18 @@ type Deps struct {
 	Log  *slog.Logger
 }
 
-// BeginResult is the encoded invite, what the QR and the pairing link carry.
+// BeginParams picks where the phone pairs: through the relay when Via is
+// empty, or straight with this machine on "tailscale" or "lan".
+type BeginParams struct {
+	Via string `json:"via,omitempty"`
+}
+
+// BeginResult is the encoded invite, for the caller to park on the pair host.
 type BeginResult struct {
 	QR string `json:"qr"`
+	// Code, for a direct pairing, is code@ip:port: the phone fetches the
+	// invite from this machine, so nothing is parked anywhere else.
+	Code string `json:"code,omitempty"`
 }
 
 type StatusResult struct {
@@ -78,7 +92,7 @@ type CompleteResult struct {
 	HostPublic []byte    `json:"host_public"`
 	HostProof  []byte    `json:"host_proof"`
 	// HostSignature is the host identity's signature over the joiner's key and
-	// the TLS pin it dialed (device.PairMessage); empty without a relay.
+	// the TLS pin it dialed (device.PairMessage).
 	HostSignature []byte `json:"host_signature,omitempty"`
 	// Sent here because the client saves the pairing before it ever connects
 	// as a paired device.
@@ -124,13 +138,25 @@ func Register(r *rpc.Router, d Deps) {
 
 // begin issues an invite. The QR carries the raw code because the caller is
 // the local UI that renders it — the response is never sent to the joiner.
-func (d Deps) begin(context.Context, rpc.Caller, rpc.None) (BeginResult, error) {
-	invite, err := d.Pairer.Begin(d.Addr(), "")
+func (d Deps) begin(ctx context.Context, _ rpc.Caller, a BeginParams) (BeginResult, error) {
+	var (
+		code   string
+		invite device.Invite
+		err    error
+	)
+	if a.Via == "" {
+		invite, err = d.Pairer.Begin(d.Addr(), "")
+	} else {
+		var address string
+		if address, err = d.DirectAddr(ctx, a.Via); err == nil {
+			code, invite, err = d.Pairer.BeginDirect(address)
+		}
+	}
 	if err != nil {
 		return BeginResult{}, err
 	}
 	encoded, err := invite.Encode()
-	return BeginResult{QR: encoded}, err
+	return BeginResult{QR: encoded, Code: code}, err
 }
 
 // invite issues a one-time invite, as begin does, parked on the pair host so
@@ -139,6 +165,9 @@ func (d Deps) invite(_ context.Context, c rpc.Caller, a InviteParams) (InviteRes
 	// Echoed to every device, so kept short.
 	if a.InviteID == "" || len(a.InviteID) > 64 {
 		return InviteResult{}, errkind.New(errkind.Invalid, "invite_id must be 1 to 64 characters")
+	}
+	if !d.RelayOn() {
+		return InviteResult{}, errkind.New(errkind.Unavailable, "the relay is off on this environment; run repogo pair tailscale or repogo pair lan on it")
 	}
 	invite, err := d.Pairer.Begin(d.Addr(), a.InviteID)
 	if err != nil {

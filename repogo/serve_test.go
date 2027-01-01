@@ -47,14 +47,10 @@ func TestTailscaleCanBeTurnedOff(t *testing.T) {
 	t.Setenv(apphome.EnvVar, t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	on, off := true, false
-	if changed, err := saveDirect(&on, nil); err != nil || !changed {
-		t.Fatalf("--lan: changed %t, %v", changed, err)
-	}
-	if changed, err := saveDirect(nil, &off); err != nil || !changed {
-		t.Fatalf("--tailscale=false: changed %t, %v", changed, err)
-	}
-	if changed, _ := saveDirect(nil, &off); changed {
-		t.Fatal("saving the same setting again reported a change")
+	for _, err := range []error{saveDirect(&on, nil), saveDirect(nil, &off)} {
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	path, _ := confPath()
 	conf, err := loadOrCreateConf(path)

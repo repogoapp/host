@@ -48,6 +48,10 @@ type Inventory struct {
 	loginEnded func(kind string, err error)
 	log        *slog.Logger
 
+	// LooksForUpdates reports whether listing a CLI may ask for its newest
+	// version (the updates option), set once at assembly; nil always may.
+	LooksForUpdates func() bool
+
 	// KeyDir holds the API keys saved for CLIs (APIKey), one file each; set
 	// once at assembly.
 	KeyDir string

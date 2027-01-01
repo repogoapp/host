@@ -226,6 +226,12 @@ Signal: not replayed; a missed one is recovered by refetching.
 Signal: not replayed; a missed one is recovered by refetching.
 
 - `external_mcp` bool
+- `public_plugins` bool (omitted when empty) (nullable)
+- `relay` bool (omitted when empty) (nullable)
+- `tailscale` bool (omitted when empty) (nullable)
+- `lan` bool (omitted when empty) (nullable)
+- `notifications` bool (omitted when empty) (nullable)
+- `updates` bool (omitted when empty) (nullable)
 
 ## `host.setup_changed`
 

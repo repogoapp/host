@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -14,8 +15,10 @@ import (
 
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/hostinfo"
+	"github.com/repogoapp/host/internal/hostoptions"
 	"github.com/repogoapp/host/internal/release"
 	"github.com/repogoapp/host/internal/rpc/devices"
+	"github.com/repogoapp/host/internal/rpc/pairing"
 )
 
 func call(ctx context.Context, method string, params, out any) error {
@@ -131,7 +134,7 @@ func printStatus(ctx context.Context) error {
 	fmt.Printf("%s · repogo %s · up %s · relay connected: %t\n", status.Name, status.Version, (time.Duration(status.Uptime) * time.Second).String(), status.RelayConnected)
 	fmt.Printf("  host id: %s\n", status.HostID)
 	if n := status.Network; n.LANPort != 0 {
-		fmt.Printf("  local network: serving %s:%d (repogo start --lan=false turns it off)\n", n.LANIP, n.LANPort)
+		fmt.Printf("  local network: serving %s:%d (repogo network lan off closes it)\n", n.LANIP, n.LANPort)
 	}
 	if ts := status.Network.Tailscale; ts != nil && ts.Port != 0 {
 		fmt.Printf("  tailscale: serving %s:%d\n", ts.IP, ts.Port)
@@ -151,7 +154,10 @@ func noteOlderHost(ctx context.Context) {
 	}
 }
 
-func pairOrStatus(ctx context.Context, force bool, pairHost string) error {
+// pairOrStatus shows a code and waits for a phone to use it, or the status
+// once one is paired and force is off. via pairs straight with this machine,
+// on "tailscale" or "lan", rather than through the relay.
+func pairOrStatus(ctx context.Context, force bool, via, pairHost string) error {
 	noteOlderHost(ctx)
 	paired, err := peers(ctx)
 	if err != nil {
@@ -160,19 +166,29 @@ func pairOrStatus(ctx context.Context, force bool, pairHost string) error {
 	if len(paired) > 0 && !force {
 		return printStatus(ctx)
 	}
+	if err := offerRoute(ctx, cmp.Or(via, hostoptions.KeyRelay)); err != nil {
+		return err
+	}
 	// Keyed by AddedAt too: re-pairing a known phone keeps its ID but restamps it.
 	before := make(map[device.ID]int64)
 	for _, p := range paired {
 		before[p.ID] = p.AddedAt
 	}
-	var result struct {
-		QR string `json:"qr"`
-	}
-	if err := call(ctx, "pair.begin", nil, &result); err != nil {
+	var result pairing.BeginResult
+	if err := call(ctx, "pair.begin", pairing.BeginParams{Via: via}, &result); err != nil {
 		return err
 	}
-	if err := printPairingQR(ctx, result.QR, pairHost, false); err != nil {
-		return err
+	switch {
+	case via == "":
+		if err := printPairingQR(ctx, result.QR, pairHost, false); err != nil {
+			return err
+		}
+	case result.Code == "":
+		return fmt.Errorf("the running host is too old to pair over %s; run repogo restart", via)
+	default:
+		if err := printDirectQR(result, pairHost); err != nil {
+			return err
+		}
 	}
 	for {
 		select {

@@ -69,7 +69,7 @@ func (in *Inventory) latestVersion(ctx context.Context, s Spec) string {
 	if key == "" && s.Latest != nil {
 		key = s.Command
 	}
-	if key == "" {
+	if key == "" || in.LooksForUpdates != nil && !in.LooksForUpdates() {
 		return ""
 	}
 

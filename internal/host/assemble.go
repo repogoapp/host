@@ -3,7 +3,6 @@ package host
 import (
 	"cmp"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,7 +49,6 @@ import (
 	"github.com/repogoapp/host/internal/liveactivity"
 	"github.com/repogoapp/host/internal/mcp"
 	"github.com/repogoapp/host/internal/notify"
-	"github.com/repogoapp/host/internal/passthrough"
 	"github.com/repogoapp/host/internal/permissions"
 	"github.com/repogoapp/host/internal/ports"
 	"github.com/repogoapp/host/internal/power"
@@ -156,6 +154,7 @@ func (h *Host) openAgents() error {
 	if err != nil {
 		return fmt.Errorf("open usage ledger: %w", err)
 	}
+	s.Usage.FetchPricesWhile(h.looksForUpdates)
 	h.onClose(func() { s.Usage.Close() })
 	s.MCP = h.mcps
 	s.Events = h.emitter
@@ -221,17 +220,25 @@ func (h *Host) openTools() error {
 		// The identity opens after this; it's read only once requests arrive.
 		HostID:     func() string { return string(h.devices.Identity().ID) },
 		DevicePort: h.cfg.DevicePort,
-		Host:       h.pluginHost,
-		Log:        h.log,
+		// The options are read just after this, before any request arrives.
+		PublicOn: func() bool { return h.Services.Options.On(hostoptions.KeyPublicPlugins) },
+		Host:     h.pluginHost,
+		Log:      h.log,
 	})
 	h.onClose(h.Services.Plugins.Close)
-	// Outside apps reach the server only while the user has Connected Apps
-	// on (external_mcp). A change tells every phone and re-checks whether the
-	// gateway is needed; the tunnels open after this.
-	options := hostoptions.New(h.db, func(o hostoptions.Options) {
+	// A change tells every phone and re-checks whether the gateway is needed;
+	// the tunnels open after this. The routes (serveWhile) follow it themselves.
+	options := hostoptions.New(h.db, map[string]bool{
+		hostoptions.KeyTailscale: h.cfg.Tailnet, hostoptions.KeyLAN: h.cfg.LAN,
+	}, func(o hostoptions.Options) {
 		h.emitter.All(hostoptions.Changed(o))
 		if h.tunnels != nil {
 			h.tunnels.Wake()
+		}
+		if h.cfg.SaveDirect != nil {
+			if err := h.cfg.SaveDirect(*o.LAN, *o.Tailscale); err != nil {
+				h.log.Warn("options: couldn't keep the direct routes for an older release", "err", err)
+			}
 		}
 	})
 	if err := options.Load(); err != nil {
@@ -241,7 +248,8 @@ func (h *Host) openTools() error {
 	// The identity opens after this; both are read only once requests arrive.
 	hostID := func() string { return string(h.devices.Identity().ID) }
 	h.Services.MCPTokens = repogomcp.NewTokens(repogomcp.TokensConfig{
-		Store: h.db, On: options.ExternalMCP, Events: h.emitter, HostID: hostID,
+		// Outside apps reach the server only while Connected Apps is on.
+		Store: h.db, On: func() bool { return options.On(hostoptions.KeyExternalMCP) }, Events: h.emitter, HostID: hostID,
 		Alerts: appAlerts{h},
 		URL: func() string {
 			return "https://" + tunnelwire.EnvLabel(hostID()) + "." + tunnel.Domain + repogomcp.Path
@@ -418,7 +426,9 @@ func (h *Host) openDevices() error {
 		// The store opens after this; the name is read only once requests arrive.
 		SavedName: h.savedHostName, SaveName: func(name string) error { return h.db.SetHostName(name) },
 		NameChanged: func(ev hostinfo.NameChanged) { h.emitter.All(ev) },
-		Power:       h.keeper, Relay: h.relayLinked, UpdateFailed: h.cfg.UpdateFailed,
+		// The options open after this, like the name.
+		LooksForUpdates: h.looksForUpdates,
+		Power:           h.keeper, Relay: h.relayLinked, UpdateFailed: h.cfg.UpdateFailed,
 		Trash: files.TrashDir(runtime.GOOS, h.cfg.Home) != "", TLSKey: h.tlsKey,
 		Screens:      func() bool { return screens.Supported(h.ctx) },
 		SwiftPreview: func() bool { return swiftpreview.Supported(h.ctx) },
@@ -438,13 +448,11 @@ func (h *Host) openDevices() error {
 	}
 	h.log.Info("device identity", "id", h.devices.Identity().ID,
 		"peers", len(h.devices.Peers()))
-	if h.cfg.Relay != "" {
-		h.hostTLS, err = hosttls.Open(h.state("tls-key.json"), h.devices.Identity())
-		if err != nil {
-			return fmt.Errorf("relay TLS key: %w", err)
-		}
-		h.pairer.SetTLSPin(h.hostTLS.Current().Pin)
+	h.hostTLS, err = hosttls.Open(h.state("tls-key.json"), h.devices.Identity())
+	if err != nil {
+		return fmt.Errorf("TLS key: %w", err)
 	}
+	h.pairer.SetTLSPin(h.hostTLS.Current().Pin)
 
 	h.devices.OnRevoke(func(r device.Revoked) {
 		h.emitter.All(devicesrpc.Changed{})
@@ -467,6 +475,8 @@ func (h *Host) openDevices() error {
 		Path: h.state("tunnels.json"), Identity: h.devices.Identity(), Peers: h.devices,
 		Gateway: h.cfg.Gateway, Plaintext: h.cfg.GatewayPlaintext,
 		Events: h.emitter, OwnPort: h.info.Port, DevicePort: h.cfg.DevicePort,
+		// The options open after this; it's asked only once the host runs.
+		On:      func() bool { return h.Services.Options.On(hostoptions.KeyRelay) },
 		Plugins: envRoutes{h}, Log: h.log,
 	})
 	if err != nil {
@@ -483,6 +493,7 @@ func (h *Host) openDevices() error {
 	s.Activities = stepactivity.New(h.devices, h.log)
 	// Resolved late: the listener has not picked a port yet.
 	s.Addr = func() string { addr, _ := h.invite.Load().(string); return addr }
+	s.DirectAddr = h.directAddress
 	s.PairHost = h.cfg.PairHost
 	s.Fetcher = forward.NewFetcher(h.log)
 	s.Pipes = forward.NewPipes(h.emitter, h.log)
@@ -731,6 +742,7 @@ func (h *Host) openProjects() error {
 	// them: source control, then agents. Phones hear when a sign-in ends or
 	// an install outlives its call.
 	s.Tools = clitool.NewInventory(func() { s.Setup.Changed() }, h.log)
+	s.Tools.LooksForUpdates = h.looksForUpdates
 	s.Setup = hostsetup.NewKeeper(h.ctx, hostsetup.Sources{
 		Host: h.info, GitHub: s.GitHub, Tools: s.Tools, Catalog: s.AgentCatalog, Options: s.Options,
 	}, func(setup hostsetup.Setup) { h.emitter.All(setup) })
@@ -787,7 +799,8 @@ func (h *Host) openProjects() error {
 }
 
 // openTransports builds the router and the ways a device reaches it: the
-// loopback server and, when they are set, the relay and the push service.
+// loopback server, which the routes (serveRoutes) share, and, when it is set,
+// the push service.
 func (h *Host) openTransports() error {
 	var err error
 	h.Router, err = registry.New(h.Services)
@@ -803,6 +816,7 @@ func (h *Host) openTransports() error {
 			return handshake.HostInfo{HostName: h.info.Name(), DefaultName: h.cfg.Label, Capabilities: h.info.ReadyCapabilities()}
 		},
 		Pairing:    h.pairer.Accepting,
+		Parked:     h.pairer.Parked,
 		SelfAuthed: map[string]http.Handler{repogomcp.Path: h.tools},
 		Stream:     screensrpc.Deps{Screens: h.Services.Screens, PhoneName: h.phoneName}.Stream,
 	})
@@ -811,27 +825,10 @@ func (h *Host) openTransports() error {
 	}
 	// The device that started an assistant held at a usage limit says whether it goes on.
 	h.Services.Assistants.OnUsagePause(h.askUsagePause)
-	if h.cfg.Relay != "" {
-		h.openRelay()
-	}
 	if h.cfg.PushURL != "" {
 		return h.openPushes()
 	}
 	return nil
-}
-
-func (h *Host) openRelay() {
-	h.relay = &passthrough.Listener{
-		RelayAddr: h.cfg.Relay,
-		LinkTLS:   &tls.Config{ServerName: h.relayName(), RootCAs: h.cfg.RelayRoots, MinVersion: tls.VersionTLS13},
-		Identity:  h.devices.Identity(),
-		// The relay pings every 25 s; three missed is a dead link.
-		IdleTimeout: 75 * time.Second,
-		// Two held streams cover a phone opening its socket and a stream
-		// at once; the next is dialed as each is used.
-		Spares: 2,
-		Log:    h.log,
-	}
 }
 
 // openPushes sends through the push service, relay or not.
@@ -840,7 +837,7 @@ func (h *Host) openPushes() error {
 	if err != nil {
 		return err
 	}
-	h.pushes = push.Logged(service, h.log)
+	h.pushes = push.While(func() bool { return h.Services.Options.On(hostoptions.KeyNotifications) }, push.Logged(service, h.log))
 	h.alerts = push.New(h.devices, h.pushes, h.log)
 	// The device that started a voice assistant hears that it stopped as it left.
 	h.Services.Assistants.OnOwnerLeft(func(l assistants.Left) {
@@ -970,7 +967,9 @@ func (h *Host) disconnected(d device.ID) {
 // online reports whether a device has a socket open, on loopback or through the relay.
 func (h *Host) online(d device.ID) bool { return h.srv.Online(d) }
 
-func (h *Host) relayLinked() bool { return h.relay != nil && h.relay.Linked() }
+// looksForUpdates is the updates option: whether the host may ask for newer
+// versions and prices by itself. An update the user asks for always may.
+func (h *Host) looksForUpdates() bool { return h.Services.Options.On(hostoptions.KeyUpdates) }
 
 // batteryChanged tells every paired phone the battery moved; a low one wakes
 // them. The keeper waits on it to let the lid go, so a stuck relay can't hold it.

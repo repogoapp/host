@@ -145,6 +145,49 @@ func TestNoRoutesWithoutAnOpenMethod(t *testing.T) {
 	}
 }
 
+// The user's switch closes the public address, whatever a method opted into,
+// and leaves this machine's alone.
+func TestPublicOffServesOnlyThisMachine(t *testing.T) {
+	dir := sdk(t)
+	s, _ := newService(t, dir)
+	s.cfg.Global = filepath.Join(project(t, dir, map[string]string{"hello": httpPlugin}), ".repogo", "plugins")
+	on := false
+	s.cfg.PublicOn = func() bool { return on }
+	ping := func() error {
+		route, _ := tunnelwire.ParsePluginPath("/hello/ping")
+		_, err := s.ServeHTTP(t.Context(), route, httptest.NewRequest(http.MethodGet, "https://h.example/hello/ping", nil))
+		return err
+	}
+	if s.HasRoutes() || !errors.Is(ping(), tunnel.ErrNoRoute) {
+		t.Fatal("the public address answered while off")
+	}
+	rec := httptest.NewRecorder()
+	s.ServeDevice(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:47444/hello/local", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("this machine's address while public is off: %d", rec.Code)
+	}
+	off := func() map[Address]bool {
+		served, err := s.Served(t.Context(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[Address]bool{}
+		for _, m := range served {
+			for _, u := range m.URLs {
+				out[u.Address] = u.Off
+			}
+		}
+		return out
+	}
+	if got := off(); !got[Public] || got[Device] {
+		t.Fatalf("URLs marked off: %v, want only public", got)
+	}
+	on = true
+	if !s.HasRoutes() || ping() != nil || off()[Public] {
+		t.Fatal("the public address stayed closed once on")
+	}
+}
+
 func TestKeyOpensOnlyItsPlugin(t *testing.T) {
 	dir := sdk(t)
 	s, _ := newService(t, dir)

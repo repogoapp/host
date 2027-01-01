@@ -73,7 +73,7 @@ var methodExports = map[string]bool{
 	"pair.invite": true,
 
 	"plugins.list": true, "plugins.get": true, "plugins.logs": true, "plugins.call": true, "plugins.subscribe": true, "plugins.unsubscribe": true,
-	"plugins.keys": true, "plugins.create_key": true, "plugins.delete_key": true,
+	"plugins.keys": true, "plugins.urls": true, "plugins.create_key": true, "plugins.delete_key": true,
 
 	"ports.list": true, "ports.kill": true,
 
@@ -145,7 +145,7 @@ var appOnlyExports = map[string]bool{
 	"mcp.set_token_tools": true, "mcp.set_token_mode": true,
 
 	"plugins.list": true, "plugins.get": true, "plugins.logs": true, "plugins.call": true, "plugins.subscribe": true,
-	"plugins.unsubscribe": true, "plugins.keys": true, "plugins.create_key": true, "plugins.delete_key": true,
+	"plugins.unsubscribe": true, "plugins.keys": true, "plugins.urls": true, "plugins.create_key": true, "plugins.delete_key": true,
 
 	"projects.hints": true,
 

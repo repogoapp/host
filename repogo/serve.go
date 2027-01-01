@@ -190,9 +190,10 @@ func hostConfig(log *slog.Logger, conf *localConf, lan bool, relay string, self 
 		Port:     conf.Port, Token: conf.Token, ServerID: conf.ServerID, Relay: relay, RelayRoots: roots,
 		PushURL: pushFor(os.Getenv("REPOGO_PUSH")),
 		Label:   device.Label(), PairHost: defaultPairHost,
-		// Phones on the same tailnet, and with --lan the same network, dial these before the relay.
+		// Phones on the same tailnet, and with lan on the same network, dial these before the relay.
 		DirectPort: host.DefaultDirectPort, Tailnet: !conf.NoTailscale, LAN: conf.LAN || lan,
-		Gateway: gateway, GatewayPlaintext: gatewayHost == "localhost" || gatewayHost == "127.0.0.1",
+		SaveDirect: func(lan, tailnet bool) error { return saveDirect(&lan, &tailnet) },
+		Gateway:    gateway, GatewayPlaintext: gatewayHost == "localhost" || gatewayHost == "127.0.0.1",
 		Update:       updateDeps(self),
 		UpdateFailed: self.failed,
 		PluginsSDK:   pluginsSDK(),

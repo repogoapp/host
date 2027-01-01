@@ -52,8 +52,14 @@ const routesWait = 10 * time.Second
 // maxDeviceBody bounds a device request's body: a container may be anyone's.
 const maxDeviceBody = 1 << 20
 
+// publicOn is whether the user lets plugins answer the public address.
+func (s *Service) publicOn() bool { return s.cfg.PublicOn != nil && s.cfg.PublicOn() }
+
 // HasRoutes reports whether any environment plugin serves the public address.
 func (s *Service) HasRoutes() bool {
+	if !s.publicOn() {
+		return false
+	}
 	ctx, cancel := context.WithTimeout(s.ctx, routesWait)
 	defer cancel()
 	_, found, err := s.served(ctx)
@@ -70,8 +76,11 @@ func (s *Service) HasRoutes() bool {
 	return false
 }
 
-// ServeHTTP answers the public address for route.
+// ServeHTTP answers the public address for route, and nothing while it's off.
 func (s *Service) ServeHTTP(ctx context.Context, route tunnelwire.PluginRoute, req *http.Request) (*http.Response, error) {
+	if !s.publicOn() {
+		return nil, tunnel.ErrNoRoute
+	}
 	return s.serve(ctx, Public, route, req)
 }
 

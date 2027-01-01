@@ -39,6 +39,8 @@ type conn struct {
 	// bind is the TLS exporter of a passthrough connection; nil on loopback.
 	bind     []byte
 	security *handshake.Security
+	// route is the ServeRemote listener's, for caller; empty on loopback.
+	route string
 	// stranger is an unpaired device admitted over passthrough while a code is
 	// live: it may make one Unpaired call (pair.complete), then the socket closes.
 	stranger bool
@@ -166,12 +168,12 @@ func (c *conn) check(h handshake.Hello, signed []byte) (bool, error) {
 		signed = device.BindTLS(signed, c.bind)
 		if !c.stream && c.srv.admitsStranger(h, signed) {
 			c.stranger = true
-			c.caller = rpc.Caller{Device: device.ID(h.DeviceID), Scope: rpc.ScopeRemote}
+			c.caller = rpc.Caller{Device: device.ID(h.DeviceID), Scope: rpc.ScopeRemote, Route: c.route}
 			return true, nil
 		}
 	}
 	scope, err := c.srv.authenticate(&h, signed)
-	c.caller = rpc.Caller{Device: device.ID(h.DeviceID), Scope: scope}
+	c.caller = rpc.Caller{Device: device.ID(h.DeviceID), Scope: scope, Route: c.route}
 	return false, err
 }
 

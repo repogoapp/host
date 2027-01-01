@@ -1511,9 +1511,23 @@ Result:
 - `name` string
 - `default_name` string
 
-## `host.options_set`
+## `host.options`
 
-Paired devices only: refused at the machine.
+Params:
+
+- none
+
+Result:
+
+- `external_mcp` bool
+- `public_plugins` bool (omitted when empty) (nullable)
+- `relay` bool (omitted when empty) (nullable)
+- `tailscale` bool (omitted when empty) (nullable)
+- `lan` bool (omitted when empty) (nullable)
+- `notifications` bool (omitted when empty) (nullable)
+- `updates` bool (omitted when empty) (nullable)
+
+## `host.options_set`
 
 Params:
 
@@ -1523,6 +1537,12 @@ Params:
 Result:
 
 - `external_mcp` bool
+- `public_plugins` bool (omitted when empty) (nullable)
+- `relay` bool (omitted when empty) (nullable)
+- `tailscale` bool (omitted when empty) (nullable)
+- `lan` bool (omitted when empty) (nullable)
+- `notifications` bool (omitted when empty) (nullable)
+- `updates` bool (omitted when empty) (nullable)
 
 ## `host.update`
 
@@ -1894,11 +1914,12 @@ Local only: refused to a paired device.
 
 Params:
 
-- none
+- `via` string (omitted when empty)
 
 Result:
 
 - `qr` string
+- `code` string (omitted when empty)
 
 ## `pair.status`
 
@@ -1935,6 +1956,7 @@ Params:
 Result:
 
 - `qr` string
+- `code` string (omitted when empty)
 
 ## `pair.reusable_revoke`
 

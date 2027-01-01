@@ -11,6 +11,7 @@ import (
 	"github.com/skip2/go-qrcode"
 
 	"github.com/repogoapp/host/internal/device"
+	"github.com/repogoapp/host/internal/rpc/pairing"
 )
 
 func printPairingQR(ctx context.Context, payload, pairHost string, reusable bool) error {
@@ -23,19 +24,36 @@ func printPairingQR(ctx context.Context, payload, pairHost string, reusable bool
 	if err != nil {
 		return fmt.Errorf("register pairing code at %s: %w", pairHost, err)
 	}
-	link := device.CodeLink(pairHost, pairingCode)
+	expires := time.UnixMilli(invite.ExpiresAt)
+	if reusable {
+		return printCode(pairHost, pairingCode, "any number of devices until "+expires.Format("Jan 2 15:04 MST"))
+	}
+	return printCode(pairHost, pairingCode, expiresIn(invite))
+}
 
+// printDirectQR shows a code the phone redeems at this machine itself: its
+// address follows the code, and nothing is sent to pairHost, whose link only
+// opens the app.
+func printDirectQR(begun pairing.BeginResult, pairHost string) error {
+	invite, err := device.DecodeInvite(begun.QR)
+	if err != nil {
+		return err
+	}
+	return printCode(pairHost, begun.Code, expiresIn(invite))
+}
+
+func expiresIn(invite device.Invite) string {
+	return fmt.Sprintf("expires in %v", time.Until(time.UnixMilli(invite.ExpiresAt)).Round(time.Second))
+}
+
+func printCode(pairHost, pairingCode, lasts string) error {
+	link := device.CodeLink(pairHost, pairingCode)
 	code, err := qrcode.New(link, qrcode.Medium)
 	if err != nil {
 		return err
 	}
 	fmt.Print("\n" + terminalQR(code))
-	expires := time.UnixMilli(invite.ExpiresAt)
-	if reusable {
-		fmt.Printf("  Scan with Camera    any number of devices until %s\n", expires.Format("Jan 2 15:04 MST"))
-	} else {
-		fmt.Printf("  Scan with Camera    expires in %v\n", time.Until(expires).Round(time.Second))
-	}
+	fmt.Printf("  Scan with Camera    %s\n", lasts)
 	fmt.Printf("  Code    %s\n", pairingCode)
 	fmt.Printf("  Link    %s\n\n", link)
 	return nil

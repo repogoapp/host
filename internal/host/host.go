@@ -32,7 +32,6 @@ import (
 	"github.com/repogoapp/host/internal/chatsync"
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/emit"
-	"github.com/repogoapp/host/internal/errkind"
 	"github.com/repogoapp/host/internal/hostinfo"
 	"github.com/repogoapp/host/internal/hosttls"
 	"github.com/repogoapp/host/internal/hostupdate"
@@ -83,11 +82,15 @@ type Config struct {
 	// PushURL, when set (as https://push.repogo.app), is the push service
 	// notifications and Live Activities go out through; empty sends none.
 	PushURL string
-	// DirectPort, with a relay, is where phones also reach this host straight,
-	// on the addresses below; zero serves neither.
+	// DirectPort is where phones reach this host straight, on the addresses
+	// below; zero serves neither.
 	DirectPort int
-	// Tailnet serves the machine's Tailscale address; LAN its local network's.
+	// Tailnet serves the machine's Tailscale address, and LAN its local
+	// network's, until the user sets the option.
 	Tailnet, LAN bool
+	// SaveDirect hears both whenever an option is set, to keep them for an
+	// older release an update rolled back to; nil keeps nothing.
+	SaveDirect func(lan, tailnet bool) error
 	// DevicePort is where this machine and its containers reach plugin methods
 	// opened to `device`; zero serves none.
 	DevicePort int
@@ -174,15 +177,15 @@ type Host struct {
 	watch     *projectwatch.Manager
 
 	srv *wsserver.Server
-	// Set in New only when there is a relay: the host's TLS key phones pin,
-	// and the link to the relay.
+	// The host's TLS key, which phones pin on every route.
 	hostTLS *hosttls.Keys
-	relay   *passthrough.Listener
+	// The link to the relay; nil while the relay is off.
+	relay atomic.Pointer[passthrough.Listener]
 	// Nil without a push service (Config.PushURL), as alerts and activities are.
 	pushes     push.Sender
 	alerts     *push.Notifier
 	activities *liveactivity.Driver
-	// What a phone should dial, the relay when there is one; set once listening.
+	// What an invite says to dial, the relay when there is one; set once listening.
 	invite atomic.Value
 	// RepoGo's own MCP server, and its address on the loopback server once listening.
 	tools    *repogomcp.Server
@@ -291,26 +294,15 @@ func (h *Host) Start() {
 	if h.cfg.DevicePort != 0 {
 		h.spawn(h.serveDevice)
 	}
-	if h.relay != nil {
-		h.spawn(h.serveRelay)
-		if h.cfg.DirectPort != 0 && h.cfg.Tailnet {
-			h.spawn(func(ctx context.Context) { h.serveDirect(ctx, "tailnet", hostinfo.TailnetIP, h.info.SetTailnet) })
-		}
-		if h.cfg.DirectPort != 0 && h.cfg.LAN {
-			h.spawn(func(ctx context.Context) { h.serveDirect(ctx, "lan", hostinfo.LANIP, h.info.SetLAN) })
-		}
-	}
+	h.serveRoutes()
 	if h.pushes != nil {
 		h.spawn(func(ctx context.Context) { h.activities.Run(ctx) })
 		h.spawn(func(ctx context.Context) { h.Services.Activities.Run(ctx, h.pushes) })
 	}
 }
 
-// tlsKey is the key phones pin now, for host.status; nil without a relay.
+// tlsKey is the key phones pin now, for host.status.
 func (h *Host) tlsKey() *hostinfo.TLSKey {
-	if h.hostTLS == nil {
-		return nil
-	}
 	pin := h.hostTLS.Current().Pin
 	return &hostinfo.TLSKey{SPKI: hex.EncodeToString(pin.SPKI), Counter: pin.Counter}
 }
@@ -319,9 +311,6 @@ func (h *Host) tlsKey() *hostinfo.TLSKey {
 // invites carry the new pin, and connected phones are dropped. Every phone must
 // pair again, since none trusts the new key.
 func (h *Host) rotateTLS() (device.SignedPin, error) {
-	if h.hostTLS == nil {
-		return device.SignedPin{}, errkind.New(errkind.NotFound, "this host has no relay, so no TLS key")
-	}
 	next, err := h.hostTLS.Rotate()
 	if err != nil {
 		return device.SignedPin{}, err
@@ -335,67 +324,6 @@ func (h *Host) rotateTLS() (device.SignedPin, error) {
 	h.srv.CloseRemote()
 	h.log.Info("relay: TLS key rotated", "counter", next.Pin.Counter)
 	return next.Pin, nil
-}
-
-// serveRelay holds the link to the relay and serves the phones it routes
-// here, over this host's pinned TLS, until ctx ends.
-func (h *Host) serveRelay(ctx context.Context) {
-	passthrough.Listen(ctx, h.relay)
-	defer h.relay.Close()
-	h.log.Info("relay: serving", "relay", h.cfg.Relay, "host", string(h.devices.Identity().ID)+"."+h.relayName())
-	if err := h.srv.ServeRemote(h.relay, h.hostTLS.Config()); err != nil && ctx.Err() == nil {
-		h.log.Warn("relay: stopped", "err", err)
-	}
-}
-
-// DefaultDirectPort is where a host serves phones on Tailscale and the LAN.
-// Fixed, so the address a phone saved still works after a restart.
-const DefaultDirectPort = 47443
-
-// addressCheck is how often serveDirect looks for its address to change.
-const addressCheck = 15 * time.Second
-
-// serveDirect serves phones on one address, the tailnet's or the LAN's, over
-// the relay's pinned TLS, following it as it changes. It binds that address
-// alone, never every interface, and tells record what it serves.
-func (h *Host) serveDirect(ctx context.Context, name string, address func() string, record func(ip string, port int)) {
-	var (
-		ip  string
-		lis net.Listener
-	)
-	stop := func() {
-		if lis != nil {
-			lis.Close()
-			lis = nil
-		}
-		record("", 0)
-	}
-	defer stop()
-	ticker := time.NewTicker(addressCheck)
-	defer ticker.Stop()
-	for {
-		if now := address(); now != ip {
-			stop()
-			ip = now
-			if ip != "" {
-				addr := net.JoinHostPort(ip, strconv.Itoa(h.cfg.DirectPort))
-				l, err := net.Listen("tcp", addr)
-				if err != nil {
-					h.log.Warn(name+": listen", "addr", addr, "err", err)
-				} else {
-					lis = l
-					record(ip, h.cfg.DirectPort)
-					h.log.Info(name+": serving", "addr", addr)
-					go h.srv.ServeRemote(l, h.hostTLS.Config())
-				}
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
 }
 
 // DefaultDevicePort is where this machine and its containers reach plugin
@@ -465,23 +393,6 @@ func (l callersFrom) Accept() (net.Conn, error) {
 		}
 		c.Close()
 	}
-}
-
-// relayName is the relay's host name: phones dial <host id>.<relayName>.
-func (h *Host) relayName() string {
-	name, _, err := net.SplitHostPort(h.cfg.Relay)
-	if err != nil {
-		return h.cfg.Relay
-	}
-	return name
-}
-
-// relayURL is where an invite says the host is, empty with no relay.
-func (h *Host) relayURL() string {
-	if h.cfg.Relay == "" {
-		return ""
-	}
-	return "wss://" + h.relayName() + "/ws"
 }
 
 // everyMinute calls each tick at start and then on every minute boundary

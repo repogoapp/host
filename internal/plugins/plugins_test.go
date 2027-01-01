@@ -149,7 +149,7 @@ func newService(t *testing.T, sdkDir string) (*Service, *pushes) {
 	p := &pushes{more: make(chan struct{}, 1)}
 	s := New(t.Context(), Config{
 		Runtime: sdkRuntime(sdkDir), Socket: filepath.Join(home, "plugins.sock"), DataDir: filepath.Join(home, "data"),
-		Events: emittest.Sink{OnTo: p.emit}, Keys: memKeys{}, HostID: func() string { return "0123456789abcdef0123456789abcdef" }, DevicePort: 47444, Redact: redact.New(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Events: emittest.Sink{OnTo: p.emit}, Keys: memKeys{}, HostID: func() string { return "0123456789abcdef0123456789abcdef" }, DevicePort: 47444, PublicOn: func() bool { return true }, Redact: redact.New(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	return s, p
 }

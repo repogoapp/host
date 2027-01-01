@@ -259,6 +259,9 @@ today: method({
 | `key` | Only a caller sending the plugin's key as `Authorization: Bearer <key>`, which the host checks before the method runs |
 | `open` | Anyone who reaches the address. On `device` the network is the boundary; on `public` it's anyone with the URL, since a method doesn't see the request's headers to check a signature |
 
+The `public` address is off until the user turns on Public Plugins in the app,
+in the environment's settings; until then it answers 404. `device` always works.
+
 An address a method doesn't name answers 404, as do a method that doesn't exist and a missing or wrong key, so callers
 can't learn which plugins are installed.
 

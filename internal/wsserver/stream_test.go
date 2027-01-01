@@ -80,7 +80,7 @@ func TestRelayListenerServesStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go r.srv.ServeRemote(lis, r.keys.Config())
+	go r.srv.ServeRemote(lis, r.keys.Config(), "relay")
 	t.Cleanup(func() { lis.Close() })
 	id := r.pair(t)
 	r.url = "wss://" + lis.Addr().String() + "/ws"

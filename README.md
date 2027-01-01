@@ -35,13 +35,15 @@ App Clip opens so you can pair and start chatting right away.
 | Command | What it does |
 | --- | --- |
 | `repogo` | Install and start the host, then show a pairing code (or, once a device is paired, the status) |
-| `repogo pair` | Show a pairing code for another device |
+| `repogo pair` | Show a pairing code for another device, which pairs from anywhere through repogo.app and the relay |
+| `repogo pair tailscale` / `pair lan` | Show a code that pairs straight with this machine, on its tailnet or its local network; nothing goes through RepoGo's servers. Asks to turn that connection on if it's off |
+| `repogo network` | Show how phones reach this host and what it sends out by itself |
+| `repogo network <option> on` / `off` | Turn one on or off: `relay`, `tailscale`, `lan`, `notifications` or `updates` ([what each does](#network-options)) |
 | `repogo status` | Show whether the host is running |
 | `repogo devices` / `devices revoke <id>` | List the paired devices, or remove one: its connections close and it can no longer reach the host |
 | `repogo devices revoke --all` | Remove every paired device and end any reusable invite (asks first; `--yes` skips) |
 | `repogo start` / `stop` / `restart` | Start, stop or restart the background host |
-| `repogo start --lan` | Also let phones on the same Wi-Fi connect straight to this machine, skipping the relay. It stays on for whatever network the machine joins, a café's included, so anyone there can reach the port (but can't connect without pairing). `--lan=false` turns it off |
-| `repogo start --tailscale=false` | Stop serving phones on this machine's Tailscale address. On by default: phones on your tailnet connect straight to it. Turn it off on a shared or work tailnet, where every member can reach the port |
+| `repogo start --lan` / `--tailscale=false` | Start with the local network on, or Tailscale off: the same switches as `repogo network` |
 | `repogo logs` | Show the host's logs |
 | `repogo update` | Update to the latest version; refuses while chats, terminals or actions are running (`--now` stops them) |
 | `repogo keep-awake enable` | Keep a Mac awake with its lid closed while a device is paired (one `sudo` prompt) |
@@ -125,14 +127,38 @@ From 0.1.44 (with RepoGo 1.0.4), the host also serves phones without the relay:
 
 - **Tailscale, on by default.** When Tailscale is up, the host listens on this
   machine's tailnet address, port 47443, and follows the address as Tailscale
-  comes, goes or changes it. `repogo start --tailscale=false` turns it off.
-- **Local network, off by default.** `repogo start --lan` also listens on the
-  machine's LAN address, on whatever network it joins; `--lan=false` turns it
-  off. The setting is saved in `~/.repogo/runtime.json`.
+  comes, goes or changes it. Turn it off on a shared or work tailnet, where
+  every member can reach the port.
+- **Local network, off by default.** The host also listens on the machine's LAN
+  address, on whatever network it joins, a café's included: anyone there can
+  reach the port, but can't connect without pairing.
 
 `host.status` reports each address, and the phone tries them before the relay.
 Each listener serves the same pinned TLS and session-bound hello as the relay
 route, and caps how many connections may wait before their hello.
+
+`repogo pair tailscale` and `repogo pair lan` pair this way too. The code names
+the machine's address, and the phone fetches the invite from the host itself,
+sealed under the code.
+
+#### Network options
+
+`repogo network` lists these and turns each on or off. They take effect at once,
+with no restart, and are saved in `state.db`.
+
+| Option | Default | Off means |
+| --- | --- | --- |
+| `relay` | on | The host keeps no link to the relay. Phones reach it only on your tailnet or local network, and public links (tunnels, public plugin URLs, connected apps) stop, since they go through RepoGo's servers |
+| `tailscale` | on | The host doesn't listen on the tailnet address |
+| `lan` | off | The host doesn't listen on the LAN address |
+| `notifications` | on | The host sends no pushes or Live Activities |
+| `updates` | on | The host doesn't look for new versions or model prices by itself; `repogo update` still works |
+
+One of the first three stays on, so phones can always get in. A paired
+phone can change them too, except to turn off the one it's connected through.
+
+These cover what RepoGo sends. The agents, plugins and MCP servers you run make
+connections of their own.
 
 #### Tunnels
 
@@ -164,6 +190,8 @@ answer 404 to everything until one does:
 - **The public address**, `h-<host id>.repogo.dev`, through RepoGo's tunnel
   gateway, over the link the host keeps to it while a tunnel or such a method
   is open. The gateway ends TLS, so it sees these requests, as it does a tunnel's.
+  It's off until Public Plugins (`public_plugins`) is turned on from a paired
+  device; until then it answers 404 and this machine's address still works.
 
 `repogo urls` lists each method's URLs. Each plugin has one key for its methods
 that take one, kept in `state.db` and shown by `repogo keys <plugin>`. The plugins SDK's README covers who may call

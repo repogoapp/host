@@ -69,6 +69,18 @@ func Open(ctx context.Context, path, rateCache string, providers ...Provider) (*
 	}, nil
 }
 
+// FetchPricesWhile has the ledger fetch public model rates only while on
+// reports true; it prices from the last ones kept until then.
+func (l *Ledger) FetchPricesWhile(on func() bool) {
+	fetch := l.pricing.fetch
+	l.pricing.fetch = func(ctx context.Context) rates {
+		if !on() {
+			return nil
+		}
+		return fetch(ctx)
+	}
+}
+
 func create(db *sql.DB) error {
 	for _, statement := range append([]string{
 		`CREATE TABLE IF NOT EXISTS requests (

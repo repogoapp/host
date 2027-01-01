@@ -50,8 +50,8 @@ const LegacyGroupID = "repogo"
 
 // Invite is what the QR encodes.
 type Invite struct {
-	// Where to reach the host. For local pairing this is the loopback address;
-	// for remote it is the relay's address.
+	// Where to reach the host: the relay's address, or ip:port to dial this
+	// machine straight, on its tailnet or local network.
 	Address string `json:"address"`
 
 	// GroupID is always LegacyGroupID: App Store builds up to 1.0.4 refuse an
@@ -69,8 +69,8 @@ type Invite struct {
 	Code      string `json:"code"`
 	ExpiresAt int64  `json:"expires_at"`
 
-	// TLSPin, when the host has a relay, is the TLS key phones pin, signed by
-	// InviterPublic: a phone reaches the host only with it.
+	// TLSPin is the TLS key phones pin, signed by InviterPublic: a phone
+	// reaches the host only with it.
 	TLSPin *SignedPin `json:"tls_pin,omitempty"`
 }
 
@@ -120,7 +120,10 @@ type Pairer struct {
 	expires time.Time
 	// inviteID is the asking device's tag for code, empty for the CLI's; it
 	// moves with code so a replaced code never reports another's join.
-	inviteID  string
+	inviteID string
+	// parked is the one-time invite held here for a phone that dials this
+	// machine (BeginDirect), and the code it is for.
+	parked    parkedInvite
 	reusable  reusableCode
 	tlsPin    *SignedPin
 	completed []func(Paired)
@@ -133,7 +136,7 @@ func (p *Pairer) SetTLSPin(pin SignedPin) {
 	p.tlsPin = &pin
 }
 
-// TLSPin is the pin phones dial now; nil without a relay.
+// TLSPin is the pin phones dial now.
 func (p *Pairer) TLSPin() *SignedPin {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -170,6 +173,44 @@ func (p *Pairer) Begin(address, inviteID string) (Invite, error) {
 	pin := p.tlsPin
 	p.mu.Unlock()
 	return p.invite(address, code, expires, pin), nil
+}
+
+// parkedInvite is an invite as the pair host holds one: sealed under a short
+// code, found by that code's hash.
+type parkedInvite struct{ lookup, sealed, code string }
+
+// BeginDirect is Begin for a phone that dials address, this machine's own,
+// with nothing in between: the invite is parked here rather than on the pair
+// host. The short code it answers is what the phone is shown, as code@address.
+func (p *Pairer) BeginDirect(address string) (string, Invite, error) {
+	invite, err := p.Begin(address, "")
+	if err != nil {
+		return "", Invite{}, err
+	}
+	payload, err := invite.Encode()
+	if err != nil {
+		return "", Invite{}, err
+	}
+	short := NewCode()
+	sealed, err := SealInvite(short, payload)
+	if err != nil {
+		return "", Invite{}, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.parked = parkedInvite{lookup: CodeLookup(short), sealed: sealed, code: invite.Code}
+	return short + "@" + address, invite, nil
+}
+
+// Parked is the sealed invite held for lookup, while its code still pairs.
+func (p *Pairer) Parked(lookup string) (string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	live := p.code != "" && p.parked.code == p.code && !time.Now().After(p.expires)
+	if !live || !hmac.Equal([]byte(lookup), []byte(p.parked.lookup)) {
+		return "", false
+	}
+	return p.parked.sealed, true
 }
 
 // Cancel ends the one-time pairing if code is still the one in progress, for

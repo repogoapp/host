@@ -104,6 +104,9 @@ type Config struct {
 
 	// Addr is the address a pairing invite advertises, resolved late.
 	Addr func() string
+	// DirectAddr is this machine's address on tailscale or lan, for a code
+	// that pairs straight with it.
+	DirectAddr func(ctx context.Context, via string) (string, error)
 	// PairHost is the site pairing links open on and codes are parked at.
 	PairHost string
 
@@ -224,7 +227,9 @@ func New(cfg Config) (*rpc.Router, error) {
 	})
 	devices.Register(r, devices.Deps{Store: cfg.Devices, Pairer: cfg.Pairer, Online: cfg.Online, PushChanged: cfg.PushChanged})
 	pairing.Register(r, pairing.Deps{
-		Store: cfg.Devices, Pairer: cfg.Pairer, Addr: cfg.Addr, PairHost: cfg.PairHost, Name: cfg.Host.Name, Log: cfg.Log,
+		Store: cfg.Devices, Pairer: cfg.Pairer, Addr: cfg.Addr, DirectAddr: cfg.DirectAddr,
+		RelayOn:  func() bool { return cfg.Options.On(hostoptions.KeyRelay) },
+		PairHost: cfg.PairHost, Name: cfg.Host.Name, Log: cfg.Log,
 	})
 	fsrpc.Register(r, fsrpc.Deps{Files: cfg.Files, SwiftPreview: cfg.SwiftPreview, Git: cfg.Git, Watch: cfg.Watch})
 	projectsrpc.Register(r, projectsrpc.Deps{

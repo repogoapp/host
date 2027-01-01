@@ -54,6 +54,7 @@ func vocabulary(root string) []check {
 		{method: "fs.unwatch", key: "ok"},
 		{method: "host.status", key: "version"},
 		{method: "host.ping", key: "ok"},
+		{method: "host.options", key: "external_mcp"},
 		// An empty name goes back to the machine's own: the test host keeps its default.
 		{method: "host.rename", params: map[string]any{"name": ""}, key: "default_name"},
 		{method: "devices.list", key: "devices"},

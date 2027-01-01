@@ -180,7 +180,7 @@ func (s *Server) handleRemoteAudio(w http.ResponseWriter, r *http.Request, unpro
 	defer stop()
 	defer context.AfterFunc(stopping, stop)()
 
-	a := &audio{caller: rpc.Caller{Device: id, Scope: rpc.ScopeRemote}, ctx: ctx,
+	a := &audio{caller: remoteCaller(r, id), ctx: ctx,
 		lines: linesOn(w, stop), input: make(chan []byte, streamInput)}
 	if params.Sound {
 		a.hear(screens.StreamInput{Type: "sound", Sound: &screens.SoundInput{On: true}})

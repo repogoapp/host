@@ -41,6 +41,10 @@ const (
 type Caller struct {
 	Device device.ID
 	Scope  Scope
+	// Route is the option a ScopeRemote caller came in through ("relay",
+	// "tailscale" or "lan"), as the listener it reached says, never the caller.
+	// Empty for one on this machine's loopback.
+	Route string
 	// Agent is the chat whose agent calls through RepoGo's MCP, set by the
 	// host and never from params; nil for a device.
 	Agent *AgentCaller
