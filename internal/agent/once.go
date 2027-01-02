@@ -41,6 +41,8 @@ func RunOnce(ctx context.Context, name string, env []string, prompt string, args
 	cmd.Stdin = strings.NewReader(prompt)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	// A process the CLI left behind can hold its output open past ctx.
+	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	if err != nil {
 		if _, isExit := err.(*exec.ExitError); isExit {
