@@ -14,6 +14,7 @@ import (
 	"github.com/repogoapp/host/internal/chat"
 	"github.com/repogoapp/host/internal/chatlive"
 	"github.com/repogoapp/host/internal/errkind"
+	gitcore "github.com/repogoapp/host/internal/git"
 	"github.com/repogoapp/host/internal/handoff"
 	"github.com/repogoapp/host/internal/idempotency"
 	"github.com/repogoapp/host/internal/rpc"
@@ -301,14 +302,32 @@ func (d Deps) start(ctx context.Context, c rpc.Caller, a StartParams) (StartResu
 	a.IdempotencyKey = ""
 	request := a
 	a.Turn.Device, a.Turn.From = c.Device, from(c)
-	where := chat.Start{Path: a.Cwd, Agent: a.Agent, Title: a.Title}
+	where := chat.Start{Path: a.Cwd, Agent: a.Agent, Title: a.Title,
+		Worktree: gitcore.WorktreeFrom{Start: a.Worktree, Branch: a.WorktreeBranch, IncludeChanges: a.WorktreeChanges}}
+	if a.WorktreeChanges && a.Worktree == "" {
+		return StartResult{}, fmt.Errorf("%w: worktree_changes requires worktree", errkind.ErrInvalid)
+	}
 	if c.Agent != nil && (a.Child == nil || *a.Child) {
 		where.Parent = c.Agent.ChatID
 	}
+	if a.ParentID != "" {
+		if c.Plugin == "" {
+			return StartResult{}, fmt.Errorf("%w: only a plugin names a parent_id", errkind.ErrInvalid)
+		}
+		parent, err := d.Chats.ParentAlias(a.ParentID)
+		if err != nil {
+			return StartResult{}, err
+		}
+		where.Parent = string(parent)
+	}
 	run := func() (StartResult, error) {
-		status, err := d.Chats.Start(where, a.Turn)
-		return StartResult{TurnID: status.TurnID, State: status.State,
-			Agent: status.Agent, ModelLabel: d.ModelLabel(status.Agent, status.Model)}, err
+		started, err := d.Chats.Start(ctx, where, a.Turn)
+		out := StartResult{TurnID: started.TurnID, State: started.State,
+			Agent: started.Agent, ModelLabel: d.ModelLabel(started.Agent, started.Model)}
+		if a.Worktree != "" {
+			out.Cwd = started.Cwd
+		}
+		return out, err
 	}
 	scope := keyScope(c)
 	out, replayed, err := idempotency.Do(ctx, d.Keys, scope, "chats.start", key, request, run)
@@ -324,7 +343,11 @@ func (d Deps) start(ctx context.Context, c rpc.Caller, a StartParams) (StartResu
 		return out, nil
 	}
 	// The start ended, or the host restarted, before its agent opened a
-	// chat: nothing came of it, so the resend starts one.
+	// chat: nothing came of it, so the resend starts one, in the worktree the
+	// first made.
+	if out.Cwd != "" {
+		where.Path, where.Worktree = out.Cwd, gitcore.WorktreeFrom{}
+	}
 	if err := d.Keys.Forget(scope, "chats.start", key); err != nil {
 		return StartResult{}, err
 	}

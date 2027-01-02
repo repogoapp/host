@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/repogoapp/host/internal/errkind"
-	"github.com/repogoapp/host/internal/files"
 	"github.com/repogoapp/host/internal/par"
 )
 
@@ -52,13 +51,20 @@ type Status struct {
 	Branch   string `json:"branch,omitempty"`
 	Detached bool   `json:"detached,omitempty"`
 
+	// Worktree is true in a linked worktree, false in the repository's own folder.
+	Worktree bool `json:"worktree,omitempty"`
+
 	// Head is the short SHA the checkout is on. Free: it comes out of the same
 	// `rev-parse` that resolves the branch, because rev-parse answers as many
 	// revisions as it is given in one invocation.
 	Head string `json:"head,omitempty"`
 
-	// Against the upstream, when there is one. A branch that has never been
-	// pushed has no upstream and reports zero for both.
+	// Remote is the branch's copy on its remote, such as origin/main. Empty
+	// means there is none, which is not the same as nothing to push.
+	Remote string `json:"remote,omitempty"`
+
+	// Against Remote, or a branch here that this one follows. A branch that has
+	// never been pushed has neither and reports zero for both.
 	Ahead  int `json:"ahead"`
 	Behind int `json:"behind"`
 
@@ -106,14 +112,23 @@ type Branch struct {
 	Default bool `json:"default"`
 
 	SHA string `json:"sha"`
+
+	// Checkout is the folder the branch is checked out in, the repository's own
+	// or a worktree; empty when it's in none. git won't check it out in a second.
+	Checkout string `json:"checkout,omitempty"`
+
+	// Upstream is a local branch's copy on a remote, such as origin/main; empty
+	// when it has none. The copy itself is left out of the list.
+	Upstream string `json:"upstream,omitempty"`
 }
 
 type Service struct {
-	paths    files.Container
+	paths    Folders
 	mutation sync.Mutex
+	fetches  fetches
 }
 
-func New(paths files.Container) *Service {
+func New(paths Folders) *Service {
 	return &Service{paths: paths}
 }
 
@@ -149,7 +164,7 @@ func (s *Service) status(ctx context.Context, path string) Status {
 		// Not a repo is the ordinary case for a plain folder, not a failure.
 		return st
 	}
-	st.Repo, st.Root, st.Head = true, root, head
+	st.Repo, st.Root, st.Head, st.Worktree = true, root, head, linked(root)
 
 	// The origin is deliberately not read here: a status batch runs for fifty
 	// projects every sweep.
@@ -162,7 +177,8 @@ func (s *Service) status(ctx context.Context, path string) Status {
 		}
 		return st
 	}
-	st.count(porcelain)
+	upstream, counted := st.count(porcelain)
+	st.findRemote(ctx, dir, upstream, counted)
 	return st
 }
 
@@ -178,8 +194,42 @@ func (st *Status) setBranch(name, detached string) {
 	}
 }
 
-// count reads `status --porcelain=v2 --branch -z`.
-func (st *Status) count(porcelain string) {
+// findRemote names the branch's remote copy, and counts against it when git
+// has not. upstream is what the branch follows, counted whether it exists.
+func (st *Status) findRemote(ctx context.Context, dir, upstream string, counted bool) {
+	// The ordinary pushed branch costs nothing more: this runs for every project.
+	if counted && strings.HasPrefix(upstream, "origin/") {
+		st.Remote = upstream
+		return
+	}
+	if st.Detached || st.Branch == "" {
+		return
+	}
+	if upstream == "" {
+		// Follows nothing, as with no remote at all: one look for its name on
+		// origin, which fails when there is none.
+		branch := remoteBranch{remote: "origin", local: st.Branch}
+		if ahead, behind, err := apart(ctx, dir, "HEAD", branch); err == nil {
+			st.Remote, st.Ahead, st.Behind = branch.name(), ahead, behind
+		}
+		return
+	}
+	branch, ok := remoteBranchOf(ctx, dir, st.Branch)
+	if !ok {
+		return
+	}
+	st.Remote = branch.name()
+	if counted && upstream == st.Remote {
+		return
+	}
+	if ahead, behind, err := apart(ctx, dir, "HEAD", branch); err == nil {
+		st.Ahead, st.Behind = ahead, behind
+	}
+}
+
+// count reads `status --porcelain=v2 --branch -z`, and returns the upstream it
+// names and whether git could count against it.
+func (st *Status) count(porcelain string) (upstream string, counted bool) {
 	fields := strings.Split(porcelain, "\x00")
 	for i := 0; i < len(fields); i++ {
 		kind, rest, _ := strings.Cut(fields[i], " ")
@@ -189,9 +239,12 @@ func (st *Status) count(porcelain string) {
 			switch name {
 			case "branch.head":
 				st.setBranch(value, "(detached)")
+			case "branch.upstream":
+				upstream = value
 			case "branch.ab":
 				// Left out without an upstream: zero and zero is the honest answer.
 				fmt.Sscanf(value, "+%d -%d", &st.Ahead, &st.Behind)
+				counted = true
 			}
 		case "?":
 			st.Untracked++
@@ -210,6 +263,7 @@ func (st *Status) count(porcelain string) {
 			}
 		}
 	}
+	return upstream, counted
 }
 
 // Changes lists the files that differ from HEAD, working tree and index
@@ -317,20 +371,26 @@ func (s *Service) Branches(ctx context.Context, path string) ([]Branch, error) {
 	// Tab-separated because a branch name may contain almost anything else. The
 	// full refname rather than the short one: `origin/main` and `main` are only
 	// tellable apart by which tree they came out of.
-	const format = "%(refname)\t%(objectname:short)\t%(HEAD)\t%(symref:short)"
-	out, err := run(ctx, dir, "for-each-ref",
-		"--sort=-committerdate", "--format="+format, "refs/heads", "refs/remotes")
+	const format = "%(refname)\t%(objectname:short)\t%(HEAD)\t%(symref:short)\t%(upstream)\t"
+	list := func(format string) (string, error) {
+		return run(ctx, dir, "for-each-ref", "--sort=-committerdate", "--format="+format, "refs/heads", "refs/remotes")
+	}
+	out, err := list(format + "%(worktreepath)")
+	if err != nil {
+		// Git before 2.23 can't say where a branch is open, and still lists them.
+		out, err = list(format)
+	}
 	if err != nil {
 		return nil, err
 	}
 
 	var branches []Branch
-	locals := map[string]bool{}
+	locals, remotes := map[string]bool{}, map[string]bool{}
 	defaultRef := ""
 
 	for _, line := range strings.Split(out, "\n") {
-		fields := strings.Split(line, "\t")
-		if len(fields) < 4 {
+		fields := strings.SplitN(line, "\t", 6)
+		if len(fields) < 6 {
 			continue
 		}
 		// `origin/HEAD` is a symbolic ref rather than a branch — it is how the
@@ -347,8 +407,11 @@ func (s *Service) Branches(ctx context.Context, path string) ([]Branch, error) {
 		case strings.HasPrefix(full, "refs/heads/"):
 			branch.Name = strings.TrimPrefix(full, "refs/heads/")
 			locals[branch.Name] = true
+			branch.Upstream, _ = strings.CutPrefix(fields[4], "refs/remotes/")
+			branch.Checkout = sameFolder(dir, fields[5])
 		case strings.HasPrefix(full, "refs/remotes/"):
 			branch.Name, branch.Remote = strings.TrimPrefix(full, "refs/remotes/"), true
+			remotes[branch.Name] = true
 		default:
 			continue // a tag or a note that wandered in
 		}
@@ -362,6 +425,13 @@ func (s *Service) Branches(ctx context.Context, path string) ([]Branch, error) {
 	for _, branch := range branches {
 		if branch.Remote && locals[withoutRemote(branch.Name)] {
 			continue
+		}
+		// As remoteBranchOf has it: what it follows, else its name on origin.
+		if !branch.Remote && !remotes[branch.Upstream] {
+			branch.Upstream = ""
+			if name := "origin/" + branch.Name; remotes[name] {
+				branch.Upstream = name
+			}
 		}
 		out2 = append(out2, branch)
 	}
@@ -386,6 +456,35 @@ func (s *Service) Branches(ctx context.Context, path string) ([]Branch, error) {
 		branches = branches[:maxBranches]
 	}
 	return branches, nil
+}
+
+// sameFolder is dir's own place in another checkout of its repository, or that
+// checkout's top when it lacks the folder. Empty once the checkout is gone: git
+// remembers one whose folder was deleted. For a submodule's own folder git
+// names its metadata instead, and a bare repository has no folder.
+func sameFolder(dir, checkout string) string {
+	if checkout == "" {
+		return ""
+	}
+	checkout = filepath.FromSlash(checkout)
+	if !isCheckout(checkout) {
+		if checkout = checkoutOf(checkout); checkout == "" || !isCheckout(checkout) {
+			return ""
+		}
+	}
+	below, err := filepath.Rel(Root(dir), dir)
+	if err != nil {
+		return checkout
+	}
+	if info, err := os.Stat(filepath.Join(checkout, below)); err != nil || !info.IsDir() {
+		return checkout
+	}
+	return filepath.Join(checkout, below)
+}
+
+func isCheckout(folder string) bool {
+	_, err := os.Lstat(filepath.Join(folder, ".git"))
+	return err == nil && !bare(Dir(folder))
 }
 
 func rank(b Branch) int {

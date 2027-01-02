@@ -4,6 +4,7 @@ import (
 	"github.com/repogoapp/host/internal/agent"
 	"github.com/repogoapp/host/internal/chat"
 	"github.com/repogoapp/host/internal/chatwire"
+	gitcore "github.com/repogoapp/host/internal/git"
 	"github.com/repogoapp/host/internal/store"
 )
 
@@ -217,6 +218,15 @@ type StartParams struct {
 	// Child is for an agent starting a chat: unset or true starts one under
 	// the calling chat, out of the drawer; false opens one for the user.
 	Child *bool `json:"child,omitempty" doc:"For an agent: false opens a normal chat for the user; omit to start one under this chat"`
+	// ParentID is for a plugin, whose start has no calling chat to go under.
+	ParentID store.ChatID `json:"parent_id,omitempty" doc:"For a plugin: the chat to start this one under, out of the drawer; omit for a normal chat"`
+	// Worktree is optional: without it the chat runs in Cwd. A failure to make
+	// one starts nothing.
+	Worktree gitcore.WorktreeStart `json:"worktree,omitempty" doc:"Run the chat in a new git worktree of the project, on a branch named after the title (two random words without one): local starts it from the branch's latest commit here, pushed or not; remote from its latest commit on the remote, fetched first; auto from the remote unless there are unpushed commits or no remote copy. Local edits stay behind unless worktree_changes is set. Omit it to run in the project's own folder"`
+	// WorktreeBranch is the branch the sender was shown, so one switched here
+	// meanwhile doesn't change the start.
+	WorktreeBranch  string `json:"worktree_branch,omitempty" doc:"With worktree: the branch to start from, as git.branches names it; the one the project is on when left out"`
+	WorktreeChanges bool   `json:"worktree_changes,omitempty" doc:"With worktree: copy uncommitted edits and non-ignored new files into the new folder"`
 	// IdempotencyKey names this start, so a repeat after a lost reply starts
 	// one chat. Only a device's counts; agents never see it.
 	IdempotencyKey string `json:"idempotency_key,omitempty" doc:"The sender's key for this start; a repeat with it within a day gets the first answer"`
@@ -229,6 +239,8 @@ type StartResult struct {
 	State      agent.TurnState `json:"state"`
 	Agent      agent.Kind      `json:"agent,omitempty"`
 	ModelLabel string          `json:"model_label,omitempty"`
+	// Cwd is set for a start with worktree: a project folder of its own.
+	Cwd string `json:"cwd,omitempty" doc:"The new worktree's folder, where the chat runs; only with worktree"`
 }
 
 // WaitParams names a turn, as chats.start and chats.send return it. TimeoutMS

@@ -113,11 +113,14 @@ func (s *Service) SwitchBranch(ctx context.Context, path, branch string) error {
 	if err = cleanTree(ctx, dir); err != nil {
 		return err
 	}
-	if strings.HasPrefix(branch, "origin/") {
-		_, err = run(ctx, dir, "switch", "--track", "--", branch)
-	} else {
-		_, err = run(ctx, dir, "switch", "--", branch)
+	args := []string{"switch", "--", branch}
+	// One that's only on a remote becomes a branch here that follows it.
+	if _, here := resolve(ctx, dir, "refs/heads/"+branch); here != nil {
+		if _, ok := onRemote(ctx, dir, branch); ok {
+			args = []string{"switch", "--track", "--", branch}
+		}
 	}
+	_, err = run(ctx, dir, args...)
 	return err
 }
 

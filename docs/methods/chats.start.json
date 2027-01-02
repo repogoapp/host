@@ -2,5 +2,6 @@
   "turn_id": "turn_id",
   "state": "state",
   "agent": "agent",
-  "model_label": "model_label"
+  "model_label": "model_label",
+  "cwd": "cwd"
 }

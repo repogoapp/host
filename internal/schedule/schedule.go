@@ -24,7 +24,7 @@ const late = 2 * time.Minute
 
 // Starter starts a chat: chat.Service, narrowed to what a run needs.
 type Starter interface {
-	Start(where chat.Start, t chat.Turn) (agent.TurnStatus, error)
+	Start(ctx context.Context, where chat.Start, t chat.Turn) (chat.Started, error)
 }
 
 // Deps is everything the scheduler touches. Every field is required.
@@ -146,7 +146,7 @@ func (s *Scheduler) Tick(ctx context.Context, now time.Time) {
 			continue
 		}
 		ran = true
-		_, err = s.d.Chats.Start(
+		_, err = s.d.Chats.Start(ctx,
 			chat.Start{Path: sc.Path, Agent: sc.Agent, Title: title(sc.Schedule, due)},
 			chat.Turn{Prompt: sc.Prompt, Config: sc.Config},
 		)

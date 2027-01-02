@@ -1,6 +1,7 @@
 package schedule
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -23,11 +24,11 @@ type starts struct {
 	fail error
 }
 
-func (s *starts) Start(where chat.Start, _ chat.Turn) (agent.TurnStatus, error) {
+func (s *starts) Start(_ context.Context, where chat.Start, _ chat.Turn) (chat.Started, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.got = append(s.got, where)
-	return agent.TurnStatus{}, s.fail
+	return chat.Started{}, s.fail
 }
 
 type anyPath struct{}

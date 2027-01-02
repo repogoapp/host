@@ -94,6 +94,10 @@ func executable() string {
 
 // `-C dir` rather than cmd.Dir so git resolves worktrees as the user would.
 func runRaw(ctx context.Context, dir string, timeout time.Duration, stdin string, args ...string) (string, error) {
+	return runWithIndex(ctx, dir, timeout, stdin, "", args...)
+}
+
+func runWithIndex(ctx context.Context, dir string, timeout time.Duration, stdin, index string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -101,6 +105,9 @@ func runRaw(ctx context.Context, dir string, timeout time.Duration, stdin string
 	// A credential prompt or editor would hang here forever.
 	cmd.Env = append(cmd.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
 
+	if index != "" {
+		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
+	}
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}

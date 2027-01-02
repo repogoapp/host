@@ -7,18 +7,23 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
 // Layout is the projects directory: loose folders at the top, clones at
-// `.repos/<owner>/<repo>`. Files reads its Roots, so it exists before the Service that contains paths.
+// `.repos/<owner>/<repo>`, chats' worktrees at `.worktrees/<repo>/<branch>`.
+// Files reads its Roots, so it exists before the Service that contains paths.
 type Layout struct{ dir string }
 
 func NewLayout(dir string) Layout { return Layout{dir: dir} }
 
-// Roots makes every clone and any plain folder directly under the directory a
-// project. Read off the disk each time so it survives
-// the chat cache being dropped.
+// Worktrees is the folder chats' worktrees are made in.
+func (l Layout) Worktrees() string { return filepath.Join(l.dir, worktreesDir) }
+
+// Roots makes every clone, every worktree and any plain folder directly under
+// the directory a project. Read off the disk each time so it survives the chat
+// cache being dropped.
 func (l Layout) Roots() ([]string, error) {
 	out, err := childDirs(l.dir)
 	if err != nil {
@@ -28,13 +33,19 @@ func (l Layout) Roots() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(out, clones...), nil
+	worktrees, err := checkouts(l.Worktrees())
+	if err != nil {
+		return nil, err
+	}
+	return slices.Concat(out, clones, worktrees), nil
 }
 
-// clones is every `.repos/<owner>/<repo>` that is a checkout; anything else
-// there is a half-finished clone.
-func (l Layout) clones() ([]string, error) {
-	repos, err := ownerRepos(filepath.Join(l.dir, reposDir))
+func (l Layout) clones() ([]string, error) { return checkouts(filepath.Join(l.dir, reposDir)) }
+
+// checkouts is every `<base>/<x>/<y>` that is a checkout; anything else there
+// is half-finished.
+func checkouts(base string) ([]string, error) {
+	repos, err := ownerRepos(base)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +94,7 @@ func childDirs(dir string) ([]string, error) {
 	}
 	out := make([]string, 0, len(items))
 	for _, item := range items {
-		// Skips `.repos` at the top level: it holds projects.
+		// Skips `.repos` and `.worktrees` at the top level: they hold projects.
 		if item.IsDir() && !strings.HasPrefix(item.Name(), ".") {
 			out = append(out, filepath.Join(dir, item.Name()))
 		}

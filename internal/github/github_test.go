@@ -111,6 +111,25 @@ func TestRootsAreOwnerScoped(t *testing.T) {
 	}
 }
 
+// A chat's worktree is a project, so it lists and its files open; its `.git`
+// is a file. A folder there that git hasn't filled in is not one.
+func TestRootsIncludeWorktrees(t *testing.T) {
+	dir := t.TempDir()
+	made := filepath.Join(NewLayout(dir).Worktrees(), "code", "fix-login")
+	for _, folder := range []string{made, filepath.Join(dir, ".worktrees", "code", "half-made")} {
+		if err := os.MkdirAll(folder, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(made, ".git"), []byte("gitdir: elsewhere"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	roots, err := newService(t, dir).Roots()
+	if err != nil || len(roots) != 1 || roots[0] != made {
+		t.Fatalf("Roots = %v, %v; want only %q", roots, err, made)
+	}
+}
+
 // The clone directory is created on first clone, so a host nobody has cloned on
 // has no roots rather than an error — which would otherwise take fs.* down with
 // it on every fresh install.
@@ -215,6 +234,7 @@ func TestCloneRefusesAFolderThatIsNotEmpty(t *testing.T) {
 type anyPath struct{}
 
 func (anyPath) Contain(path string) (string, error) { return path, nil }
+func (anyPath) DeleteProject(string) error          { return nil }
 
 func newService(t *testing.T, dir string) *Service {
 	t.Helper()

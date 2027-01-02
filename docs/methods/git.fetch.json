@@ -1,0 +1,19 @@
+{
+  "fetched": true,
+  "status": {
+    "path": "path",
+    "repo": true,
+    "root": "root",
+    "branch": "branch",
+    "detached": true,
+    "worktree": true,
+    "head": "head",
+    "remote": "remote",
+    "ahead": 1,
+    "behind": 1,
+    "staged": 1,
+    "unstaged": 1,
+    "untracked": 1,
+    "error": "error"
+  }
+}

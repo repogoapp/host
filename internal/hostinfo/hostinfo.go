@@ -136,6 +136,11 @@ const (
 	// CapabilityForkCwd is a host whose chats.send takes fork_cwd. An older one
 	// ignores it and runs the copy in the chat's own folder.
 	CapabilityForkCwd = "fork_cwd"
+	// CapabilityStartWorktree is a host whose chats.start takes worktree. An
+	// older one ignores it and runs the chat in the project folder, so a
+	// device offers the choice only here.
+	CapabilityStartWorktree   = "start_worktree"
+	CapabilityWorktreeChanges = "worktree_changes"
 )
 
 // Battery is the machine's last power reading.
@@ -375,7 +380,7 @@ func discoverCapabilities(d Deps) []string {
 	probes.Wait()
 
 	caps := []string{CapabilityDevices, CapabilityUsage, CapabilityUsageProjects, CapabilityUsageRepos,
-		CapabilityUsageTime, CapabilityUsageTimeLocal, CapabilityAgentTime, CapabilitySubscribeCursor, CapabilityChatAgent, CapabilityMultiSubscribe, CapabilityStreamAudioOnly, CapabilityAgentTurnRows, CapabilityAttachments, CapabilityPairInvite, CapabilityHosts, CapabilityAskWrites, CapabilityApprovals, CapabilityForkAfterTurn, CapabilityForkCwd}
+		CapabilityUsageTime, CapabilityUsageTimeLocal, CapabilityAgentTime, CapabilitySubscribeCursor, CapabilityChatAgent, CapabilityMultiSubscribe, CapabilityStreamAudioOnly, CapabilityAgentTurnRows, CapabilityAttachments, CapabilityPairInvite, CapabilityHosts, CapabilityAskWrites, CapabilityApprovals, CapabilityForkAfterTurn, CapabilityForkCwd, CapabilityStartWorktree, CapabilityWorktreeChanges}
 	if d.Trash {
 		caps = append(caps, CapabilityTrash)
 	}

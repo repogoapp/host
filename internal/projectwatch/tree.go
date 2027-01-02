@@ -1,6 +1,8 @@
 package projectwatch
 
 import (
+	"cmp"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,17 +23,37 @@ var skipDirs = map[string]bool{
 // renamed. lost is called when the system dropped changes it cannot name.
 // False where there is no tree watcher, and the caller polls instead.
 func watchTree(path string, kick func(file string, created bool), lost func()) (stop func(), ok bool) {
-	root, gitdir := resolved(path), resolved(git.Dir(path))
+	// path can be a folder inside its repository.
+	top := cmp.Or(git.Root(path), path)
+	root, gitdir := resolved(path), resolved(git.Dir(top))
 	paths := []string{root}
 	if !files.Within(root, gitdir) {
 		paths = append(paths, gitdir)
 	}
-	watched := func(dir string) bool { return dir == gitdir || relevant(root, gitdir, dir) }
+	// A linked worktree's branches are the repository's: a push or a fetch moves
+	// them there, and nothing in the worktree's own folder.
+	shared := ""
+	if common := git.Common(top); common != git.Dir(top) {
+		if refs := resolved(filepath.Join(common, "refs")); isDir(refs) {
+			shared = refs
+			paths = append(paths, shared)
+		}
+	}
+	inShared := func(changed string) bool { return shared != "" && files.Within(shared, changed) }
+	watched := func(dir string) bool { return dir == gitdir || inShared(dir) || relevant(root, gitdir, dir) }
 	return watchEvents(paths, watched, func(changed string, created bool) {
-		if relevant(root, gitdir, changed) {
+		switch {
+		case inShared(changed):
+			kick("", created)
+		case relevant(root, gitdir, changed):
 			kick(worktreeFile(root, gitdir, changed), created)
 		}
 	}, lost)
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // Tree calls onPath with each path that changes under dirs, for a caller with

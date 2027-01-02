@@ -124,7 +124,7 @@ func (h *Host) openAgents() error {
 			if !h.tools.On(req.Cwd) {
 				return ""
 			}
-			prompt := repogomcp.ChatsPrompt(req.Parent != "")
+			prompt := repogomcp.ChatsPrompt(req.Parent != "") + repogomcp.WorktreePrompt(gitcore.PlaceholderBranch(req.Cwd))
 			client, ok := h.devices.Client(req.Device)
 			if !ok {
 				return prompt
@@ -699,6 +699,7 @@ func (h *Host) openProjects() error {
 	h.ChatDeps = chat.Deps{
 		Self: h.devices.Identity().ID, ModelLabel: h.Services.AgentCatalog.ModelLabel, Cache: h.db, Sender: h.mgr, Sync: h.syncer,
 		Transcripts: h.sessions, Files: projectFiles, Log: h.log, Redact: h.redact,
+		Worktrees: gitService, WorktreesDir: layout.Worktrees(),
 		Locate: projectFiles.LocateExact, Thumbnails: thumbnail.New(h.state("cache", "thumbnails"), h.log).Paths,
 	}
 	chats, err := chat.New(h.ChatDeps)

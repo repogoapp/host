@@ -19,6 +19,7 @@ import (
 type allowAny struct{}
 
 func (allowAny) Contain(path string) (string, error) { return path, nil }
+func (allowAny) DeleteProject(string) error          { return nil }
 
 func TestMutationWireArgumentsAndErrors(t *testing.T) {
 	dir := t.TempDir()

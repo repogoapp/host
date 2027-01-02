@@ -526,6 +526,10 @@
           "description": "The project's folder",
           "type": "string"
         },
+        "parent_id": {
+          "description": "For a plugin: the chat to start this one under, out of the drawer; omit for a normal chat",
+          "type": "string"
+        },
         "title": {
           "description": "The chat's name; empty has its agent name it after the start",
           "type": "string"
@@ -582,6 +586,18 @@
             }
           },
           "type": "object"
+        },
+        "worktree": {
+          "description": "Run the chat in a new git worktree of the project, on a branch named after the title (two random words without one): local starts it from the branch's latest commit here, pushed or not; remote from its latest commit on the remote, fetched first; auto from the remote unless there are unpushed commits or no remote copy. Local edits stay behind unless worktree_changes is set. Omit it to run in the project's own folder",
+          "type": "string"
+        },
+        "worktree_branch": {
+          "description": "With worktree: the branch to start from, as git.branches names it; the one the project is on when left out",
+          "type": "string"
+        },
+        "worktree_changes": {
+          "description": "With worktree: copy uncommitted edits and non-ignored new files into the new folder",
+          "type": "boolean"
         }
       },
       "type": "object"

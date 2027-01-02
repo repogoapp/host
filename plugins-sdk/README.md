@@ -854,11 +854,13 @@ watch: method({
 ```
 
 To schedule this example, give `agent` a default so the method accepts `{}`.
-The chat uses the calling project unless you supply a folder in the agent options. It is under the
-calling chat when an agent called the plugin. It waits up to `timeout`
+The chat uses the calling project unless you supply a folder in the agent options. It is a normal
+chat in the list, whoever called the plugin. It waits up to `timeout`
 (10 minutes unless said) and then throws, naming the chat, which keeps
 running. The same two host methods are there by hand: `ctx.host("chats.start", …)`
 and `ctx.host("chats.wait", …)`, for a chat you want to link to rather than wait for.
+Give `chats.start` a `parent_id`, a chat's id as `chats.wait` or `chats.list` answers it, to
+start the chat under that one: it stays out of the list and shows in the parent's Threads.
 
 ### Live Activities
 

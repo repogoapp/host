@@ -29,6 +29,11 @@ type PatchParams struct {
 	File string `json:"file"`
 }
 
+type FetchParams struct {
+	Path   string `json:"path" doc:"The project's folder"`
+	Branch string `json:"branch,omitempty" doc:"The branch, as git.branches names it; the current one when left out"`
+}
+
 type BranchParams struct {
 	Path   string `json:"path"`
 	Branch string `json:"branch"`

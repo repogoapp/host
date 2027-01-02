@@ -621,6 +621,10 @@ Params:
 - `agent` string: The agent to run, as agents.list names it
 - `title` string: The chat's name; empty has its agent name it after the start
 - `child` bool (omitted when empty) (nullable): For an agent: false opens a normal chat for the user; omit to start one under this chat
+- `parent_id` string (omitted when empty): For a plugin: the chat to start this one under, out of the drawer; omit for a normal chat
+- `worktree` string (omitted when empty): Run the chat in a new git worktree of the project, on a branch named after the title (two random words without one): local starts it from the branch's latest commit here, pushed or not; remote from its latest commit on the remote, fetched first; auto from the remote unless there are unpushed commits or no remote copy. Local edits stay behind unless worktree_changes is set. Omit it to run in the project's own folder
+- `worktree_branch` string (omitted when empty): With worktree: the branch to start from, as git.branches names it; the one the project is on when left out
+- `worktree_changes` bool (omitted when empty): With worktree: copy uncommitted edits and non-ignored new files into the new folder
 - `idempotency_key` string (omitted when empty): The sender's key for this start; a repeat with it within a day gets the first answer
 
 Result:
@@ -629,6 +633,7 @@ Result:
 - `state` string
 - `agent` string (omitted when empty)
 - `model_label` string (omitted when empty)
+- `cwd` string (omitted when empty): The new worktree's folder, where the chat runs; only with worktree
 
 ## `chats.wait`
 
@@ -1327,6 +1332,18 @@ Result:
 
 - `text` string (omitted when empty)
 - `truncated` bool (omitted when empty)
+
+## `git.fetch`
+
+Params:
+
+- `path` string: The project's folder
+- `branch` string (omitted when empty): The branch, as git.branches names it; the current one when left out
+
+Result:
+
+- `fetched` bool: Whether the copy is now the remote's; false when the remote can't be reached or the branch has no copy there
+- `status` object{Status}: The project's status afterwards
 
 ## `git.pull`
 

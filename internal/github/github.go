@@ -32,6 +32,10 @@ const (
 	// in it leaves nothing stale. Owner-scoped because repo names collide.
 	reposDir = ".repos"
 
+	// worktreesDir holds `<dir>/.worktrees/<repo>/<branch>`, the worktrees new
+	// chats run in.
+	worktreesDir = ".worktrees"
+
 	// MaxRepos bounds one listing. Nobody scrolls past this on a phone, and the
 	// filtering that finds the repo you want happens on the string, not by
 	// fetching more pages.

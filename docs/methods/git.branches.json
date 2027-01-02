@@ -5,7 +5,9 @@
       "remote": true,
       "current": true,
       "default": true,
-      "sha": "sha"
+      "sha": "sha",
+      "checkout": "checkout",
+      "upstream": "upstream"
     }
   ]
 }

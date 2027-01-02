@@ -369,13 +369,13 @@ func TestStartCarriesTheTitle(t *testing.T) {
 		t.Fatal(err)
 	}
 	turn := chat.Turn{Prompt: "can you fix the build please"}
-	if _, err := svc.Start(chat.Start{Path: h.Root, Agent: string(agent.KindClaude), Title: " Fix the\nBuild "}, turn); err != nil {
+	if _, err := svc.Start(t.Context(), chat.Start{Path: h.Root, Agent: string(agent.KindClaude), Title: " Fix the\nBuild "}, turn); err != nil {
 		t.Fatal(err)
 	}
 	if rec.last.Title != "Fix the Build" {
 		t.Fatalf("queued title %q, want it on one line", rec.last.Title)
 	}
-	_, err = svc.Start(chat.Start{Path: h.Root, Agent: string(agent.KindClaude), Title: strings.Repeat("a", 121)}, turn)
+	_, err = svc.Start(t.Context(), chat.Start{Path: h.Root, Agent: string(agent.KindClaude), Title: strings.Repeat("a", 121)}, turn)
 	if !errors.Is(err, errkind.ErrInvalid) || rec.n != 1 {
 		t.Fatalf("over-long title: err %v after %d sends, want ErrInvalid and nothing queued", err, rec.n)
 	}
@@ -418,7 +418,7 @@ func TestAnAgentsStartIsAChildCappedAtItsCaller(t *testing.T) {
 	from := &chat.Caller{ChatID: "claude:parent", Config: agent.TurnConfig{PermissionMode: agent.PermissionAutoAcceptEdits, Mode: "plan"}}
 	where := chat.Start{Path: h.Root, Agent: string(agent.KindCodex), Parent: "claude:parent"}
 
-	if _, err := svc.Start(where, chat.Turn{Prompt: "review this", From: from}); err != nil {
+	if _, err := svc.Start(t.Context(), where, chat.Turn{Prompt: "review this", From: from}); err != nil {
 		t.Fatal(err)
 	}
 	if rec.last.Parent != "claude:parent" || rec.last.Config.PermissionMode != agent.PermissionAutoAcceptEdits || rec.last.Config.Mode != "plan" {
@@ -430,7 +430,7 @@ func TestAnAgentsStartIsAChildCappedAtItsCaller(t *testing.T) {
 		{Mode: "agent"},
 		{PermissionMode: "anything"},
 	} {
-		_, err := svc.Start(where, chat.Turn{Prompt: "review this", Config: cfg, From: from})
+		_, err := svc.Start(t.Context(), where, chat.Turn{Prompt: "review this", Config: cfg, From: from})
 		if !errors.Is(err, errkind.ErrDenied) {
 			t.Fatalf("start with %+v: err %v, want ErrDenied", cfg, err)
 		}

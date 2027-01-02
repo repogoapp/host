@@ -372,11 +372,13 @@ func TestFailedSaveRollsBack(t *testing.T) {
 
 func TestRootIsTheMainCheckoutOfAWorktree(t *testing.T) {
 	main := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(main, ".git", "worktrees", "feat"), 0o755); err != nil {
+	meta := filepath.Join(main, ".git", "worktrees", "feat")
+	if err := os.MkdirAll(meta, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	wt := t.TempDir()
-	os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+filepath.Join(main, ".git", "worktrees", "feat")+"\n"), 0o644)
+	os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+meta+"\n"), 0o644)
+	os.WriteFile(filepath.Join(meta, "commondir"), []byte("../..\n"), 0o644)
 	os.MkdirAll(filepath.Join(main, "pkg"), 0o755)
 
 	for dir, want := range map[string]string{main: main, filepath.Join(main, "pkg"): main, wt: main} {

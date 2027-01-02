@@ -1,5 +1,7 @@
 package repogomcp
 
+import "strings"
+
 // ChatsPrompt is what a session's prompt says about starting other agents; not
 // the server's instructions, which Codex doesn't show its model. child is a
 // chat another chat's agent started, which can't start or message chats.
@@ -26,5 +28,21 @@ RepoGo's tools can start another agent's chat in this project and read its answe
 const childPrompt = `## Other agents
 
 Another chat's agent started this chat to do part of its work. Make your last message the complete answer: it is what that agent reads. You can't start or message other chats from here.
+
+`
+
+// WorktreePrompt asks the agent to name the branch of a worktree that started
+// on placeholder; empty for any other folder. It is the same on every turn, as
+// a session restarts when its prompt changes, so it says when it applies.
+func WorktreePrompt(placeholder string) string {
+	if placeholder == "" {
+		return ""
+	}
+	return strings.ReplaceAll(worktreePrompt, "{{name}}", placeholder)
+}
+
+const worktreePrompt = `## This worktree's branch
+
+This folder is a git worktree that started on a temporary branch, ` + "`{{name}}`" + `. Before your first commit, if the branch still has that name and was never pushed, rename it with ` + "`git branch -m`" + ` to a short name that says what the work is, with a type in front, such as ` + "`fix/login-flash`" + ` or ` + "`feat/export-csv`" + `. Follow the project's own rules for branch names if it has any. Otherwise leave the branch alone, and never move or rename the folder.
 
 `

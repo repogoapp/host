@@ -23,7 +23,11 @@ Read this before changing how a message is sent, how a chat is copied, or how it
 
 `chats.start` still works for apps and plugins, but agents are no longer offered it. Released apps send the old payloads, so both shapes stay until those apps are gone.
 
-An older host **ignores** fields it doesn't know and does something else. So clients check `chat_send_agent` before switching, `fork_after_turn` before sending a cut, and `fork_cwd` before sending a fork to another folder.
+An older host **ignores** fields it doesn't know and does something else. So clients check `chat_send_agent` before switching, `fork_after_turn` before sending a cut, and `fork_cwd` before sending a fork to another folder. They check `start_worktree` before offering `chats.start`'s optional `worktree`: an older host would run the chat in the project's own folder.
+
+With `worktree`, a device can request `worktree_changes` only on a host advertising that capability. It copies the folder's uncommitted edits and non-ignored new files as unstaged changes, and does the same inside each submodule, with any commits there the project hasn't recorded. It works only from the branch the folder is on. An unresolved merge, or a submodule just added, moved or removed, is refused before anything is made; edits that don't fit the start's commit abort it, and the host removes the new checkout. An outbox retry keeps both the base and the copy choice.
+
+A worktree started without a title is on a random two-word branch. Its chats' system prompt asks the agent to rename that branch before the first commit, unless it was renamed or pushed. Whether to ask is read from the folder's name, which never changes, so the prompt is the same on every turn and no session restarts over it. With RepoGo's tools off nothing is added, and the branch keeps its name.
 
 ### Who may do what
 

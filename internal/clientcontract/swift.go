@@ -55,7 +55,7 @@ var methodExports = map[string]bool{
 	"fs.write": true, "fs.replace": true, "fs.delete": true, "fs.rename": true, "fs.mkdir": true, "fs.render_swiftui": true,
 
 	"git.status": true, "git.changes": true, "git.branches": true, "git.diff": true, "git.patch": true,
-	"git.pull": true, "git.reset_hard": true, "git.switch_branch": true, "git.create_branch": true,
+	"git.fetch": true, "git.pull": true, "git.reset_hard": true, "git.switch_branch": true, "git.create_branch": true,
 	"git.commit_push": true,
 
 	"github.repos": true, "github.clone": true, "github.pr_create": true,

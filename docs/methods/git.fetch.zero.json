@@ -1,0 +1,12 @@
+{
+  "fetched": false,
+  "status": {
+    "path": "",
+    "repo": false,
+    "ahead": 0,
+    "behind": 0,
+    "staged": 0,
+    "unstaged": 0,
+    "untracked": 0
+  }
+}

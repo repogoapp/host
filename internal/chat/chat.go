@@ -3,6 +3,7 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/repogoapp/host/internal/device"
 	"github.com/repogoapp/host/internal/errkind"
 	"github.com/repogoapp/host/internal/files"
+	"github.com/repogoapp/host/internal/git"
 	"github.com/repogoapp/host/internal/redact"
 	"github.com/repogoapp/host/internal/session"
 	"github.com/repogoapp/host/internal/store"
@@ -44,6 +46,12 @@ type Transcripts interface {
 	Rename(kind agent.Kind, sessionID, title string) error
 }
 
+// Worktrees makes the worktree a new chat runs in: *git.Service.
+type Worktrees interface {
+	CreateWorktree(ctx context.Context, path, name, into string, from git.WorktreeFrom) (git.Worktree, error)
+	DiscardWorktree(ctx context.Context, made git.Worktree) error
+}
+
 // Deps is everything a chat touches. Every field is required.
 type Deps struct {
 	// Self stamps which host these chats live on: two hosts can hold the same cwd.
@@ -61,6 +69,9 @@ type Deps struct {
 
 	// Files contains a path before a chat starts in it.
 	Files files.Container
+	// Worktrees makes new chats' worktrees, in WorktreesDir.
+	Worktrees    Worktrees
+	WorktreesDir string
 	// Locate finds the files a chat names, relative to its folder or absolute.
 	Locate func(ctx context.Context, project string, paths []string) ([]files.Located, error)
 	// Thumbnails is each file's small picture, "" for one without.
@@ -85,7 +96,8 @@ func New(d Deps) (*Service, error) {
 		unset bool
 	}{
 		{"Self", d.Self == ""}, {"ModelLabel", d.ModelLabel == nil}, {"Cache", d.Cache == nil}, {"Sender", d.Sender == nil}, {"Sync", d.Sync == nil},
-		{"Transcripts", d.Transcripts == nil}, {"Files", d.Files == nil}, {"Locate", d.Locate == nil}, {"Thumbnails", d.Thumbnails == nil},
+		{"Transcripts", d.Transcripts == nil}, {"Files", d.Files == nil},
+		{"Worktrees", d.Worktrees == nil}, {"WorktreesDir", d.WorktreesDir == ""}, {"Locate", d.Locate == nil}, {"Thumbnails", d.Thumbnails == nil},
 	} {
 		if f.unset {
 			missing = append(missing, f.name)
@@ -109,6 +121,16 @@ func (s *Service) ChatAlias(id store.ChatID) (store.ChatID, error) {
 		return id, nil
 	}
 	return alias, err
+}
+
+// ParentAlias is the key a chat's children are saved under, from its assigned
+// id or any of its sessions. Unlike ChatAlias it refuses a chat that isn't here.
+func (s *Service) ParentAlias(id store.ChatID) (store.ChatID, error) {
+	assigned, err := s.d.Cache.ResolveChatID(id)
+	if err != nil {
+		return "", err
+	}
+	return s.ChatAlias(assigned)
 }
 
 // CallerAlias accepts an assigned chat id or the active agent's native id.
@@ -581,34 +603,60 @@ type Start struct {
 	Title string
 	// Parent is the chat whose agent starts this one; empty for the user's.
 	Parent string
+	// Worktree runs the chat in a new worktree of Path's repository, from the
+	// commit it says, named after Title, or two random words without one. The
+	// zero value runs it in Path.
+	Worktree git.WorktreeFrom
 }
 
-// Start queues a new chat's first turn in the project folder. The chat id
-// follows on turns.get once the agent opens it.
-func (s *Service) Start(where Start, t Turn) (agent.TurnStatus, error) {
+// Started is a new chat's first turn and the folder it runs in.
+type Started struct {
+	agent.TurnStatus
+	Cwd string
+}
+
+// Start queues a new chat's first turn in the project folder, or in a new
+// worktree of it. The chat id follows on turns.get once the agent opens it.
+func (s *Service) Start(ctx context.Context, where Start, t Turn) (Started, error) {
 	if err := t.check(); err != nil {
-		return agent.TurnStatus{}, err
+		return Started{}, err
 	}
 	if where.Agent == "" {
-		return agent.TurnStatus{}, fmt.Errorf("%w: agent is empty", errkind.ErrInvalid)
+		return Started{}, fmt.Errorf("%w: agent is empty", errkind.ErrInvalid)
 	}
 	path, err := s.d.Files.Contain(where.Path)
 	if err != nil {
-		return agent.TurnStatus{}, err
+		return Started{}, err
 	}
 	title := collapseTitle(where.Title)
 	if utf8.RuneCountInString(title) > titleMaxRunes {
-		return agent.TurnStatus{}, fmt.Errorf("%w: the title is over %d characters", errkind.ErrInvalid, titleMaxRunes)
+		return Started{}, fmt.Errorf("%w: the title is over %d characters", errkind.ErrInvalid, titleMaxRunes)
+	}
+	var made git.Worktree
+	if where.Worktree.Start != "" {
+		// The chat never falls back to the project folder: the user asked to
+		// keep its changes out of there.
+		made, err = s.d.Worktrees.CreateWorktree(ctx, path, cmp.Or(title, git.RandomName()), s.d.WorktreesDir, where.Worktree)
+		if err != nil {
+			return Started{}, err
+		}
+		path = made.Cwd
 	}
 	// No chat id yet: the Manager queues the turn under a placeholder and
 	// renames it once the provider opens the session.
 	status, _, err := s.enqueue(t, agent.TurnRequest{
 		Cwd: path, Agent: agent.Kind(where.Agent), Title: title, Parent: where.Parent, App: senderApp(t),
 	}, false)
-	if err == nil && title == "" && strings.TrimSpace(t.Prompt) != "" {
+	if err != nil {
+		if where.Worktree.Start != "" {
+			err = errors.Join(err, s.d.Worktrees.DiscardWorktree(context.WithoutCancel(ctx), made))
+		}
+		return Started{}, err
+	}
+	if title == "" && strings.TrimSpace(t.Prompt) != "" {
 		go s.nameLater(status.TurnID, agent.Kind(where.Agent), t.Config.Model, t.Prompt)
 	}
-	return status, err
+	return Started{TurnStatus: status, Cwd: path}, nil
 }
 
 // Waited is a turn as chats.wait reports it: where it stands and the agent's

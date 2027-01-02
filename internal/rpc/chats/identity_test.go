@@ -206,3 +206,60 @@ func TestLocalCallerAfterSwitch(t *testing.T) {
 		t.Fatalf("closed caller: %v", err)
 	}
 }
+
+// A plugin names the chat its start goes under by any of that chat's ids, and
+// the child is saved under the one id the apps list the parent by.
+func TestAPluginStartsAChatUnderAParent(t *testing.T) {
+	k := keyedRouter(t)
+	const alias, native = "claude:original", "codex:second"
+	at := time.Now()
+	first := store.Entry{Meta: session.Meta{Agent: agent.KindClaude, ID: "original", Cwd: k.root, UpdatedAt: at}}
+	if err := k.db.Sync(first.Meta, nil); err != nil {
+		t.Fatal(err)
+	}
+	id, err := k.db.ResolveChatID(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := map[store.ChatID]store.Entry{alias: first, native: {Meta: session.Meta{Agent: agent.KindCodex, ID: "second", Cwd: k.root, UpdatedAt: at}}}
+	if err := k.db.CommitSwitch(id, chatswitch.Head{Agent: agent.KindClaude}, native, at, src, nil); err != nil {
+		t.Fatal(err)
+	}
+	start := func(c rpc.Caller, parent store.ChatID) error {
+		t.Helper()
+		params := map[string]any{"cwd": k.root, "agent": "codex", "turn": map[string]any{"prompt": "port it"}}
+		if parent != "" {
+			params["parent_id"] = parent
+		}
+		b, _ := json.Marshal(params)
+		_, err := k.r.Call(t.Context(), c, "chats.start", b)
+		return err
+	}
+	plugin := rpc.Caller{Device: "host", Scope: rpc.ScopeLocal, Plugin: "catchup"}
+	for _, parent := range []store.ChatID{id, alias, native} {
+		if err := start(plugin, parent); err != nil {
+			t.Fatalf("parent %q: %v", parent, err)
+		}
+		if k.rec.last.Parent != alias {
+			t.Errorf("parent %q was kept as %q, want %q", parent, k.rec.last.Parent, alias)
+		}
+	}
+	if err := start(plugin, ""); err != nil || k.rec.last.Parent != "" {
+		t.Errorf("no parent_id: parent %q, err %v", k.rec.last.Parent, err)
+	}
+	runs := k.rec.runs
+	for _, missing := range []store.ChatID{"claude:gone", "0123456789abcdef0123456789abcdef"} {
+		if err := start(plugin, missing); !errors.Is(err, errkind.ErrNotFound) {
+			t.Errorf("parent %q: %v, want not found", missing, err)
+		}
+	}
+	agentCaller := rpc.Caller{Device: "host", Scope: rpc.ScopeLocal, Agent: &rpc.AgentCaller{ChatID: native}}
+	for name, c := range map[string]rpc.Caller{"a device": phone, "an agent": agentCaller} {
+		if err := start(c, alias); !errors.Is(err, errkind.ErrInvalid) {
+			t.Errorf("%s naming a parent: %v, want invalid", name, err)
+		}
+	}
+	if k.rec.runs != runs {
+		t.Error("a refused start ran")
+	}
+}

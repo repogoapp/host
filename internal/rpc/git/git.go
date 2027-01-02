@@ -27,6 +27,9 @@ func Register(r *rpc.Router, d Deps) {
 	// patch is one changed file's hunks; git.changes lists the files.
 	rpc.Add(r, "git.patch", d.patch)
 
+	// fetch updates one branch's remote copy, for a new worktree to start from.
+	// It moves nothing checked out.
+	rpc.Add(r, "git.fetch", d.fetch)
 	// Mutations finish once started: a checkout left mid-pull is worse than
 	// one whose result nobody saw.
 	rpc.Add(r, "git.pull", d.pull, rpc.Detached)
@@ -62,6 +65,10 @@ func (d Deps) diff(ctx context.Context, _ rpc.Caller, a PathParams) (gitcore.Cha
 
 func (d Deps) patch(ctx context.Context, _ rpc.Caller, a PatchParams) (gitcore.Patch, error) {
 	return d.Git.Patch(ctx, a.Path, a.Base, a.Head, a.File)
+}
+
+func (d Deps) fetch(ctx context.Context, _ rpc.Caller, a FetchParams) (gitcore.Fetched, error) {
+	return d.Git.Fetch(ctx, a.Path, a.Branch)
 }
 
 func (d Deps) pull(ctx context.Context, _ rpc.Caller, a PathParams) (rpc.Ack, error) {

@@ -198,6 +198,7 @@ var unchecked = map[string]string{
 	"git.status":        "needs a real repository; covered in the git package",
 	"git.changes":       "same",
 	"git.branches":      "same",
+	"git.fetch":         "same",
 	"git.pull":          "mutates repositories; covered with temporary repos in the git package",
 	"git.reset_hard":    "same",
 	"git.switch_branch": "same",

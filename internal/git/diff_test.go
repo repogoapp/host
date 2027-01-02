@@ -28,6 +28,8 @@ func (c contained) Contain(path string) (string, error) {
 	return resolved, nil
 }
 
+func (contained) DeleteProject(string) error { return nil }
+
 // repo builds a real git repository with one commit: every number here comes
 // out of git.
 func repo(t *testing.T) (dir string, service *Service) {
