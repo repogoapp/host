@@ -183,6 +183,11 @@ func visits(ranges []ChatSession, sources map[ChatID]Entry, before *savedHistory
 		if r.EndIndex != nil {
 			to = ranges[i+1].StartedAt
 		}
+		// Agents only add to a file, so one with fewer rows than an earlier
+		// range left was read while being written. The next read has them.
+		if r.EndIndex == nil && len(now.rows) < seen[r.Session] {
+			return nil, fmt.Errorf("%w at position %d: the file was read half-written", ErrBoundary, i)
+		}
 		// Rows that match can still lack one read after them, from before the cut.
 		if !fits || mend && r.EndIndex != nil && was.since(to) > *r.EndIndex {
 			fitted := r

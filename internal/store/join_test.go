@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -472,5 +473,48 @@ func TestReturnGoesOnAfterAChangedPrefix(t *testing.T) {
 				t.Fatalf("%d rows, then %d ending %q", len(before.Events), len(after.Events), after.Events[last].Text)
 			}
 		})
+	}
+}
+
+// A file read while it's being written again can have fewer rows than the chat
+// left in it. That read is refused, and the next whole one is as if it never was.
+func TestAFileReadHalfWrittenChangesNothing(t *testing.T) {
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	id, src := threeRanges(t, db)
+	read := func() ([]ChatSession, Page) {
+		t.Helper()
+		ranges, err := db.ChatSessions(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err := db.Tail(original, 500)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ranges, page
+	}
+	ranges, page := read()
+
+	whole := src[original]
+	whole.At = func(size int64) ([]agent.Event, error) { return whole.Events[:size], nil }
+	for _, rows := range []int{0, 1, 119} {
+		half := whole
+		half.Events = whole.Events[:rows]
+		if err := db.SyncJoined(id, 2, map[ChatID]Entry{original: half, second: src[second]}); !errors.Is(err, ErrBoundary) {
+			t.Fatalf("read with %d rows: %v, want ErrBoundary", rows, err)
+		}
+		if r, p := read(); !reflect.DeepEqual(r, ranges) || !reflect.DeepEqual(p, page) {
+			t.Fatalf("a read with %d rows changed the chat", rows)
+		}
+	}
+	if err := db.SyncJoined(id, 2, map[ChatID]Entry{original: whole, second: src[second]}); err != nil {
+		t.Fatal(err)
+	}
+	if r, p := read(); !reflect.DeepEqual(r, ranges) || !reflect.DeepEqual(p.Events, page.Events) {
+		t.Fatal("the whole file reads differently after a half-written one")
 	}
 }

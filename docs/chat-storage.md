@@ -156,6 +156,7 @@ Switch dividers and missing-history lines are not stored in `state.db`. `assembl
 - **The file reads another way** (a newer host parses it differently): the import finds the visit again by time (`refit`). Its events are the ones made from its `started_at` until the next visit's, and a finished visit is read from the file as it was at `end_size`. The new indexes and hashes are saved in `chat_sessions`, so everything else that reads the ranges agrees with the file again.
 - **A finished visit can't be found that way** (the file is shorter than it was, or has nothing from then): the cached rows stay. After a rebuild, a missing-history line stands in for them. The visit that has the chat now always goes on.
 - **Outside an import** (a handoff, a switch being saved, a fork's copy) a mismatch is still `ErrBoundary`, "chat transcript boundary changed", and nothing is saved. Never widen a range to make that error go away: it can put another conversation's messages in the chat.
+- **The file has fewer rows than an earlier visit left in it:** it was read while being written. The import is refused, nothing saved changes, and the next read tries again.
 - **The file is gone:** the cached rows stay. After a rebuild without the file, a missing-history line stands in for it.
 
 ## Saving a switch
