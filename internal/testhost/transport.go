@@ -47,10 +47,15 @@ type Transports struct {
 
 // Serve starts both transports for router.
 func Serve(t testing.TB, devices *device.Store, router *rpc.Router) *Transports {
+	return ServeWithStream(t, devices, router, nil)
+}
+
+// ServeWithStream also serves the given media handler on /stream.
+func ServeWithStream(t testing.TB, devices *device.Store, router *rpc.Router, stream wsserver.StreamFunc) *Transports {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	srv, err := wsserver.New(wsserver.Config{
-		Token: Token, ServerID: "testhost", Devices: devices, Router: router,
+		Token: Token, ServerID: "testhost", Devices: devices, Router: router, Stream: stream,
 		Pushes: emit.NewMux(), OnDisconnect: func(device.ID) {}, Log: log,
 		HostInfo: func() handshake.HostInfo { return handshake.HostInfo{HostName: "testhost", DefaultName: "testhost"} },
 	})

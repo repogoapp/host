@@ -59,18 +59,24 @@ type StreamRequest struct {
 	// Only sent to a host on the same Mac, and only the capture reaching that
 	// service proves it is: otherwise, and on an older host, frames come.
 	Share string `json:"share,omitempty"`
+	// Switchable asks to select iOS simulators on this socket. Wait for the
+	// matching ready flag before sending a selection: older hosts ignore it.
+	Switchable bool `json:"switchable,omitempty"`
+	// The Mac still requires a fresh Screen Sharing login on every selection.
+	SwitchDesktop bool `json:"switch_desktop,omitempty"`
 }
 
 // StreamMessage is a text message the host sends on /stream.
 type StreamMessage struct {
-	Type   string        `json:"type"`
-	Ready  *StreamReady  `json:"ready,omitempty"`
-	Failed *StreamFailed `json:"failed,omitempty"`
-	Audio  *StreamAudio  `json:"audio,omitempty"`
-	Mic    *StreamMic    `json:"mic,omitempty"`
-	Edge   *StreamEdge   `json:"edge,omitempty"`
-	Pong   *StreamPong   `json:"pong,omitempty"`
-	Stats  *StreamStats  `json:"stats,omitempty"`
+	Type     string          `json:"type"`
+	Ready    *StreamReady    `json:"ready,omitempty"`
+	Selected *StreamSelected `json:"selected,omitempty"`
+	Failed   *StreamFailed   `json:"failed,omitempty"`
+	Audio    *StreamAudio    `json:"audio,omitempty"`
+	Mic      *StreamMic      `json:"mic,omitempty"`
+	Edge     *StreamEdge     `json:"edge,omitempty"`
+	Pong     *StreamPong     `json:"pong,omitempty"`
+	Stats    *StreamStats    `json:"stats,omitempty"`
 }
 
 func (StreamMessage) WireUnion() {}
@@ -106,8 +112,27 @@ type StreamStats struct {
 
 // StreamReady is the version and codec the host picked; frames follow.
 type StreamReady struct {
-	Version int   `json:"version"`
-	Codec   Codec `json:"codec"`
+	Version       int   `json:"version"`
+	Codec         Codec `json:"codec"`
+	Switchable    bool  `json:"switchable,omitempty"`
+	SwitchDesktop bool  `json:"switch_desktop,omitempty"`
+}
+
+// StreamSelected separates the old source's last frame from the new one's
+// first keyframe. Settings and later changes follow through screens.view.
+type StreamSelected struct {
+	ID       int              `json:"id"`
+	Screen   string           `json:"screen"`
+	Controls []Control        `json:"controls" wire:"array"`
+	Buttons  []HardwareButton `json:"buttons" wire:"array"`
+}
+
+// SelectScreenInput identifies a selection even on a quick A-B-A return.
+type SelectScreenInput struct {
+	ID     int    `json:"id"`
+	Screen string `json:"screen"`
+	// Only for a negotiated switch to this Mac, on the same private socket.
+	Password string `json:"password,omitempty"`
 }
 
 // AudioCodec is how a stream's sound is encoded.
@@ -169,22 +194,23 @@ type StreamFailed struct {
 // StreamInput is one message the phone sends: a finger, a button, typing,
 // a key, a Mac's pointer or wheel, a space swipe, or a keyframe request.
 type StreamInput struct {
-	Type       string           `json:"type"`
-	Touch      *TouchInput      `json:"touch,omitempty"`
-	Button     *ButtonInput     `json:"button,omitempty"`
-	Text       *TextInput       `json:"text,omitempty"`
-	Key        *KeyInput        `json:"key,omitempty"`
-	Pointer    *PointerInput    `json:"pointer,omitempty"`
-	Scroll     *ScrollInput     `json:"scroll,omitempty"`
-	Crown      *CrownInput      `json:"crown,omitempty"`
-	SpaceSwipe *SpaceSwipeInput `json:"space_swipe,omitempty"`
-	Keyframe   *KeyframeInput   `json:"keyframe,omitempty"`
-	Video      *VideoInput      `json:"video,omitempty"`
-	Sound      *SoundInput      `json:"sound,omitempty"`
-	Mic        *MicInput        `json:"mic,omitempty"`
-	MicAudio   *MicAudioInput   `json:"mic_audio,omitempty"`
-	Ack        *AckInput        `json:"ack,omitempty"`
-	Ping       *PingInput       `json:"ping,omitempty"`
+	SelectScreen *SelectScreenInput `json:"select_screen,omitempty"`
+	Type         string             `json:"type"`
+	Touch        *TouchInput        `json:"touch,omitempty"`
+	Button       *ButtonInput       `json:"button,omitempty"`
+	Text         *TextInput         `json:"text,omitempty"`
+	Key          *KeyInput          `json:"key,omitempty"`
+	Pointer      *PointerInput      `json:"pointer,omitempty"`
+	Scroll       *ScrollInput       `json:"scroll,omitempty"`
+	Crown        *CrownInput        `json:"crown,omitempty"`
+	SpaceSwipe   *SpaceSwipeInput   `json:"space_swipe,omitempty"`
+	Keyframe     *KeyframeInput     `json:"keyframe,omitempty"`
+	Video        *VideoInput        `json:"video,omitempty"`
+	Sound        *SoundInput        `json:"sound,omitempty"`
+	Mic          *MicInput          `json:"mic,omitempty"`
+	MicAudio     *MicAudioInput     `json:"mic_audio,omitempty"`
+	Ack          *AckInput          `json:"ack,omitempty"`
+	Ping         *PingInput         `json:"ping,omitempty"`
 }
 
 func (StreamInput) WireUnion() {}
@@ -348,17 +374,44 @@ func negotiate(req StreamRequest) (StreamReady, error) {
 	return StreamReady{}, newError(errkind.Invalid, ErrorUnsupportedVersion, "This app can't decode H.264 video.")
 }
 
+func (pace *pacer) feedback(in StreamInput, reply func(any) error) bool {
+	switch {
+	case in.Ack != nil:
+		pace.ack(in.Ack.Bytes)
+		return true
+	case in.Ping != nil:
+		// Answered here, ahead of the queued input, so the round
+		// trip doesn't count the device's work.
+		_ = reply(StreamMessage{Type: "pong", Pong: &StreamPong{ID: in.Ping.ID, HostUS: uptimeUS()}})
+		// A phone that pings acks too, and pings as it opens: paced from
+		// here, a view opened mid-scroll on a slow link doesn't queue
+		// seconds of frames before the first ack is back.
+		pace.ack(0)
+		return true
+	}
+	return false
+}
+
+func (c *controller) enqueue(queue *inputQueue, in StreamInput) {
+	if changesScreen(in) {
+		c.screenChanged()
+	}
+	if in.Touch != nil || in.Button != nil || in.Text != nil || in.Key != nil {
+		c.phoneUsed()
+	}
+	if in.Video != nil {
+		queue.share.Store("")
+	}
+	for _, it := range c.translate(in) {
+		queue.push(it)
+	}
+}
+
 // Stream serves a /stream socket: its request, then the screen as frames
 // until ctx ends, playing the phone's input on it. The socket sends an
 // error returned as the failed message, with its code (StreamCode).
 func (m *Manager) Stream(ctx context.Context, req StreamRequest, phone Phone, send func([]byte) error,
 	reply func(any) error, input <-chan StreamInput) error {
-	// The device has the Mac open from its ask, not its first frame: a voice
-	// assistant it starts meanwhile is its, and ends when this stream does.
-	if req.Screen == DisplayID && phone.ID != "" {
-		m.displayStream(phone.ID, 1)
-		defer m.displayStream(phone.ID, -1)
-	}
 	ready, err := negotiate(req)
 	if err != nil {
 		return err
@@ -367,6 +420,46 @@ func (m *Manager) Stream(ctx context.Context, req StreamRequest, phone Phone, se
 	if err != nil {
 		return err
 	}
+	ready.offer(req, c)
+	// Acks and sequence numbers belong to the socket across source changes.
+	pace := newPacer()
+	framed := &framer{pace: pace, meter: newMeter(pace), send: send}
+	go reportStats(ctx, framed.meter, reply)
+	s := mediaStream{ready: ready, phone: phone, framed: framed, reply: reply, input: input}
+	for {
+		err := s.source(ctx, c, req)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err != nil || s.next == nil {
+			return err
+		}
+		pick := s.next
+		s.next = nil
+		if err := s.checkSwitch(c, pick); err != nil {
+			return err
+		}
+		c, _, err = m.lookup(ctx, pick.Screen)
+		if err != nil {
+			return err
+		}
+		if pick.Screen != DisplayID && !c.iosSimulator() {
+			return errInvalid.Errorf("select an iOS simulator")
+		}
+		s.id, req.Screen, req.Password = pick.ID, pick.Screen, pick.Password
+	}
+}
+
+// source owns one capture process and its input and audio until the next
+// source takes the socket. Simulator-to-simulator changes stay in simcap.
+func (s *mediaStream) source(ctx context.Context, c *controller, req StreamRequest) error {
+	phone, framed, reply := s.phone, s.framed, s.reply
+	// The device has the Mac open from its ask, not its first frame: a voice
+	// assistant it starts meanwhile is its, and ends when this stream does.
+	if req.Screen == DisplayID && phone.ID != "" {
+		c.m.displayStream(phone.ID, 1)
+		defer c.m.displayStream(phone.ID, -1)
+	}
 	// The settings take several commands to read, and the picture needs none
 	// of them. A view closed meanwhile lets the read finish: one cut short
 	// would send blank settings to whoever else is watching.
@@ -374,16 +467,17 @@ func (m *Manager) Stream(ctx context.Context, req StreamRequest, phone Phone, se
 	if req.AudioOnly && c.d.Kind != KindDisplay {
 		return newError(errkind.Invalid, "", "Only a Mac takes a call; open its screen instead.")
 	}
-	sayReady := func() error { return reply(StreamMessage{Type: "ready", Ready: &ready}) }
+	sayReady := func() error { return s.announce(c) }
+	if s.ready.Switchable && c.iosSimulator() {
+		if err := sayReady(); err != nil {
+			return err
+		}
+		return s.streamSimulators(ctx, c)
+	}
+	ctx, cancel := context.WithCancel(ctx)
 	queue := newInputQueue()
 	queue.phone = phone.ID
 	queue.share.Store(req.Share)
-	// Each stream's bitrate starts at its kind of screen's start: one
-	// learned on 3G and kept would start fast Wi-Fi at 0.5 Mbps.
-	pace := newPacer()
-	meter := newMeter(pace)
-	framed := &framer{c: c, pace: pace, meter: meter, send: send}
-	go reportStats(ctx, meter, reply)
 	sound := &soundOut{c: c, framed: framed, reply: reply}
 	sound.control = audioSwitch{run: sound.run, say: sound.say}
 	mic := &micIn{c: c, phone: phone, reply: reply}
@@ -399,19 +493,23 @@ func (m *Manager) Stream(ctx context.Context, req StreamRequest, phone Phone, se
 	go func() {
 		defer close(inputDone)
 		defer queue.close()
-		for in := range input {
-			switch {
-			case in.Ack != nil:
-				pace.ack(in.Ack.Bytes)
-				continue
-			case in.Ping != nil:
-				// Answered here, ahead of the queued input, so the round
-				// trip doesn't count the device's work.
-				_ = reply(StreamMessage{Type: "pong", Pong: &StreamPong{ID: in.Ping.ID, HostUS: uptimeUS()}})
-				// A phone that pings acks too, and pings as it opens: paced from
-				// here, a view opened mid-scroll on a slow link doesn't queue
-				// seconds of frames before the first ack is back.
-				pace.ack(0)
+		for {
+			var in StreamInput
+			select {
+			case <-ctx.Done():
+				return
+			case cmd, ok := <-s.input:
+				if !ok {
+					return
+				}
+				in = cmd
+			}
+			if s.ready.SwitchDesktop && in.SelectScreen != nil {
+				s.next = in.SelectScreen
+				cancel()
+				return
+			}
+			if framed.pace.feedback(in, reply) {
 				continue
 			}
 			edges.saw(in)
@@ -426,20 +524,15 @@ func (m *Manager) Stream(ctx context.Context, req StreamRequest, phone Phone, se
 				mic.write(in.MicAudio.PCM)
 				continue
 			}
-			if changesScreen(in) {
-				c.screenChanged()
-			}
-			if in.Touch != nil || in.Button != nil || in.Text != nil || in.Key != nil {
-				c.phoneUsed()
-			}
-			if in.Video != nil {
-				queue.share.Store("")
-			}
-			for _, it := range c.translate(in) {
-				queue.push(it)
-			}
+			c.enqueue(queue, in)
 		}
 	}()
+	// The next source must be the only reader of the socket's input.
+	defer func() {
+		cancel()
+		<-inputDone
+	}()
+	var err error
 	switch {
 	case req.AudioOnly:
 		// A call: ready at once, then only the sound and the mic the phone

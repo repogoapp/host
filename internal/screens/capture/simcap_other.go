@@ -13,6 +13,8 @@ var errNeedsMac = errors.New("simulator capture needs macOS")
 
 func start(string, string, bool, string, *os.File) error { return errNeedsMac }
 
+func selectSimulator(string, string, int, bool) error { return errNeedsMac }
+
 func startInput(string, string, bool, *os.File) (stuck, err error) { return nil, errNeedsMac }
 
 func touch(int, float64, float64) {}

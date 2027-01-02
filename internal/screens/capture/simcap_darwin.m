@@ -766,7 +766,7 @@ static uint32_t gEdge;
 // Universal HID capabilities (iOS 26 and later); NULL when touches and keys go through
 // Indigo. gVendor carries Device Hub's controls: hinge, physical orientation.
 static void *gDigitizer, *gKeyboard, *gVendor;
-static const char *gUDID;
+static dispatch_source_t gDisplayTimer, gStateTimer;
 // Each integrated panel's mounting rotation in degrees, by screen ID, from
 // the device type; two panels make a foldable.
 static NSDictionary<NSNumber *, NSNumber *> *gNativeRotations;
@@ -1117,7 +1117,7 @@ static void tellDisplay(uint32_t screen, int32_t rotation) {
 }
 
 // Follows the active panel and its turn, telling the host when either changes.
-static void watchDisplays(void) {
+static void watchDisplays(NSString *udid) {
   dispatch_queue_t poll = dispatch_queue_create("app.repogo.simcap.displays", DISPATCH_QUEUE_SERIAL);
   dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, poll);
   dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC, 50 * NSEC_PER_MSEC);
@@ -1125,22 +1125,21 @@ static void watchDisplays(void) {
   dispatch_source_set_event_handler(timer, ^{
     uint32_t screen = 0;
     int32_t rotation = 0;
-    if (!simcap_uhid_display(gUDID, &screen, &rotation)) return;
+    if (!simcap_uhid_display(udid.UTF8String, &screen, &rotation)) return;
     if (screen == lastScreen && rotation == lastRotation) return;
     lastScreen = screen;
     lastRotation = rotation;
-    atomic_store(&gActiveScreen, screen);
-    // The new panel's surface may not have changed since its last frame.
+    // A poll for the previous simulator can return after the source changed.
     dispatch_async(gQueue, ^{
+      if (gDisplayTimer != timer) return;
+      atomic_store(&gActiveScreen, screen);
       gHaveSeed = NO;
       capture();
+      tellDisplay(screen, rotation);
     });
-    tellDisplay(screen, rotation);
   });
+  gDisplayTimer = timer;
   dispatch_resume(timer);
-  // Lives as long as simcap does.
-  static dispatch_source_t kept;
-  kept = timer;
 }
 
 // MARK: - Lifecycle
@@ -1168,11 +1167,11 @@ static BOOL setUpUniversalHID(const char *udid) {
 // Ends the process with its simulator: a capture would hold its last picture,
 // and input play into nothing even once the simulator is up again.
 static void followState(NSObject *device) {
-  static dispatch_source_t timer;
-  timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+  dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, gQueue);
+  gStateTimer = timer;
   dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 4);
   dispatch_source_set_event_handler(timer, ^{
-    if ([[device valueForKey:@"stateString"] isEqual:@"Booted"]) return;
+    if (device != gDevice || [[device valueForKey:@"stateString"] isEqual:@"Booted"]) return;
     fprintf(stderr, "the simulator shut down\n");
     _exit(1);
   });
@@ -1183,15 +1182,15 @@ static void followState(NSObject *device) {
 // panels, and which one is lit, told to the host.
 static int openDevice(const char *developer_dir, const char *udid, int universal, int out, char *err, int err_len) {
   @autoreleasepool {
-    gUDID = strdup(udid);
     // CoreDevice takes over 100 ms to say which panel is lit: asked while the
     // simulator is found.
     __block uint32_t screen = 0;
     __block int32_t rotation = 0;
+    NSString *target = @(udid);
     __block BOOL lit = NO;
     dispatch_group_t asked = dispatch_group_create();
     dispatch_group_async(asked, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
-      lit = universal && SSCoreDeviceDisplayAvailable() && simcap_uhid_display(gUDID, &screen, &rotation);
+      lit = universal && SSCoreDeviceDisplayAvailable() && simcap_uhid_display(target.UTF8String, &screen, &rotation);
     });
     NSString *developerDir = @(developer_dir);
     if (!dlopen("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator", RTLD_NOW))
@@ -1232,6 +1231,59 @@ static int openDevice(const char *developer_dir, const char *udid, int universal
   }
 }
 
+// On gQueue. Drain the encoder before a new source's boundary so no
+// late reference frame can be mistaken for the new simulator.
+static void detachFramebuffer(void) {
+  if (gDisplayTimer) dispatch_source_cancel(gDisplayTimer);
+  if (gStateTimer) dispatch_source_cancel(gStateTimer);
+  gDisplayTimer = gStateTimer = nil;
+  gChange++;
+  if (gHeld) { CVPixelBufferRelease(gHeld); gHeld = NULL; }
+  SEL unreg = NSSelectorFromString(@"unregisterScreenCallbacksWithUUID:");
+  for (NSObject *desc in gDescriptors) {
+    NSUUID *uuid = gCallbacks[[NSValue valueWithNonretainedObject:desc]];
+    if (uuid && [desc respondsToSelector:unreg]) ((void (*)(id, SEL, id))objc_msgSend)(desc, unreg, uuid);
+  }
+  gDescriptors = nil;
+  if (gSession) VTCompressionSessionCompleteFrames(gSession, kCMTimeInvalid);
+  gCallbacks = nil;
+  gScreenIDs = nil;
+}
+
+int simcap_select(const char *developer_dir, const char *udid, int selection, int universal, char *err, int err_len) {
+  @autoreleasepool {
+    NSObject *device = findDevice(@(developer_dir), @(udid));
+    if (!device || ![[device valueForKey:@"stateString"] isEqual:@"Booted"])
+      return fail(err, err_len, -3, @"the simulator isn't running");
+    NSObject *io = ((id (*)(id, SEL))objc_msgSend)(device, NSSelectorFromString(@"io"));
+    if (!io) return fail(err, err_len, -4, @"no IO client for the simulator");
+    uint32_t screen = 0;
+    int32_t rotation = 0;
+    BOOL watch = universal && SSCoreDeviceDisplayAvailable();
+    BOOL lit = watch && simcap_uhid_display(udid, &screen, &rotation);
+    __block int code;
+    dispatch_sync(gQueue, ^{
+      detachFramebuffer();
+      gDevice = device;
+      gIO = io;
+      readPanels(device);
+      atomic_store(&gActiveScreen, lit ? screen : 0);
+      gTurn = lit ? (((int)rotation % 360 + 360) % 360) / 90 : 0;
+      gHaveSeed = NO;
+      gNextFrameNs = 0;
+      gForceKeyframe = YES;
+      code = wireFramebuffer(err, err_len);
+      if (code != 0) return;
+      tellHost(@{@"selected": @(selection)});
+      if (lit) tellDisplay(screen, rotation);
+      followState(device);
+      if (watch) watchDisplays(@(udid));
+      capture();
+    });
+    return code;
+  }
+}
+
 int simcap_start(const char *developer_dir, const char *udid, int universal, int out, char *err, int err_len) {
   simcap_warm();
   __block int code = openDevice(developer_dir, udid, universal, out, err, err_len);
@@ -1240,7 +1292,7 @@ int simcap_start(const char *developer_dir, const char *udid, int universal, int
     code = wireFramebuffer(err, err_len);
     if (code == 0) capture();  // the first frame, before anything changes
   });
-  if (code == 0 && universal && SSCoreDeviceDisplayAvailable()) watchDisplays();
+  if (code == 0 && universal && SSCoreDeviceDisplayAvailable()) watchDisplays(@(udid));
   return code;
 }
 
@@ -1252,7 +1304,7 @@ int simcap_input_start(const char *developer_dir, const char *udid, int universa
     fprintf(stderr, "simcap: can't read this simulator's screen by label\n");
   setUpHID(gDevice);
   BOOL answered = !universal || setUpUniversalHID(udid);
-  if (universal && SSCoreDeviceDisplayAvailable()) watchDisplays();
+  if (universal && SSCoreDeviceDisplayAvailable()) watchDisplays(@(udid));
   if (gIntegratedPanels == 2) simcap_follow_hinge(gDevice, udid, ^(double angle) { tellHost(@{@"hinge": @(angle)}); });
   openButtonLink();
   if (answered) return 0;
@@ -1278,13 +1330,7 @@ int simcap_panel_size(uint32_t screen, double *width, double *height) {
 void simcap_stop(void) {
   if (!gQueue) return;
   dispatch_sync(gQueue, ^{
-    SEL unreg = NSSelectorFromString(@"unregisterScreenCallbacksWithUUID:");
-    for (NSObject *desc in gDescriptors) {
-      NSUUID *uuid = gCallbacks[[NSValue valueWithNonretainedObject:desc]];
-      if (uuid && [desc respondsToSelector:unreg]) ((void (*)(id, SEL, id))objc_msgSend)(desc, unreg, uuid);
-    }
-    gDescriptors = nil;
-    if (gSession) VTCompressionSessionCompleteFrames(gSession, kCMTimeInvalid);
+    detachFramebuffer();
     endSession();
   });
 }

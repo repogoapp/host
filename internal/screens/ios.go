@@ -133,12 +133,8 @@ func iosForm(name string) Form {
 // private SimulatorKit it loads can crash only this view. It only captures:
 // the input all goes to the simulator's one input process.
 func streamIOS(ctx context.Context, c *controller, framed *framer, input *inputQueue) error {
-	args := []string{"simcap", c.d.ID}
-	if c.universalHID() {
-		args = append(args, "universal")
-	}
 	defer c.sim.hold(ctx)()
-	err := streamChild(ctx, c, framed.child, framed.pace, input, args, nil)
+	err := streamChild(ctx, c, framed.child, framed.pace, input, c.captureArgs(), nil)
 	if err != nil && ctx.Err() == nil {
 		// The capture leaves with its simulator, which the phone has a screen for.
 		if d, missing := find(ctx, c.d.ID); missing == nil && !d.Booted() {
@@ -146,6 +142,14 @@ func streamIOS(ctx context.Context, c *controller, framed *framer, input *inputQ
 		}
 	}
 	return err
+}
+
+func (c *controller) captureArgs() []string {
+	args := []string{"simcap", c.d.ID}
+	if c.universalHID() {
+		args = append(args, "universal")
+	}
+	return args
 }
 
 // universalHID reports whether the device takes touches and keys through

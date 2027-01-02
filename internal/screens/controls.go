@@ -33,9 +33,10 @@ type Events interface {
 // Manager keeps one controller per screen a phone looks at or acts on, so
 // every phone watching a screen sees the same settings.
 type Manager struct {
-	events Events
-	log    *slog.Logger
-	audio  *audioSource
+	events       Events
+	log          *slog.Logger
+	audio        *audioSource
+	watchDesktop func(*controller, context.Context)
 
 	mu          sync.Mutex
 	controllers map[string]*controller
@@ -52,7 +53,8 @@ type Manager struct {
 }
 
 func NewManager(events Events, log *slog.Logger) *Manager {
-	return &Manager{audio: newAudioSource(), events: events, log: log, controllers: map[string]*controller{}, displays: map[string]int{}}
+	return &Manager{audio: newAudioSource(), events: events, log: log, watchDesktop: (*controller).watchDesktop,
+		controllers: map[string]*controller{}, displays: map[string]int{}}
 }
 
 // OnDisplayStreams tells fn when a device opens this Mac's screen with

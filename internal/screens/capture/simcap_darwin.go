@@ -27,6 +27,21 @@ func start(developerDir, udid string, universal bool, share string, out *os.File
 	return err
 }
 
+func selectSimulator(developerDir, udid string, id int, universal bool) error {
+	dir, target := C.CString(developerDir), C.CString(udid)
+	defer C.free(unsafe.Pointer(dir))
+	defer C.free(unsafe.Pointer(target))
+	var why [256]C.char
+	var u C.int
+	if universal {
+		u = 1
+	}
+	if C.simcap_select(dir, target, C.int(id), u, &why[0], C.int(len(why))) != 0 {
+		return errors.New(C.GoString(&why[0]))
+	}
+	return nil
+}
+
 // startInput is stuck, with why, when everything but touches and keys works:
 // the simulator stopped answering for those.
 func startInput(developerDir, udid string, universal bool, out *os.File) (stuck, err error) {

@@ -37,6 +37,7 @@ type Input struct {
 	Action        string `json:"action,omitempty"`
 	Value         string `json:"value,omitempty"`
 	UnlockUntilMS int64  `json:"unlock_until_ms,omitempty"`
+	Universal     bool   `json:"universal,omitempty"`
 
 	// A Mac screen's trackpad and keyboard: the cursor where the phone keeps
 	// it with the buttons held, wheel notches at it, one key pressed or released.
@@ -104,6 +105,7 @@ const (
 	ActionFold           = "fold"            // Value: closed, open, book or laptop (a foldable's pose)
 	ActionVolume         = "volume"          // Value: volume_up or volume_down, through dtuhidd
 	ActionAppSwitcher    = "app_switcher"    // the app switcher; Value SwitcherPress presses Home twice, else Home twice through dtuhidd, else the swipe
+	ActionSelect         = "select"          // Value: simulator UDID, ID: selection on this stream
 	ActionKeyframe       = "keyframe"        // the next frame a keyframe, sent even if the screen is still
 	ActionVideo          = "video"           // video from now on: the app can't show the shared surface
 	ActionTurn           = "turn"            // Value: quarter turns clockwise, 0 to 3, that show the framebuffer upright
@@ -201,6 +203,12 @@ func Run(developerDir, udid string, universal bool, share string, out *os.File, 
 	return inputs(in, func(input Input) {
 		if input.Credit > 0 || input.Bitrate > 0 {
 			pace(input)
+			return
+		}
+		if input.Action == ActionSelect {
+			if err := selectSimulator(developerDir, input.Value, input.ID, input.Universal); err != nil {
+				tellHost(map[string]any{"selection_error": err.Error()})
+			}
 			return
 		}
 		playVideo(input)

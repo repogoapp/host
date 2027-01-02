@@ -10,6 +10,8 @@
 // success, else a negative code with why in err.
 // universal: the panel and its turn are followed through CoreDevice (iOS 26 and later).
 int simcap_start(const char *developer_dir, const char *udid, int universal, int out, char *err, int err_len);
+// A source boundary and a keyframe on the running capture's output.
+int simcap_select(const char *developer_dir, const char *udid, int selection, int universal, char *err, int err_len);
 // Instead of capturing it, takes the simulator's input, and reads its elements.
 // universal: touches and keys go through Universal HID (iOS 26 and later), not Indigo.
 // 0 on success, SIMCAP_INPUT_STUCK when only touches and keys can't be played,

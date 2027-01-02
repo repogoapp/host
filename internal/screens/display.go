@@ -46,7 +46,7 @@ func streamDisplay(ctx context.Context, c *controller, password string, ready fu
 	}
 	watch, stopWatching := context.WithCancel(ctx)
 	defer stopWatching()
-	go c.watchDesktop(watch)
+	go c.m.watchDesktop(c, watch)
 	accepted := false
 	frame := func(b []byte) error {
 		if !accepted {
